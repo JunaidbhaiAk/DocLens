@@ -1,0 +1,61 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: doclens
+      POSTGRES_PASSWORD: doclens
+      POSTGRES_DB: doclens
+    ports:
+      - "${DB_HOST_PORT:-5434}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U doclens -d doclens"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./api
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      DATABASE_URL: postgresql://doclens:doclens@db:5432/doclens
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      UPLOAD_DIR: /app/uploads
+      MAX_FILE_MB: ${MAX_FILE_MB:-25}
+      MAX_DOCS_PER_USER: ${MAX_DOCS_PER_USER:-50}
+      MAX_PAGES: ${MAX_PAGES:-200}
+      MAX_VISION_PAGES: ${MAX_VISION_PAGES:-30}
+      RETRIEVAL_TOP_K: ${RETRIEVAL_TOP_K:-8}
+      MIN_RELEVANCE: ${MIN_RELEVANCE:-0.35}
+      LLM_MODEL_ANSWER: ${LLM_MODEL_ANSWER:-claude-sonnet-4-20250514}
+      LLM_MODEL_FAST: ${LLM_MODEL_FAST:-claude-haiku-4-5-20251001}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - uploads:/app/uploads
+    ports:
+      - "4000:4000"
+
+  web:
+    build:
+      context: ./web
+      args:
+        API_INTERNAL_URL: http://api:4000
+    depends_on:
+      - api
+    environment:
+      NODE_ENV: production
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
+  uploads:
