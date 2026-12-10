@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 function loadRootEnvIfPresent(): void {
   const envPath = resolve(process.cwd(), "..", ".env");
@@ -27,6 +28,7 @@ function loadRootEnvIfPresent(): void {
 
 loadRootEnvIfPresent();
 process.env.NODE_ENV = "test";
+process.env.UPLOAD_DIR = join(tmpdir(), "doclens-test-uploads");
 if (process.env.TEST_DATABASE_URL) {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 }

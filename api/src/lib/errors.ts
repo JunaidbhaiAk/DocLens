@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import { MulterError } from "multer";
 import { ZodError } from "zod";
 import { logger } from "./logger.js";
 
@@ -35,6 +36,19 @@ export function errorHandler(
   if (err instanceof AppError) {
     res.status(err.statusCode).json({
       error: { code: err.code, message: err.message },
+    });
+    return;
+  }
+
+  if (err instanceof MulterError) {
+    if (err.code === "LIMIT_FILE_SIZE") {
+      res.status(413).json({
+        error: { code: "FILE_TOO_LARGE", message: "File exceeds the maximum allowed size." },
+      });
+      return;
+    }
+    res.status(400).json({
+      error: { code: "UPLOAD_ERROR", message: err.message },
     });
     return;
   }

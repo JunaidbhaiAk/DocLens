@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import request from "supertest";
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
@@ -5,6 +6,7 @@ import { prisma } from "../src/lib/prisma.js";
 
 export async function resetDb(): Promise<void> {
   await prisma.user.deleteMany();
+  await rm(env.UPLOAD_DIR, { recursive: true, force: true });
 }
 
 export function extractCookies(setCookieHeader: string[] | string | undefined): string[] {
