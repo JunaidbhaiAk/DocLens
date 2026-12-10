@@ -7,6 +7,8 @@ import { ConversationList } from "@/components/chat/ConversationList";
 import { MessageList } from "@/components/chat/MessageList";
 import { ScopeSelector } from "@/components/chat/ScopeSelector";
 import { SourcePanel } from "@/components/chat/SourcePanel";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { Spinner } from "@/components/ui/Spinner";
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
 import type { ConversationDto, DocumentListDto } from "@/lib/types";
 
@@ -67,8 +69,13 @@ export default function ChatHomePage() {
   }
 
   if (loading) {
-    return <p className="text-sm text-muted-foreground">Loading chat...</p>;
+    return <Spinner label="Loading chat..." />;
   }
+
+  const suggestedQuestions = documents
+    .filter((d) => scopeIds.length === 0 || scopeIds.includes(d.id))
+    .flatMap((d) => d.suggestedQuestions)
+    .slice(0, 5);
 
   return (
     <div className="flex h-[calc(100vh-8rem)] flex-col overflow-hidden rounded-lg border bg-background md:flex-row">
@@ -88,9 +95,9 @@ export default function ChatHomePage() {
         />
 
         {error ? (
-          <p role="alert" className="mx-4 mt-3 rounded border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {error}
-          </p>
+          <div className="mx-4 mt-3">
+            <ErrorBanner message={error} onRetry={() => void loadData()} />
+          </div>
         ) : null}
 
         <MessageList
@@ -98,7 +105,7 @@ export default function ChatHomePage() {
           streamingText={null}
           activeCitationId={null}
           onSelectCitation={() => undefined}
-          suggestedQuestions={[]}
+          suggestedQuestions={suggestedQuestions}
           onPickQuestion={(q) => void handleCreateConversation(q)}
         />
 

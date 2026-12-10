@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { DocumentTable } from "@/components/documents/DocumentTable";
 import { UploadDropzone } from "@/components/documents/UploadDropzone";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { Spinner } from "@/components/ui/Spinner";
 import { ApiError, apiGet } from "@/lib/api";
 import type { DocumentListDto } from "@/lib/types";
 
@@ -85,32 +86,17 @@ export default function DocumentsPage() {
 
       <UploadDropzone existingDocuments={documents} onUploaded={loadDocuments} />
 
-      {loading ? (
-        <p className="text-sm text-muted-foreground">Loading documents...</p>
-      ) : null}
+      {loading ? <Spinner label="Loading documents..." /> : null}
 
       {!loading && error ? (
-        <Card className="border-destructive/40">
-          <CardContent className="flex items-center justify-between gap-4 py-4">
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-            <Button type="button" variant="outline" size="sm" onClick={() => void loadDocuments()}>
-              Retry
-            </Button>
-          </CardContent>
-        </Card>
+        <ErrorBanner message={error} onRetry={() => void loadDocuments()} />
       ) : null}
 
       {!loading && !error && documents.length === 0 ? (
-        <Card>
-          <CardContent className="py-10 text-center">
-            <p className="text-sm font-medium">No documents yet</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Upload your first document above to get started.
-            </p>
-          </CardContent>
-        </Card>
+        <EmptyState
+          title="No documents yet"
+          description="Upload your first PDF, DOCX, TXT, or Markdown document above to get started."
+        />
       ) : null}
 
       {!loading && documents.length > 0 ? (

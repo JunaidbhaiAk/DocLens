@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { AssistantMessage } from "@/components/chat/AssistantMessage";
 import type { CitationDto, MessageDto } from "@/lib/types";
 
@@ -20,6 +21,12 @@ export function MessageList({
   suggestedQuestions,
   onPickQuestion,
 }: MessageListProps) {
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, streamingText]);
+
   if (messages.length === 0 && streamingText === null) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-12 text-center">
@@ -76,6 +83,7 @@ export function MessageList({
           )}
         </div>
       ) : null}
+      <div ref={bottomRef} />
     </div>
   );
 }

@@ -37,6 +37,7 @@ export interface DocumentListDto {
   updatedAt: string;
   versionCount: number;
   citedMessageCount: number;
+  suggestedQuestions: string[];
   currentVersion: VersionSummaryDto | null;
   latestVersion: VersionSummaryDto | null;
   pendingVersion: VersionSummaryDto | null;
