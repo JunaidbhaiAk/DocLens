@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,6 +38,7 @@ vi.mock("../src/lib/llm.js", () => ({
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
 import { recoverInterruptedVersions, sweepOrphanFiles } from "../src/ingestion/cleanup.js";
+import { parseDocx } from "../src/ingestion/parseDocx.js";
 import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
 import { resetDb, signupUser } from "./helpers.js";
@@ -189,5 +190,15 @@ describe("Ingestion Pipeline & Recovery", () => {
     expect(v2After?.errorCode).toBe("INTERRUPTED");
     expect(existsSync(orphanPath)).toBe(false);
     expect(existsSync(join(env.UPLOAD_DIR, user.id, v1Id))).toBe(true);
+  });
+
+  it("converts DOCX tables without thead/th into GFM pipe tables", async () => {
+    const docxPath = resolve(process.cwd(), "..", "eval", "docs", "vendor-sla.docx");
+    const parsed = await parseDocx(docxPath);
+    const md = parsed.pages[0]?.markdown ?? "";
+
+    expect(md).toContain("| Monthly Uptime | Service Credit |");
+    expect(md).toContain("| --- | --- |");
+    expect(md).toContain("| Below 99.0% | 25% credit |");
   });
 });
