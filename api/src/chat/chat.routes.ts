@@ -1,0 +1,99 @@
+import { Router } from "express";
+import { asyncHandler } from "../lib/errors.js";
+import { askRateLimit } from "../middleware/rateLimits.js";
+import { getAuthUserId, requireAuth } from "../middleware/requireAuth.js";
+import {
+  conversationIdParamsSchema,
+  createConversationSchema,
+  parseAskQuestionBody,
+  updateConversationSchema,
+} from "./chat.schemas.js";
+import * as chatService from "./chat.service.js";
+
+export const chatRouter = Router();
+
+chatRouter.use(requireAuth);
+
+chatRouter.get(
+  "/",
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const conversations = await chatService.listConversations(userId);
+    res.status(200).json({ conversations });
+  }),
+);
+
+chatRouter.post(
+  "/",
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const { scopeDocumentIds } = createConversationSchema.parse(req.body ?? {});
+    const conversation = await chatService.createConversation(userId, scopeDocumentIds);
+    res.status(201).json(conversation);
+  }),
+);
+
+chatRouter.patch(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const { id } = conversationIdParamsSchema.parse(req.params);
+    const input = updateConversationSchema.parse(req.body);
+    const conversation = await chatService.updateConversation(userId, id, input);
+    res.status(200).json(conversation);
+  }),
+);
+
+chatRouter.delete(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const { id } = conversationIdParamsSchema.parse(req.params);
+    await chatService.deleteConversation(userId, id);
+    res.status(204).send();
+  }),
+);
+
+chatRouter.get(
+  "/:id/messages",
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const { id } = conversationIdParamsSchema.parse(req.params);
+    const messages = await chatService.listMessages(userId, id);
+    res.status(200).json({ messages });
+  }),
+);
+
+chatRouter.post(
+  "/:id/messages",
+  askRateLimit,
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const { id } = conversationIdParamsSchema.parse(req.params);
+    const { question } = parseAskQuestionBody(req.body);
+
+    // Verify ownership before switching response into SSE mode.
+    await chatService.getOwnedConversation(userId, id);
+
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders();
+
+    const emit = (event: "token" | "final" | "error", data: unknown) => {
+      if (res.writableEnded) {
+        return;
+      }
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      await chatService.answerQuestionStream(userId, id, question, emit);
+    } finally {
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  }),
+);
