@@ -14,6 +14,7 @@ import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { Spinner } from "@/components/ui/Spinner";
 import { ApiError, apiDelete, apiGet, apiPost, apiUpload } from "@/lib/api";
 import type { ConversationDto, DocumentDetailDto, DocumentListDto } from "@/lib/types";
+import { validateClientUploadFile } from "@/lib/uploadLimits";
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
 
@@ -82,6 +83,12 @@ export default function DocumentDetailPage() {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file || !doc) {
+      return;
+    }
+
+    const validationError = validateClientUploadFile(file);
+    if (validationError) {
+      toast.error(validationError);
       return;
     }
 
