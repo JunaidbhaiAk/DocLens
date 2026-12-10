@@ -13,3 +13,8 @@
 
 - **Single provider and single key (`@google/genai` + `GEMINI_API_KEY`):** Switched all generation, query rewriting, overviews, inline `application/pdf` page transcription (`gemini-2.5-flash`), and embeddings (`gemini-embedding-001`) to Google Gemini via `@google/genai`, replacing Anthropic + OpenAI so the stack needs only one API key and SDK.
 - **Keep embedding dimension at 1536:** Configured `gemini-embedding-001` with `outputDimensionality: 1536` (`EMBEDDING_DIM=1536`) instead of 3072 so `api/prisma/schema.prisma` (`vector(1536)`) stays unchanged without a migration; `lib/embeddings.ts` L2-normalizes returned vectors (required below 3072) and sets `taskType` (`RETRIEVAL_DOCUMENT` vs `RETRIEVAL_QUERY`).
+
+## M1: Auth & Security Middleware
+
+- **Origin check behavior (`originCheck.ts`):** On mutating requests, if `Origin` is present it must match `WEB_ORIGIN` (else 403); if `Origin` is absent, `Referer` origin is checked when present; non-browser clients (Supertest, curl, eval script) without browser origin headers are allowed while `SameSite=Lax` protects browser sessions.
+- **Auth rate limiter skipped in `test` env:** `express-rate-limit` (10 req/min on `/api/auth/signup` and `/api/auth/login`) skips when `NODE_ENV === "test"` so multi-file Supertest suites creating test users from localhost do not trigger false 429 failures.
