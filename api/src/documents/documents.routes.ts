@@ -91,3 +91,23 @@ documentsRouter.patch(
     res.status(200).json(document);
   }),
 );
+
+documentsRouter.delete(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const { id } = documentIdParamsSchema.parse(req.params);
+    await documentsService.deleteDocument(userId, id);
+    res.status(204).send();
+  }),
+);
+
+documentsRouter.delete(
+  "/:id/versions/:versionId",
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const { id, versionId } = versionIdParamsSchema.parse(req.params);
+    await documentsService.deleteDocumentVersion(userId, id, versionId);
+    res.status(204).send();
+  }),
+);

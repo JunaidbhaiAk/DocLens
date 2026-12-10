@@ -3,23 +3,29 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-import { StatusBadge } from "@/components/documents/StatusBadge";
-import { Badge } from "@/components/ui/badge";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { toast } from "sonner";
+import { DocumentOverview } from "@/components/documents/DocumentOverview";
+import { VersionList } from "@/components/documents/VersionList";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { ApiError, apiGet, apiPost } from "@/lib/api";
-import type { ConversationDto, DocumentDetailDto } from "@/lib/types";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ApiError, apiDelete, apiGet, apiPost, apiUpload } from "@/lib/api";
+import type { ConversationDto, DocumentDetailDto, DocumentListDto } from "@/lib/types";
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
 
 export default function DocumentDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [doc, setDoc] = useState<DocumentDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const loadDetail = useCallback(async () => {
     try {
@@ -40,6 +46,20 @@ export default function DocumentDetailPage() {
     void loadDetail();
   }, [loadDetail]);
 
+  const hasPending = Boolean(
+    doc?.versions.some((v) => v.status === "QUEUED" || v.status === "PROCESSING"),
+  );
+
+  useEffect(() => {
+    if (!hasPending) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void loadDetail();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [hasPending, loadDetail]);
+
   async function handleAskQuestion(question: string) {
     if (!doc || asking) {
       return;
@@ -53,6 +73,40 @@ export default function DocumentDetailPage() {
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to start chat.");
       setAsking(false);
+    }
+  }
+
+  async function handleNewVersionFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !doc) {
+      return;
+    }
+
+    setUploading(true);
+    try {
+      await apiUpload<DocumentListDto>(`/documents/${doc.id}/versions`, file);
+      toast.success(`Uploaded new version from "${file.name}"`);
+      await loadDetail();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to upload new version.");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleDeleteDocument() {
+    if (!doc) {
+      return;
+    }
+    setDeleting(true);
+    try {
+      await apiDelete<void>(`/documents/${doc.id}`);
+      toast.success(`Deleted "${doc.title}"`);
+      router.push("/documents");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to delete document.");
+      setDeleting(false);
     }
   }
 
@@ -82,6 +136,15 @@ export default function DocumentDetailPage() {
 
   return (
     <div className="space-y-6">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+        className="sr-only"
+        aria-label="Upload new document version"
+        onChange={handleNewVersionFile}
+      />
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <Link href="/documents" className="text-xs text-muted-foreground hover:underline">
@@ -89,89 +152,36 @@ export default function DocumentDetailPage() {
           </Link>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">{doc.title}</h1>
         </div>
-        <Button
-          type="button"
-          disabled={asking}
-          onClick={() => void handleAskQuestion("Summarize the key points in this document.")}
-        >
-          Chat with this document
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={hasPending || uploading}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {uploading ? "Uploading..." : "Upload new version"}
+          </Button>
+          <Button
+            type="button"
+            disabled={asking}
+            onClick={() => void handleAskQuestion("Summarize the key points in this document.")}
+          >
+            Chat with this document
+          </Button>
+          <Button type="button" variant="destructive" onClick={() => setDeleteOpen(true)}>
+            Delete
+          </Button>
+        </div>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Overview</CardTitle>
-          <CardDescription>
-            Auto-generated summary, topics, and suggested questions for the current version.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {!overview ? (
-            <p className="text-sm text-muted-foreground">
-              No overview available for this version yet.
-            </p>
-          ) : (
-            <>
-              <p className="text-sm leading-relaxed">{overview.summary}</p>
-              <div className="flex flex-wrap gap-1.5">
-                {overview.keyTopics.map((topic) => (
-                  <Badge key={topic} variant="secondary">
-                    {topic}
-                  </Badge>
-                ))}
-              </div>
-              <div className="space-y-2 pt-2">
-                <p className="text-xs font-medium uppercase text-muted-foreground">
-                  Suggested questions
-                </p>
-                <div className="space-y-2">
-                  {overview.suggestedQuestions.map((question) => (
-                    <div
-                      key={question}
-                      className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"
-                    >
-                      <span>{question}</span>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={asking}
-                        onClick={() => void handleAskQuestion(question)}
-                      >
-                        Ask
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
+      <DocumentOverview overview={overview} asking={asking} onAskQuestion={handleAskQuestion} />
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Versions</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="divide-y">
-            {doc.versions.map((ver) => (
-              <div key={ver.id} className="flex items-center justify-between py-2.5 text-sm">
-                <div className="flex items-center gap-3">
-                  <span className="font-medium">v{ver.versionNumber}</span>
-                  <StatusBadge version={ver} />
-                  {ver.id === doc.currentVersionId ? (
-                    <Badge variant="outline">Current</Badge>
-                  ) : null}
-                </div>
-                <span className="text-xs text-muted-foreground">
-                  {new Date(ver.createdAt).toLocaleString()}
-                </span>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+      <VersionList
+        documentId={doc.id}
+        currentVersionId={doc.currentVersionId}
+        versions={doc.versions}
+        onChanged={loadDetail}
+      />
 
       {currentVersion && isPdf ? (
         <Card>
@@ -183,6 +193,15 @@ export default function DocumentDetailPage() {
           </CardContent>
         </Card>
       ) : null}
+
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title={`Delete "${doc.title}"?`}
+        description={`Deletes ${doc.versions.length} ${doc.versions.length === 1 ? "version" : "versions"}. ${doc.citedMessageCount} chat ${doc.citedMessageCount === 1 ? "answer" : "answers"} that used this document will be removed.`}
+        busy={deleting}
+        onConfirm={handleDeleteDocument}
+      />
     </div>
   );
 }
