@@ -30,6 +30,7 @@ vi.mock("../src/lib/llm.js", () => ({
 }));
 
 import { app } from "../src/app.js";
+import { PROMPTS } from "../src/chat/prompts.js";
 import { env } from "../src/env.js";
 import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
@@ -153,5 +154,11 @@ describe("Chat & Retrieval API", () => {
       status: "NOT_FOUND",
       content: "Upload a document first, or wait for it to finish processing.",
     });
+  });
+
+  it("instructs answer prompt to show cited calculations using only source numbers", () => {
+    expect(PROMPTS.answer).toContain("simple arithmetic");
+    expect(PROMPTS.answer).toContain("show the calculation");
+    expect(PROMPTS.answer).toContain("cite the source of each input number");
   });
 });

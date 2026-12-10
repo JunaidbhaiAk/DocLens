@@ -200,5 +200,14 @@
     "mustContain": ["1,500", "90"],
     "mustNotContain": ["1,200", "75"],
     "doc": "benefits-handbook"
+  },
+  {
+    "id": 26,
+    "category": "calculation",
+    "question": "In the benefits handbook, what is the combined total of the daily travel meal cap and the nightly hotel cap?",
+    "expect": "answer",
+    "mustContain": ["75", "240", "315"],
+    "doc": "benefits-handbook",
+    "page": 3
   }
 ]
