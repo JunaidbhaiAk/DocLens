@@ -1,0 +1,257 @@
+import { readFile } from "node:fs/promises";
+import { PDFDocument } from "pdf-lib";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { env } from "../env.js";
+import { transcribePage } from "../lib/llm.js";
+import { IngestionError, type ParsedDocument, type ParsedPage } from "./types.js";
+
+interface PositionedItem {
+  str: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface ExtractedLine {
+  y: number;
+  text: string;
+  maxHeight: number;
+  items: PositionedItem[];
+}
+
+function median(values: number[], fallback: number): number {
+  if (values.length === 0) {
+    return fallback;
+  }
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted[mid] ?? fallback;
+}
+
+function groupItemsIntoLines(items: PositionedItem[], medianHeight: number): ExtractedLine[] {
+  const tolerance = Math.max(2, medianHeight * 0.45);
+  const sorted = [...items].sort((a, b) => b.y - a.y || a.x - b.x);
+  const rows: PositionedItem[][] = [];
+
+  for (const item of sorted) {
+    const currentRow = rows[rows.length - 1];
+    const anchor = currentRow?.[0];
+    if (!currentRow || !anchor || Math.abs(anchor.y - item.y) > tolerance) {
+      rows.push([item]);
+    } else {
+      currentRow.push(item);
+    }
+  }
+
+  return rows.map((row) => {
+    const ordered = [...row].sort((a, b) => a.x - b.x);
+    let text = "";
+    let prevEnd = 0;
+    let maxHeight = 0;
+
+    for (const item of ordered) {
+      if (text.length > 0 && item.x - prevEnd > Math.max(2, item.height * 0.25)) {
+        text += " ";
+      }
+      text += item.str;
+      prevEnd = item.x + item.width;
+      if (item.height > maxHeight) {
+        maxHeight = item.height;
+      }
+    }
+
+    return {
+      y: ordered[0]?.y ?? 0,
+      text: text.replace(/\s+/g, " ").trim(),
+      maxHeight,
+      items: ordered,
+    };
+  });
+}
+
+function classifyPage(
+  lines: ExtractedLine[],
+  medianCharWidth: number,
+  markdownText: string,
+): boolean {
+  const nonSpaceChars = markdownText.replace(/\s+/g, "").length;
+  if (nonSpaceChars < 20) {
+    return true;
+  }
+
+  let gappedLines = 0;
+  let totalTokens = 0;
+  let numericTokens = 0;
+
+  for (const line of lines) {
+    let largeGaps = 0;
+    for (let i = 1; i < line.items.length; i++) {
+      const prev = line.items[i - 1];
+      const curr = line.items[i];
+      if (prev && curr && curr.x - (prev.x + prev.width) > medianCharWidth * 2) {
+        largeGaps++;
+      }
+    }
+    if (line.items.length >= 3 && largeGaps >= 2) {
+      gappedLines++;
+    }
+
+    const tokens = line.text.split(/\s+/).filter(Boolean);
+    for (const token of tokens) {
+      totalTokens++;
+      if (/^[$€£¥+-]?\d[\d,./%-]*$/.test(token)) {
+        numericTokens++;
+      }
+    }
+  }
+
+  if (gappedLines >= 4) {
+    return true;
+  }
+  return totalTokens >= 6 && numericTokens / totalTokens > 0.4;
+}
+
+function extractPageText(rawItems: unknown[]): { markdown: string; needsVision: boolean } {
+  const items: PositionedItem[] = [];
+  for (const raw of rawItems) {
+    if (typeof raw !== "object" || raw === null || !("str" in raw)) {
+      continue;
+    }
+    const candidate = raw as {
+      str?: unknown;
+      transform?: unknown;
+      width?: unknown;
+      height?: unknown;
+    };
+    const str = typeof candidate.str === "string" ? candidate.str : "";
+    if (str.trim().length === 0) {
+      continue;
+    }
+    const transform = Array.isArray(candidate.transform) ? candidate.transform : [];
+    const x = typeof transform[4] === "number" ? transform[4] : 0;
+    const y = typeof transform[5] === "number" ? transform[5] : 0;
+    const scaleY = typeof transform[3] === "number" ? Math.abs(transform[3]) : 0;
+    const height =
+      typeof candidate.height === "number" && candidate.height > 0 ? candidate.height : scaleY || 12;
+    const width = typeof candidate.width === "number" ? candidate.width : str.length * (height * 0.5);
+
+    items.push({ str, x, y, width, height });
+  }
+
+  if (items.length === 0) {
+    return { markdown: "", needsVision: true };
+  }
+
+  const medianHeight = median(
+    items.map((item) => item.height),
+    12,
+  );
+  const charWidths = items
+    .filter((item) => item.str.trim().length > 0 && item.width > 0)
+    .map((item) => item.width / item.str.length);
+  const medianCharWidth = median(charWidths, medianHeight * 0.5);
+
+  const lines = groupItemsIntoLines(items, medianHeight).filter((line) => line.text.length > 0);
+  const markdownLines = lines.map((line) => {
+    const isHeading =
+      line.maxHeight >= medianHeight * 1.25 &&
+      line.text.length <= 140 &&
+      /[a-zA-Z\p{L}]/u.test(line.text);
+    return isHeading ? `## ${line.text}` : line.text;
+  });
+
+  const markdown = markdownLines.join("\n").trim();
+  const needsVision = classifyPage(lines, medianCharWidth, markdown);
+  return { markdown, needsVision };
+}
+
+async function transcribeSinglePdfPage(srcPdf: PDFDocument, pageIndex: number): Promise<string> {
+  const singlePageDoc = await PDFDocument.create();
+  const [copied] = await singlePageDoc.copyPages(srcPdf, [pageIndex]);
+  if (!copied) {
+    throw new Error("Missing page during extraction");
+  }
+  singlePageDoc.addPage(copied);
+  const base64 = await singlePageDoc.saveAsBase64();
+  return transcribePage(base64);
+}
+
+export async function parsePdf(filePath: string): Promise<ParsedDocument> {
+  const buffer = await readFile(filePath);
+  const loadingTask = getDocument({
+    data: new Uint8Array(buffer),
+    useSystemFonts: true,
+    verbosity: 0,
+  });
+
+  let pdfDoc: Awaited<typeof loadingTask.promise>;
+  try {
+    pdfDoc = await loadingTask.promise;
+  } catch (err) {
+    const errName = err instanceof Error ? err.name : "";
+    if (errName === "PasswordException") {
+      throw new IngestionError(
+        "PDF_ENCRYPTED",
+        "This PDF is password-protected. Remove the password and upload again.",
+      );
+    }
+    throw new IngestionError("PARSE_FAILED", "Could not read this PDF file.");
+  }
+
+  try {
+    const totalPages = pdfDoc.numPages;
+    if (totalPages > env.MAX_PAGES) {
+      throw new IngestionError(
+        "TOO_MANY_PAGES",
+        `This PDF exceeds the ${env.MAX_PAGES}-page limit.`,
+      );
+    }
+
+    const pages: ParsedPage[] = [];
+    const visionCandidates: number[] = [];
+
+    for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+      const page = await pdfDoc.getPage(pageNum);
+      const textContent = await page.getTextContent();
+      const extracted = extractPageText(textContent.items);
+      pages.push({ page: pageNum, markdown: extracted.markdown });
+      if (extracted.needsVision) {
+        visionCandidates.push(pageNum);
+      }
+    }
+
+    const visionPages: number[] = [];
+    const fallbackPages: number[] = [];
+    const targets = visionCandidates.slice(0, env.MAX_VISION_PAGES);
+
+    if (targets.length > 0) {
+      const srcPdf = await PDFDocument.load(buffer, { ignoreEncryption: true });
+      for (const pageNum of targets) {
+        const pageEntry = pages[pageNum - 1];
+        if (!pageEntry) {
+          continue;
+        }
+        try {
+          const transcribed = await transcribeSinglePdfPage(srcPdf, pageNum - 1);
+          pageEntry.markdown = transcribed;
+          visionPages.push(pageNum);
+        } catch {
+          fallbackPages.push(pageNum);
+        }
+      }
+    }
+
+    return {
+      pageCount: totalPages,
+      pages,
+      parseStats: {
+        totalPages,
+        visionPages,
+        fallbackPages,
+      },
+    };
+  } finally {
+    await loadingTask.destroy().catch(() => undefined);
+  }
+}

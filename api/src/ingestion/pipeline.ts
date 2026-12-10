@@ -1,0 +1,243 @@
+import { randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { embedDocuments } from "../lib/embeddings.js";
+import { logger } from "../lib/logger.js";
+import { prisma } from "../lib/prisma.js";
+import { resolveStoragePath } from "../lib/storage.js";
+import { chunkDocument, type ChunkOutput } from "./chunker.js";
+import { generateDocumentOverview } from "./overview.js";
+import { parseDocx } from "./parseDocx.js";
+import { parsePdf } from "./parsePdf.js";
+import { parseText } from "./parseText.js";
+import { IngestionError, type ParsedDocument } from "./types.js";
+
+const CHUNK_INSERT_BATCH = 100;
+
+class AbortedDeletionError extends Error {
+  constructor() {
+    super("Document or version was deleted during processing");
+    this.name = "AbortedDeletionError";
+  }
+}
+
+async function ensureVersionAlive(versionId: string) {
+  const version = await prisma.documentVersion.findUnique({
+    where: { id: versionId },
+    select: {
+      id: true,
+      documentId: true,
+      userId: true,
+      storageKey: true,
+      mimeType: true,
+      document: {
+        select: { id: true, title: true, currentVersionId: true },
+      },
+    },
+  });
+
+  if (!version) {
+    throw new AbortedDeletionError();
+  }
+  return version;
+}
+
+async function parseByMimeType(filePath: string, mimeType: string): Promise<ParsedDocument> {
+  if (mimeType === "application/pdf") {
+    return parsePdf(filePath);
+  }
+  if (mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+    return parseDocx(filePath);
+  }
+  return parseText(filePath);
+}
+
+function isForeignKeyViolation(err: unknown): boolean {
+  if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2003") {
+    return true;
+  }
+  if (typeof err === "object" && err !== null && "code" in err) {
+    const code = (err as { code?: unknown }).code;
+    return code === "23503";
+  }
+  return false;
+}
+
+async function insertChunksWithEmbeddings(
+  version: { id: string; documentId: string; userId: string },
+  chunks: ChunkOutput[],
+  vectors: number[][],
+): Promise<void> {
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.chunk.deleteMany({ where: { versionId: version.id } });
+
+      for (let i = 0; i < chunks.length; i += CHUNK_INSERT_BATCH) {
+        const chunkBatch = chunks.slice(i, i + CHUNK_INSERT_BATCH);
+        const rowsSql = chunkBatch.map((chunk, offset) => {
+          const vec = vectors[i + offset];
+          if (!vec) {
+            throw new IngestionError("EMBEDDING_FAILED", "Embedding generation failed.");
+          }
+          const vecStr = `[${vec.join(",")}]`;
+          return Prisma.sql`(
+            ${randomUUID()}::uuid,
+            ${version.documentId}::uuid,
+            ${version.id}::uuid,
+            ${version.userId}::uuid,
+            ${chunk.chunkIndex},
+            ${chunk.kind}::"ChunkKind",
+            ${chunk.content},
+            ${chunk.embedText},
+            ${chunk.sectionPath},
+            ${chunk.pageStart},
+            ${chunk.pageEnd},
+            ${chunk.tokenCount},
+            ${vecStr}::vector
+          )`;
+        });
+
+        await tx.$executeRaw(
+          Prisma.sql`INSERT INTO "Chunk" ("id", "documentId", "versionId", "userId", "chunkIndex", "kind", "content", "embedText", "sectionPath", "pageStart", "pageEnd", "tokenCount", "embedding") VALUES ${Prisma.join(rowsSql)}`,
+        );
+      }
+    });
+  } catch (err) {
+    if (isForeignKeyViolation(err)) {
+      throw new AbortedDeletionError();
+    }
+    throw err;
+  }
+}
+
+export async function runIngestionPipeline(versionId: string): Promise<void> {
+  const startedAt = Date.now();
+  let documentId: string | undefined;
+
+  try {
+    const version = await ensureVersionAlive(versionId);
+    documentId = version.documentId;
+
+    await prisma.documentVersion.updateMany({
+      where: { id: versionId },
+      data: { stage: "parsing" },
+    });
+
+    const parsed = await parseByMimeType(
+      resolveStoragePath(version.storageKey),
+      version.mimeType,
+    );
+    const hasAnyText = parsed.pages.some((page) => page.markdown.trim().length > 0);
+    if (!hasAnyText) {
+      throw new IngestionError("NO_TEXT", "We couldn't read any text from this file.");
+    }
+
+    await ensureVersionAlive(versionId);
+    const chunks = chunkDocument({
+      title: version.document.title,
+      pages: parsed.pages,
+    });
+    if (chunks.length === 0) {
+      throw new IngestionError("NO_TEXT", "We couldn't read any text from this file.");
+    }
+
+    await prisma.documentVersion.updateMany({
+      where: { id: versionId },
+      data: { stage: "embedding" },
+    });
+
+    let vectors: number[][];
+    try {
+      vectors = await embedDocuments(chunks.map((c) => c.embedText));
+    } catch {
+      throw new IngestionError("EMBEDDING_FAILED", "Embedding service failed. Please try again.");
+    }
+
+    await ensureVersionAlive(versionId);
+    await insertChunksWithEmbeddings(version, chunks, vectors);
+
+    await ensureVersionAlive(versionId);
+    await prisma.documentVersion.updateMany({
+      where: { id: versionId },
+      data: { stage: "summarizing" },
+    });
+
+    const overview = await generateDocumentOverview(version.document.title, parsed.pages);
+
+    await prisma.$transaction(async (tx) => {
+      const fresh = await tx.documentVersion.findUnique({
+        where: { id: versionId },
+        select: {
+          id: true,
+          documentId: true,
+          document: { select: { id: true, currentVersionId: true } },
+        },
+      });
+      if (!fresh) {
+        throw new AbortedDeletionError();
+      }
+
+      const oldVersionId = fresh.document.currentVersionId;
+      await tx.document.update({
+        where: { id: fresh.documentId },
+        data: { currentVersionId: fresh.id },
+      });
+
+      await tx.documentVersion.update({
+        where: { id: fresh.id },
+        data: {
+          status: "READY",
+          stage: null,
+          pageCount: parsed.pageCount,
+          parseStats: parsed.parseStats as unknown as Prisma.InputJsonValue,
+          overview: overview ? (overview as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
+          errorCode: null,
+          errorMessage: null,
+          readyAt: new Date(),
+        },
+      });
+
+      if (oldVersionId && oldVersionId !== fresh.id) {
+        await tx.documentVersion.update({
+          where: { id: oldVersionId },
+          data: { status: "SUPERSEDED" },
+        });
+        await tx.chunk.deleteMany({ where: { versionId: oldVersionId } });
+      }
+    });
+
+    logger.info(
+      { versionId, documentId, chunkCount: chunks.length, durationMs: Date.now() - startedAt },
+      "Document version ready",
+    );
+  } catch (err) {
+    if (err instanceof AbortedDeletionError) {
+      await prisma.chunk.deleteMany({ where: { versionId } }).catch(() => undefined);
+      logger.info({ versionId, documentId }, "Ingestion aborted because resource was deleted");
+      return;
+    }
+
+    const errorCode = err instanceof IngestionError ? err.code : "INGESTION_FAILED";
+    const errorMessage =
+      err instanceof IngestionError
+        ? err.message
+        : "Document processing failed. Please try again.";
+
+    await prisma.chunk.deleteMany({ where: { versionId } }).catch(() => undefined);
+    await prisma.documentVersion
+      .updateMany({
+        where: { id: versionId },
+        data: {
+          status: "FAILED",
+          stage: null,
+          errorCode,
+          errorMessage,
+        },
+      })
+      .catch(() => undefined);
+
+    logger.warn(
+      { versionId, documentId, errorCode, durationMs: Date.now() - startedAt },
+      "Document version failed",
+    );
+  }
+}

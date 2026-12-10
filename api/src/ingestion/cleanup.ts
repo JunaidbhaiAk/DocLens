@@ -1,0 +1,123 @@
+import { readdir, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { env } from "../env.js";
+import { logger } from "../lib/logger.js";
+import { prisma } from "../lib/prisma.js";
+
+const HOURLY_INTERVAL_MS = 60 * 60 * 1000;
+let cleanupTimer: ReturnType<typeof setInterval> | null = null;
+
+export async function recoverInterruptedVersions(): Promise<void> {
+  const interrupted = await prisma.documentVersion.findMany({
+    where: { status: "PROCESSING" },
+    select: { id: true, attempts: true },
+  });
+
+  for (const version of interrupted) {
+    await prisma.chunk.deleteMany({ where: { versionId: version.id } });
+    if (version.attempts >= 3) {
+      await prisma.documentVersion.update({
+        where: { id: version.id },
+        data: {
+          status: "FAILED",
+          stage: null,
+          errorCode: "INTERRUPTED",
+          errorMessage: "Processing was interrupted repeatedly. Please upload again.",
+        },
+      });
+    } else {
+      await prisma.documentVersion.update({
+        where: { id: version.id },
+        data: {
+          status: "QUEUED",
+          stage: null,
+        },
+      });
+    }
+  }
+
+  if (interrupted.length > 0) {
+    logger.info({ count: interrupted.length }, "Recovered interrupted document versions");
+  }
+}
+
+export async function sweepOrphanFiles(): Promise<void> {
+  const uploadRoot = resolve(env.UPLOAD_DIR);
+  let userDirs: string[];
+  try {
+    userDirs = await readdir(uploadRoot);
+  } catch {
+    return;
+  }
+
+  const versions = await prisma.documentVersion.findMany({
+    select: { storageKey: true },
+  });
+  const activeKeys = new Set(versions.map((v) => v.storageKey));
+
+  let removedCount = 0;
+  for (const userId of userDirs) {
+    if (userId.startsWith(".")) {
+      continue;
+    }
+    const userPath = join(uploadRoot, userId);
+    let files: string[];
+    try {
+      files = await readdir(userPath);
+    } catch {
+      continue;
+    }
+
+    for (const versionId of files) {
+      const storageKey = `${userId}/${versionId}`;
+      if (!activeKeys.has(storageKey)) {
+        await rm(join(userPath, versionId), { recursive: true, force: true }).catch(
+          () => undefined,
+        );
+        removedCount++;
+      }
+    }
+
+    const remaining = await readdir(userPath).catch(() => []);
+    if (remaining.length === 0) {
+      await rm(userPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  if (removedCount > 0) {
+    logger.info({ removedCount }, "Swept orphan upload files");
+  }
+}
+
+export async function cleanupExpiredSessions(): Promise<void> {
+  const result = await prisma.session.deleteMany({
+    where: { expiresAt: { lte: new Date() } },
+  });
+  if (result.count > 0) {
+    logger.info({ count: result.count }, "Cleaned up expired sessions");
+  }
+}
+
+export async function runStartupCleanup(): Promise<void> {
+  await recoverInterruptedVersions();
+  await sweepOrphanFiles();
+  await cleanupExpiredSessions();
+}
+
+export function startHourlyCleanup(): void {
+  if (cleanupTimer) {
+    return;
+  }
+  cleanupTimer = setInterval(() => {
+    void sweepOrphanFiles().catch(() => undefined);
+    void cleanupExpiredSessions().catch(() => undefined);
+  }, HOURLY_INTERVAL_MS);
+  cleanupTimer.unref();
+}
+
+export function stopHourlyCleanup(): void {
+  if (cleanupTimer) {
+    clearInterval(cleanupTimer);
+    cleanupTimer = null;
+  }
+}
