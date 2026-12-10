@@ -1,7 +1,20 @@
 "use client";
 
+import { Monitor, Moon, Sun, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useTheme } from "next-themes";
 import { useEffect, useState, type FormEvent } from "react";
+import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -10,52 +23,27 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ApiError, apiDelete, apiGet } from "@/lib/api";
-import type { UserDto } from "@/lib/types";
+import { usePageHeader, useWorkspace } from "@/components/workspace/WorkspaceProvider";
+import { ApiError, apiDelete } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 export default function SettingsPage() {
   const router = useRouter();
-  const [user, setUser] = useState<UserDto | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { user } = useWorkspace();
+  const { theme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
-    let active = true;
-    async function load() {
-      try {
-        const me = await apiGet<UserDto>("/auth/me");
-        if (active) {
-          setUser(me);
-        }
-      } catch (err) {
-        if (active && !(err instanceof ApiError && err.status === 401)) {
-          setError(err instanceof ApiError ? err.message : "Failed to load account.");
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
-    }
-    void load();
-    return () => {
-      active = false;
-    };
+    setMounted(true);
   }, []);
+
+  usePageHeader([{ label: "Home", href: "/home" }, { label: "Settings" }]);
 
   async function handleDeleteAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -65,106 +53,131 @@ export default function SettingsPage() {
     try {
       await apiDelete<void>("/auth/account", { password }, { redirectOn401: false });
       setDialogOpen(false);
+      toast.success("Account deleted");
       router.push("/login");
       router.refresh();
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError("Unable to delete account right now.");
-      }
+      setError(err instanceof ApiError ? err.message : "Unable to delete account right now.");
     } finally {
       setDeleting(false);
     }
   }
 
-  if (loading) {
-    return <p className="text-sm text-muted-foreground">Loading settings...</p>;
-  }
+  const themeOptions = [
+    { id: "light", label: "Light", Icon: Sun },
+    { id: "dark", label: "Dark", Icon: Moon },
+    { id: "system", label: "System", Icon: Monitor },
+  ] as const;
 
   return (
-    <div className="space-y-6">
-      <Card>
+    <div className="mx-auto max-w-2xl space-y-6">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+        <p className="text-sm text-muted-foreground">
+          Manage your appearance and private workspace account.
+        </p>
+      </div>
+
+      <Card className="rounded-xl">
         <CardHeader>
-          <CardTitle>Account</CardTitle>
+          <CardTitle className="text-base">Account</CardTitle>
           <CardDescription>Signed-in identity for this private workspace.</CardDescription>
         </CardHeader>
         <CardContent>
-          <p className="text-sm">
-            <span className="text-muted-foreground">Email: </span>
+          <div className="flex items-center justify-between text-sm">
+            <span className="text-muted-foreground">Email</span>
             <span className="font-medium">{user?.email ?? "Unknown"}</span>
-          </p>
+          </div>
         </CardContent>
       </Card>
 
-      <Card className="border-destructive/40">
+      <Card className="rounded-xl">
         <CardHeader>
-          <CardTitle className="text-destructive">Delete account</CardTitle>
+          <CardTitle className="text-base">Appearance</CardTitle>
+          <CardDescription>Choose how DocLens looks on this device.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-3 gap-2">
+            {themeOptions.map(({ id, label, Icon }) => {
+              const active = mounted && theme === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setTheme(id)}
+                  className={cn(
+                    "flex flex-col items-center gap-2 rounded-xl border p-3.5 text-xs font-medium transition-all",
+                    active
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "hover:border-muted-foreground/30 hover:bg-muted/40",
+                  )}
+                >
+                  <Icon className="size-4" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card className="rounded-xl border-destructive/40">
+        <CardHeader>
+          <CardTitle className="text-base text-destructive">Danger zone</CardTitle>
           <CardDescription>
-            Permanently deletes your account, uploaded files, documents, and chat history.
+            Permanently delete your account, folders, uploaded files, versions, chunks, and chat
+            history.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <Dialog
-            open={dialogOpen}
-            onOpenChange={(open) => {
-              setDialogOpen(open);
-              if (!open) {
-                setPassword("");
-                setError(null);
-              }
-            }}
-          >
-            <DialogTrigger asChild>
-              <Button variant="destructive">Delete account</Button>
-            </DialogTrigger>
-            <DialogContent>
-              <form onSubmit={handleDeleteAccount}>
-                <DialogHeader>
-                  <DialogTitle>Delete your account?</DialogTitle>
-                  <DialogDescription>
-                    This removes all documents, versions, chunks, files, and conversations. Enter
-                    your password to confirm.
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="my-4 space-y-3">
-                  {error ? (
-                    <p
-                      role="alert"
-                      className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-                    >
-                      {error}
-                    </p>
-                  ) : null}
-                  <div className="space-y-1.5">
-                    <Label htmlFor="delete-account-password">Password</Label>
-                    <Input
-                      id="delete-account-password"
-                      type="password"
-                      autoComplete="current-password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      disabled={deleting}
-                    />
-                  </div>
+          <AlertDialog open={dialogOpen} onOpenChange={setDialogOpen}>
+            <AlertDialogTrigger asChild>
+              <Button variant="destructive" size="sm">
+                <Trash2 className="size-3.5" />
+                Delete account
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete account permanently?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This immediately removes all folders, documents, files, vectors, and chat
+                  messages. Enter your current password to confirm.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <form onSubmit={handleDeleteAccount} className="space-y-4">
+                {error ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    {error}
+                  </p>
+                ) : null}
+                <div className="space-y-1.5">
+                  <Label htmlFor="delete-account-password">Current password</Label>
+                  <Input
+                    id="delete-account-password"
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
                 </div>
-                <DialogFooter>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setDialogOpen(false)}
+                <AlertDialogFooter>
+                  <AlertDialogCancel
                     disabled={deleting}
+                    onClick={() => {
+                      setPassword("");
+                      setError(null);
+                    }}
                   >
                     Cancel
-                  </Button>
+                  </AlertDialogCancel>
                   <Button type="submit" variant="destructive" disabled={deleting}>
-                    {deleting ? "Deleting..." : "Confirm delete"}
+                    {deleting ? "Deleting…" : "Confirm delete"}
                   </Button>
-                </DialogFooter>
+                </AlertDialogFooter>
               </form>
-            </DialogContent>
-          </Dialog>
+            </AlertDialogContent>
+          </AlertDialog>
         </CardContent>
       </Card>
     </div>

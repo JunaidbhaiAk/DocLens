@@ -23,6 +23,7 @@ export interface VersionSummaryDto {
   versionNumber: number;
   status: VersionStatus;
   stage: string | null;
+  mimeType: string;
   pageCount: number | null;
   readyAt: string | null;
   errorCode: string | null;
@@ -33,6 +34,7 @@ export interface VersionSummaryDto {
 export interface DocumentListDto {
   id: string;
   title: string;
+  folderId: string | null;
   createdAt: string;
   updatedAt: string;
   versionCount: number;
@@ -50,9 +52,27 @@ export interface DocumentVersionDetailDto extends VersionSummaryDto {
   overview: DocumentOverviewDto | null;
 }
 
+export interface FolderBreadcrumbDto {
+  id: string;
+  name: string;
+}
+
+export interface ConversationDto {
+  id: string;
+  title: string | null;
+  folderId: string | null;
+  folderName: string | null;
+  scopeDocumentIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DocumentDetailDto {
   id: string;
   title: string;
+  folderId: string | null;
+  breadcrumbs: FolderBreadcrumbDto[];
+  conversations: ConversationDto[];
   currentVersionId: string | null;
   citedMessageCount: number;
   createdAt: string;
@@ -60,12 +80,43 @@ export interface DocumentDetailDto {
   versions: DocumentVersionDetailDto[];
 }
 
-export interface ConversationDto {
+export interface FolderSummaryDto {
   id: string;
-  title: string | null;
-  scopeDocumentIds: string[];
+  name: string;
+  parentId: string | null;
+  documentCount: number;
+  subfolderCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface WorkspaceFolderNode extends FolderSummaryDto {
+  children: WorkspaceFolderNode[];
+  documents: DocumentListDto[];
+}
+
+export interface FolderDetailDto {
+  id: string;
+  name: string;
+  parentId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  breadcrumbs: FolderBreadcrumbDto[];
+  subfolders: FolderSummaryDto[];
+  documents: DocumentListDto[];
+  conversations: ConversationDto[];
+  counts: {
+    documents: number;
+    directDocuments: number;
+    subfolders: number;
+  };
+}
+
+export interface WorkspaceTreeDto {
+  folders: WorkspaceFolderNode[];
+  rootDocuments: DocumentListDto[];
+  recentDocuments: DocumentListDto[];
+  conversations: ConversationDto[];
 }
 
 export interface CitationDto {
@@ -93,6 +144,11 @@ export interface MessageDto {
   notice: string | null;
   createdAt: string;
   citations: CitationDto[];
+}
+
+export interface SseStatusPayload {
+  stage: "searching" | "writing";
+  text: string;
 }
 
 export interface SseFinalPayload {

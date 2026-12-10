@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { ChevronDown, Globe } from "lucide-react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,112 +12,180 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
+import { flattenFolderTree } from "@/components/workspace/folderHelpers";
+import { useWorkspace } from "@/components/workspace/WorkspaceProvider";
 import type { DocumentListDto } from "@/lib/types";
 
 interface ScopeSelectorProps {
   documents: DocumentListDto[];
   selectedIds: string[];
+  folderId: string | null;
+  folderName: string | null;
   disabled?: boolean;
-  onChangeScope: (nextIds: string[]) => Promise<void> | void;
+  onChangeScope: (next: { scopeDocumentIds: string[]; folderId: string | null }) => Promise<void> | void;
 }
 
 export function ScopeSelector({
   documents,
   selectedIds,
+  folderId,
+  folderName,
   disabled,
   onChangeScope,
 }: ScopeSelectorProps) {
+  const { tree } = useWorkspace();
   const readyDocs = documents.filter((d) => d.currentVersion !== null);
+  const flatFolders = useMemo(() => (tree ? flattenFolderTree(tree.folders) : []), [tree]);
+
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<string[]>(selectedIds);
+  const [draftDocIds, setDraftDocIds] = useState<string[]>(selectedIds);
+  const [draftFolderId, setDraftFolderId] = useState<string | null>(folderId);
   const [saving, setSaving] = useState(false);
 
   function openDialog() {
-    setDraft(selectedIds);
+    setDraftDocIds(selectedIds);
+    setDraftFolderId(folderId);
     setOpen(true);
   }
 
   function toggleDoc(docId: string) {
-    setDraft((prev) =>
+    setDraftFolderId(null);
+    setDraftDocIds((prev) =>
       prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId],
     );
   }
 
-  async function saveScope(nextIds: string[]) {
+  async function saveScope(next: { scopeDocumentIds: string[]; folderId: string | null }) {
     setSaving(true);
     try {
-      await onChangeScope(nextIds);
+      await onChangeScope(next);
       setOpen(false);
     } finally {
       setSaving(false);
     }
   }
 
-  const label =
-    selectedIds.length === 0
+  const label = folderName
+    ? `Folder: ${folderName}`
+    : selectedIds.length === 0
       ? "All documents"
-      : `${selectedIds.length} ${selectedIds.length === 1 ? "document" : "documents"} selected`;
+      : `${selectedIds.length} ${selectedIds.length === 1 ? "document" : "documents"}`;
 
   return (
-    <div className="flex items-center justify-between gap-3 border-b bg-card px-4 py-2.5">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-muted-foreground">Scope:</span>
-        <Badge variant="secondary">{label}</Badge>
-      </div>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled}
+          onClick={openDialog}
+          className="h-8 gap-1.5 rounded-full px-3 text-xs font-medium"
+        >
+          {folderId ? (
+            <FileIcon type="folder" size="sm" />
+          ) : (
+            <Globe className="size-3.5 text-muted-foreground" />
+          )}
+          <span className="max-w-[160px] truncate">{label}</span>
+          <ChevronDown className="size-3 text-muted-foreground" />
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Search scope</DialogTitle>
+          <DialogDescription>
+            Ask across your whole workspace, a specific folder subtree, or chosen documents.
+          </DialogDescription>
+        </DialogHeader>
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger asChild>
-          <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={openDialog}>
-            Change scope
-          </Button>
-        </DialogTrigger>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Select document scope</DialogTitle>
-            <DialogDescription>
-              Search all ready documents, or restrict answers to selected ones.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="my-3 max-h-64 space-y-2 overflow-y-auto">
-            {readyDocs.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No ready documents yet.</p>
-            ) : (
-              readyDocs.map((doc) => {
-                const checked = draft.includes(doc.id);
-                return (
-                  <label
-                    key={doc.id}
-                    className="flex cursor-pointer items-center gap-2.5 rounded border px-3 py-2 text-sm hover:bg-muted/40"
+        <div className="space-y-4 py-2">
+          {flatFolders.length > 0 ? (
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                Folders
+              </p>
+              <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border p-1.5">
+                {flatFolders.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => {
+                      setDraftFolderId(f.id);
+                      setDraftDocIds([]);
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors ${
+                      draftFolderId === f.id
+                        ? "bg-primary/10 font-medium text-primary"
+                        : "hover:bg-accent"
+                    }`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleDoc(doc.id)}
-                      className="h-4 w-4"
-                    />
-                    <span className="truncate font-medium">{doc.title}</span>
-                  </label>
-                );
-              })
-            )}
-          </div>
+                    <FileIcon type="folder" size="sm" />
+                    <span className="truncate">{f.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
-          <DialogFooter className="gap-2 sm:gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={saving}
-              onClick={() => void saveScope([])}
-            >
-              All documents
-            </Button>
-            <Button type="button" disabled={saving} onClick={() => void saveScope(draft)}>
-              {saving ? "Saving..." : "Apply scope"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              Documents
+            </p>
+            <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border p-1.5">
+              {readyDocs.length === 0 ? (
+                <p className="px-2 py-2 text-sm text-muted-foreground">No ready documents yet.</p>
+              ) : (
+                readyDocs.map((doc) => {
+                  const checked = draftDocIds.includes(doc.id);
+                  return (
+                    <label
+                      key={doc.id}
+                      className="flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm hover:bg-accent"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleDoc(doc.id)}
+                        className="h-4 w-4 rounded accent-primary"
+                      />
+                      <FileIcon
+                        type={mimeToFileType((doc.currentVersion ?? doc.latestVersion)?.mimeType)}
+                        size="sm"
+                      />
+                      <span className="truncate font-medium">{doc.title}</span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+
+        <DialogFooter className="gap-2 sm:gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={saving}
+            onClick={() => void saveScope({ scopeDocumentIds: [], folderId: null })}
+          >
+            All documents
+          </Button>
+          <Button
+            type="button"
+            disabled={saving}
+            onClick={() =>
+              void saveScope({
+                scopeDocumentIds: draftFolderId ? [] : draftDocIds,
+                folderId: draftFolderId,
+              })
+            }
+          >
+            {saving ? "Saving…" : "Apply scope"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

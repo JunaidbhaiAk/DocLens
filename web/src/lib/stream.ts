@@ -1,7 +1,8 @@
 import { ApiError } from "./api";
-import type { SseFinalPayload } from "./types";
+import type { SseFinalPayload, SseStatusPayload } from "./types";
 
 interface StreamHandlers {
+  onStatus?: (payload: SseStatusPayload) => void;
   onToken: (text: string) => void;
   onFinal: (payload: SseFinalPayload) => void;
   onError: (message: string) => void;
@@ -24,7 +25,9 @@ function dispatchSseBlock(block: string, handlers: StreamHandlers): void {
   }
 
   const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
-  if (eventName === "token" && typeof parsed.text === "string") {
+  if (eventName === "status" && typeof parsed.text === "string") {
+    handlers.onStatus?.(parsed as unknown as SseStatusPayload);
+  } else if (eventName === "token" && typeof parsed.text === "string") {
     handlers.onToken(parsed.text);
   } else if (eventName === "final") {
     handlers.onFinal(parsed as unknown as SseFinalPayload);
@@ -41,12 +44,14 @@ export async function streamChatQuestion(
   conversationId: string,
   question: string,
   handlers: StreamHandlers,
-): Promise<void> {
+  signal?: AbortSignal,
+): Promise<boolean> {
   const res = await fetch(`/api/conversations/${conversationId}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ question }),
     credentials: "include",
+    signal,
   });
 
   if (res.status === 401 && typeof window !== "undefined") {
@@ -100,4 +105,5 @@ export async function streamChatQuestion(
   if (buffer.trim().length > 0) {
     dispatchSseBlock(buffer, handlers);
   }
+  return true;
 }

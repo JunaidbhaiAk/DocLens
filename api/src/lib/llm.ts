@@ -167,11 +167,41 @@ ${safeExcerpt}
   return null;
 }
 
-export async function rewriteQuery(history: ChatTurn[], question: string): Promise<string> {
-  if (history.length === 0 || !env.GEMINI_API_KEY) {
+function createCombinedAbortSignal(timeoutMs: number, externalSignal?: AbortSignal): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error("Timeout")), timeoutMs);
+
+  const onAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      externalSignal?.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
+export async function rewriteQuery(
+  history: ChatTurn[],
+  question: string,
+  externalSignal?: AbortSignal,
+): Promise<string> {
+  if (history.length === 0 || !env.GEMINI_API_KEY || externalSignal?.aborted) {
     return question;
   }
 
+  const combined = createCombinedAbortSignal(REWRITE_TIMEOUT_MS, externalSignal);
   try {
     const ai = getClient();
     const historyLines = history
@@ -184,7 +214,7 @@ export async function rewriteQuery(history: ChatTurn[], question: string): Promi
         model: env.LLM_MODEL_FAST,
         contents: `${PROMPTS.rewriteQuery}\n\nConversation:\n${historyLines}\n\nFollow-up question: ${question}`,
         config: {
-          abortSignal: AbortSignal.timeout(REWRITE_TIMEOUT_MS),
+          abortSignal: combined.signal,
         },
       }),
     );
@@ -193,6 +223,8 @@ export async function rewriteQuery(history: ChatTurn[], question: string): Promi
     return rewritten && rewritten.length > 0 ? rewritten : question;
   } catch {
     return question;
+  } finally {
+    combined.cleanup();
   }
 }
 
@@ -201,6 +233,7 @@ export async function streamAnswer(params: {
   history: ChatTurn[];
   question: string;
   onToken: (text: string) => void;
+  signal?: AbortSignal;
 }): Promise<string> {
   const ai = getClient();
   const contents = [
@@ -222,22 +255,30 @@ export async function streamAnswer(params: {
   let fullText = "";
 
   const runStream = async () => {
-    const stream = await ai.models.generateContentStream({
-      model: env.LLM_MODEL_ANSWER,
-      contents,
-      config: {
-        systemInstruction: PROMPTS.answer,
-        abortSignal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
-      },
-    });
+    const combined = createCombinedAbortSignal(ANSWER_TIMEOUT_MS, params.signal);
+    try {
+      const stream = await ai.models.generateContentStream({
+        model: env.LLM_MODEL_ANSWER,
+        contents,
+        config: {
+          systemInstruction: PROMPTS.answer,
+          abortSignal: combined.signal,
+        },
+      });
 
-    for await (const chunk of stream) {
-      const text = chunk.text;
-      if (text) {
-        emittedAny = true;
-        fullText += text;
-        params.onToken(text);
+      for await (const chunk of stream) {
+        if (params.signal?.aborted) {
+          break;
+        }
+        const text = chunk.text;
+        if (text) {
+          emittedAny = true;
+          fullText += text;
+          params.onToken(text);
+        }
       }
+    } finally {
+      combined.cleanup();
     }
   };
 
@@ -248,7 +289,12 @@ export async function streamAnswer(params: {
       return fullText;
     } catch (err) {
       lastError = err;
-      if (emittedAny || attempt === MAX_RETRIES || !isRetryableProviderError(err)) {
+      if (
+        params.signal?.aborted ||
+        emittedAny ||
+        attempt === MAX_RETRIES ||
+        !isRetryableProviderError(err)
+      ) {
         throw err;
       }
       const delayMs = 500 * 2 ** attempt + Math.floor(Math.random() * 150);

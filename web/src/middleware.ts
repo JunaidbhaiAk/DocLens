@@ -10,5 +10,11 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/documents/:path*", "/chat/:path*", "/settings/:path*"],
+  matcher: [
+    "/home/:path*",
+    "/folders/:path*",
+    "/documents/:path*",
+    "/chat/:path*",
+    "/settings/:path*",
+  ],
 };

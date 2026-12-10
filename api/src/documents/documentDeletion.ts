@@ -41,7 +41,7 @@ export async function getCitedCountsByVersion(versionIds: string[]): Promise<Map
 
 async function redactCitationsInTx(
   tx: Prisma.TransactionClient,
-  where: { documentId?: string; versionId?: string },
+  where: { documentId?: string | { in: string[] }; versionId?: string },
 ): Promise<void> {
   const matching = await tx.messageCitation.findMany({
     where,
@@ -77,23 +77,43 @@ async function redactCitationsInTx(
   });
 }
 
-export async function deleteOwnedDocument(
-  doc: { id: string; versions: Array<{ storageKey: string }> },
+export async function deleteDocumentsInTx(
+  tx: Prisma.TransactionClient,
+  docIds: string[],
 ): Promise<void> {
-  const storageKeys = doc.versions.map((v) => v.storageKey);
+  if (docIds.length === 0) {
+    return;
+  }
+  await redactCitationsInTx(tx, { documentId: { in: docIds } });
+  await tx.document.updateMany({
+    where: { id: { in: docIds } },
+    data: { currentVersionId: null },
+  });
+  await tx.document.deleteMany({ where: { id: { in: docIds } } });
+}
+
+export async function deleteOwnedDocuments(
+  docs: Array<{ id: string; versions: Array<{ storageKey: string }> }>,
+): Promise<void> {
+  if (docs.length === 0) {
+    return;
+  }
+  const docIds = docs.map((d) => d.id);
+  const storageKeys = docs.flatMap((d) => d.versions.map((v) => v.storageKey));
 
   await prisma.$transaction(async (tx) => {
-    await redactCitationsInTx(tx, { documentId: doc.id });
-    await tx.document.update({
-      where: { id: doc.id },
-      data: { currentVersionId: null },
-    });
-    await tx.document.delete({ where: { id: doc.id } });
+    await deleteDocumentsInTx(tx, docIds);
   });
 
   for (const key of storageKeys) {
     await removeFileIfExists(key);
   }
+}
+
+export async function deleteOwnedDocument(
+  doc: { id: string; versions: Array<{ storageKey: string }> },
+): Promise<void> {
+  await deleteOwnedDocuments([doc]);
 }
 
 export async function deleteOwnedVersion(

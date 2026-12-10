@@ -1,118 +1,233 @@
 "use client";
 
+import { MessageSquarePlus, MoreHorizontal } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-import { ChatInput } from "@/components/chat/ChatInput";
-import { ConversationList } from "@/components/chat/ConversationList";
-import { MessageList } from "@/components/chat/MessageList";
+import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import { ScopeSelector } from "@/components/chat/ScopeSelector";
-import { SourcePanel } from "@/components/chat/SourcePanel";
-import { ErrorBanner } from "@/components/ui/ErrorBanner";
-import { Spinner } from "@/components/ui/Spinner";
-import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
-import type { ConversationDto, DocumentListDto } from "@/lib/types";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { FileIcon } from "@/components/ui/FileIcon";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { usePageHeader, useWorkspace } from "@/components/workspace/WorkspaceProvider";
+import { ApiError, apiDelete, apiPatch, apiPost } from "@/lib/api";
+import type { ConversationDto } from "@/lib/types";
 
-export default function ChatHomePage() {
+export default function ChatIndexPage() {
   const router = useRouter();
-  const [conversations, setConversations] = useState<ConversationDto[]>([]);
-  const [documents, setDocuments] = useState<DocumentListDto[]>([]);
+  const { tree, allDocuments, loading, refreshTree } = useWorkspace();
   const [scopeIds, setScopeIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [folderId, setFolderId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
+  const [savingRename, setSavingRename] = useState(false);
 
-  const loadData = useCallback(async () => {
-    try {
-      const [convData, docData] = await Promise.all([
-        apiGet<{ conversations: ConversationDto[] }>("/conversations"),
-        apiGet<{ documents: DocumentListDto[] }>("/documents"),
-      ]);
-      setConversations(convData.conversations);
-      setDocuments(docData.documents);
-      setError(null);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        return;
+  const folderName = useMemo(() => {
+    if (!folderId || !tree) return null;
+    const find = (nodes: typeof tree.folders): string | null => {
+      for (const n of nodes) {
+        if (n.id === folderId) return n.name;
+        const hit = find(n.children);
+        if (hit) return hit;
       }
-      setError(err instanceof ApiError ? err.message : "Failed to load chat workspace.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      return null;
+    };
+    return find(tree.folders);
+  }, [folderId, tree]);
 
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
-
-  async function handleCreateConversation(question?: string) {
-    setSending(true);
+  async function handleNewChat() {
+    setCreating(true);
     try {
       const created = await apiPost<ConversationDto>("/conversations", {
-        scopeDocumentIds: scopeIds,
+        scopeDocumentIds: folderId ? [] : scopeIds,
+        folderId,
       });
-      const suffix = question ? `?q=${encodeURIComponent(question)}` : "";
-      router.push(`/chat/${created.id}${suffix}`);
+      await refreshTree();
+      router.push(`/chat/${created.id}`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to create conversation.");
-      setSending(false);
+      toast.error(err instanceof ApiError ? err.message : "Failed to start chat.");
+      setCreating(false);
     }
   }
 
-  async function handleRename(id: string, title: string) {
-    await apiPatch<ConversationDto>(`/conversations/${id}`, { title });
-    await loadData();
+  const headerActions = useMemo(
+    () => (
+      <div className="flex items-center gap-2">
+        <ScopeSelector
+          documents={allDocuments}
+          selectedIds={scopeIds}
+          folderId={folderId}
+          folderName={folderName}
+          disabled={creating}
+          onChangeScope={(next) => {
+            setScopeIds(next.scopeDocumentIds);
+            setFolderId(next.folderId);
+          }}
+        />
+        <Button size="sm" disabled={creating} onClick={() => void handleNewChat()}>
+          <MessageSquarePlus className="size-3.5" />
+          New chat
+        </Button>
+      </div>
+    ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allDocuments, creating, folderId, folderName, scopeIds],
+  );
+
+  usePageHeader([{ label: "Home", href: "/home" }, { label: "Chats" }], headerActions);
+
+  async function handleSaveRename() {
+    if (!renameTarget || !renameTarget.title.trim()) return;
+    setSavingRename(true);
+    try {
+      await apiPatch(`/conversations/${renameTarget.id}`, { title: renameTarget.title.trim() });
+      toast.success("Chat renamed");
+      setRenameTarget(null);
+      await refreshTree();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to rename chat.");
+    } finally {
+      setSavingRename(false);
+    }
   }
 
-  async function handleDelete(id: string) {
-    await apiDelete<void>(`/conversations/${id}`);
-    await loadData();
+  async function handleDeleteChat(id: string) {
+    try {
+      await apiDelete(`/conversations/${id}`);
+      toast.success("Chat deleted");
+      await refreshTree();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Failed to delete chat.");
+    }
   }
 
-  if (loading) {
-    return <Spinner label="Loading chat..." />;
-  }
-
-  const suggestedQuestions = documents
-    .filter((d) => scopeIds.length === 0 || scopeIds.includes(d.id))
-    .flatMap((d) => d.suggestedQuestions)
-    .slice(0, 5);
+  const conversations = tree?.conversations ?? [];
 
   return (
-    <div className="flex h-[calc(100vh-8rem)] flex-col overflow-hidden rounded-lg border bg-background md:flex-row">
-      <ConversationList
-        conversations={conversations}
-        onCreate={() => handleCreateConversation()}
-        onRename={handleRename}
-        onDelete={handleDelete}
-      />
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <ScopeSelector
-          documents={documents}
-          selectedIds={scopeIds}
-          disabled={sending}
-          onChangeScope={(next) => setScopeIds(next)}
-        />
-
-        {error ? (
-          <div className="mx-4 mt-3">
-            <ErrorBanner message={error} onRetry={() => void loadData()} />
-          </div>
-        ) : null}
-
-        <MessageList
-          messages={[]}
-          streamingText={null}
-          activeCitationId={null}
-          onSelectCitation={() => undefined}
-          suggestedQuestions={suggestedQuestions}
-          onPickQuestion={(q) => void handleCreateConversation(q)}
-        />
-
-        <ChatInput disabled={sending} onSend={(q) => handleCreateConversation(q)} />
+    <div className="mx-auto max-w-4xl space-y-6">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Chats</h1>
+        <p className="text-sm text-muted-foreground">
+          {conversations.length} {conversations.length === 1 ? "conversation" : "conversations"} in
+          your workspace.
+        </p>
       </div>
 
-      <SourcePanel citation={null} onOpenPdf={() => undefined} />
+      {loading ? (
+        <div className="space-y-2.5">
+          <Skeleton className="h-16 w-full rounded-xl" />
+          <Skeleton className="h-16 w-full rounded-xl" />
+          <Skeleton className="h-16 w-full rounded-xl" />
+        </div>
+      ) : conversations.length === 0 ? (
+        <EmptyState
+          title="No chats yet"
+          description="Pick a scope in the header or ask across all your ready documents."
+          actionLabel="Start a chat"
+          onAction={() => void handleNewChat()}
+        />
+      ) : (
+        <div className="overflow-hidden rounded-xl border bg-card">
+          <div className="divide-y">
+            {conversations.map((conv) => (
+              <div
+                key={conv.id}
+                className="group flex items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-muted/40"
+              >
+                <Link href={`/chat/${conv.id}`} className="flex min-w-0 flex-1 items-center gap-3">
+                  <FileIcon type="chat" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{conv.title ?? "Untitled chat"}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {conv.folderName
+                        ? `Folder: ${conv.folderName}`
+                        : conv.scopeDocumentIds.length > 0
+                          ? `${conv.scopeDocumentIds.length} scoped ${conv.scopeDocumentIds.length === 1 ? "document" : "documents"}`
+                          : "All documents"}{" "}
+                      · {new Date(conv.updatedAt).toLocaleDateString()}
+                    </p>
+                  </div>
+                </Link>
+
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`Actions for ${conv.title ?? "chat"}`}
+                      className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <MoreHorizontal className="size-4" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem
+                      onClick={() =>
+                        setRenameTarget({ id: conv.id, title: conv.title ?? "" })
+                      }
+                    >
+                      Rename
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onClick={() => void handleDeleteChat(conv.id)}
+                    >
+                      Delete
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <Dialog open={renameTarget !== null} onOpenChange={(open) => !open && setRenameTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Rename chat</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="rename-chat-title">Title</Label>
+            <Input
+              id="rename-chat-title"
+              autoFocus
+              value={renameTarget?.title ?? ""}
+              onChange={(e) =>
+                setRenameTarget((prev) => (prev ? { ...prev, title: e.target.value } : null))
+              }
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRenameTarget(null)} disabled={savingRename}>
+              Cancel
+            </Button>
+            <Button
+              disabled={savingRename || !renameTarget?.title.trim()}
+              onClick={() => void handleSaveRename()}
+            >
+              {savingRename ? "Saving…" : "Save"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

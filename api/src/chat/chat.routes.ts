@@ -27,8 +27,8 @@ chatRouter.post(
   "/",
   asyncHandler(async (req, res) => {
     const userId = getAuthUserId(req);
-    const { scopeDocumentIds } = createConversationSchema.parse(req.body ?? {});
-    const conversation = await chatService.createConversation(userId, scopeDocumentIds);
+    const { scopeDocumentIds, folderId } = createConversationSchema.parse(req.body ?? {});
+    const conversation = await chatService.createConversation(userId, scopeDocumentIds, folderId);
     res.status(201).json(conversation);
   }),
 );
@@ -81,16 +81,31 @@ chatRouter.post(
     res.setHeader("X-Accel-Buffering", "no");
     res.flushHeaders();
 
-    const emit = (event: "token" | "final" | "error", data: unknown) => {
-      if (res.writableEnded) {
+    const abortController = new AbortController();
+    const onClose = () => {
+      if (!res.writableFinished) {
+        abortController.abort();
+      }
+    };
+    res.on("close", onClose);
+
+    const emit = (event: "token" | "status" | "final" | "error", data: unknown) => {
+      if (res.writableEnded || abortController.signal.aborted) {
         return;
       }
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
     try {
-      await chatService.answerQuestionStream(userId, id, question, emit);
+      await chatService.answerQuestionStream(
+        userId,
+        id,
+        question,
+        emit,
+        abortController.signal,
+      );
     } finally {
+      res.off("close", onClose);
       if (!res.writableEnded) {
         res.end();
       }

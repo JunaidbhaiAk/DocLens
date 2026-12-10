@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { env } from "../env.js";
+import { verifyOwnedFolder } from "../folders/folders.helpers.js";
 import { AppError } from "../lib/errors.js";
 import { rewriteQuery, streamAnswer, type ChatTurn } from "../lib/llm.js";
 import { logger } from "../lib/logger.js";
@@ -16,24 +17,42 @@ import { NOT_FOUND_MESSAGE, validateCitations, type CitationSourceInput } from "
 import { formatSourcesBlock } from "./prompts.js";
 import { retrieveChunks } from "./retrieval.js";
 
-export type SseEmitter = (event: "token" | "final" | "error", data: unknown) => void;
+export type SseEmitter = (event: "token" | "status" | "final" | "error", data: unknown) => void;
+
+const conversationSelect = {
+  id: true,
+  title: true,
+  folderId: true,
+  folder: { select: { name: true } },
+  scopeDocumentIds: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.ConversationSelect;
+
+type ConversationRow = Prisma.ConversationGetPayload<{ select: typeof conversationSelect }>;
+
+function toConversationDto(row: ConversationRow) {
+  return {
+    id: row.id,
+    title: row.title,
+    folderId: row.folderId,
+    folderName: row.folder?.name ?? null,
+    scopeDocumentIds: row.scopeDocumentIds,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
 
 export async function getOwnedConversation(userId: string, conversationId: string) {
   const conv = await prisma.conversation.findFirst({
     where: { id: conversationId, userId },
-    select: {
-      id: true,
-      title: true,
-      scopeDocumentIds: true,
-      createdAt: true,
-      updatedAt: true,
-    },
+    select: conversationSelect,
   });
 
   if (!conv) {
     throw new AppError(404, "NOT_FOUND", "Conversation not found.");
   }
-  return conv;
+  return toConversationDto(conv);
 }
 
 async function validateOwnedScopeIds(userId: string, scopeIds: string[]): Promise<string[]> {
@@ -52,61 +71,60 @@ async function validateOwnedScopeIds(userId: string, scopeIds: string[]): Promis
 }
 
 export async function listConversations(userId: string) {
-  return prisma.conversation.findMany({
+  const rows = await prisma.conversation.findMany({
     where: { userId },
     orderBy: { updatedAt: "desc" },
-    select: {
-      id: true,
-      title: true,
-      scopeDocumentIds: true,
-      createdAt: true,
-      updatedAt: true,
-    },
+    select: conversationSelect,
   });
+  return rows.map(toConversationDto);
 }
 
-export async function createConversation(userId: string, scopeDocumentIds: string[]) {
+export async function createConversation(
+  userId: string,
+  scopeDocumentIds: string[],
+  folderId?: string | null,
+) {
   const validScope = await validateOwnedScopeIds(userId, scopeDocumentIds);
-  return prisma.conversation.create({
+  if (folderId) {
+    await verifyOwnedFolder(userId, folderId);
+  }
+  const created = await prisma.conversation.create({
     data: {
       userId,
+      folderId: folderId ?? null,
       scopeDocumentIds: validScope,
     },
-    select: {
-      id: true,
-      title: true,
-      scopeDocumentIds: true,
-      createdAt: true,
-      updatedAt: true,
-    },
+    select: conversationSelect,
   });
+  return toConversationDto(created);
 }
 
 export async function updateConversation(
   userId: string,
   conversationId: string,
-  input: { title?: string; scopeDocumentIds?: string[] },
+  input: { title?: string; scopeDocumentIds?: string[]; folderId?: string | null },
 ) {
   await getOwnedConversation(userId, conversationId);
-  const data: Prisma.ConversationUpdateInput = {};
+  const data: Prisma.ConversationUncheckedUpdateInput = {};
   if (input.title !== undefined) {
     data.title = input.title;
   }
   if (input.scopeDocumentIds !== undefined) {
     data.scopeDocumentIds = await validateOwnedScopeIds(userId, input.scopeDocumentIds);
   }
+  if (input.folderId !== undefined) {
+    if (input.folderId) {
+      await verifyOwnedFolder(userId, input.folderId);
+    }
+    data.folderId = input.folderId;
+  }
 
-  return prisma.conversation.update({
+  const updated = await prisma.conversation.update({
     where: { id: conversationId },
     data,
-    select: {
-      id: true,
-      title: true,
-      scopeDocumentIds: true,
-      createdAt: true,
-      updatedAt: true,
-    },
+    select: conversationSelect,
   });
+  return toConversationDto(updated);
 }
 
 export async function deleteConversation(userId: string, conversationId: string): Promise<void> {
@@ -152,6 +170,7 @@ export async function answerQuestionStream(
   conversationId: string,
   question: string,
   emit: SseEmitter,
+  signal?: AbortSignal,
 ): Promise<void> {
   const conversation = await getOwnedConversation(userId, conversationId);
   const recentMessages = await prisma.message.findMany({
@@ -172,7 +191,15 @@ export async function answerQuestionStream(
     }),
   ]);
 
-  const scope = await resolveConversationScope(userId, conversation.scopeDocumentIds);
+  if (signal?.aborted) {
+    return;
+  }
+
+  const scope = await resolveConversationScope(
+    userId,
+    conversation.scopeDocumentIds,
+    conversation.folderId,
+  );
   if (scope.emptyReply) {
     emit("token", { text: scope.emptyReply });
     emit(
@@ -189,8 +216,17 @@ export async function answerQuestionStream(
   }
 
   try {
-    const searchQuery = history.length > 0 ? await rewriteQuery(history, question) : question;
+    emit("status", { stage: "searching", text: "Searching your documents…" });
+    const searchQuery =
+      history.length > 0 ? await rewriteQuery(history, question, signal) : question;
+    if (signal?.aborted) {
+      return;
+    }
+
     const retrieval = await retrieveChunks(userId, searchQuery, scope.readyIds);
+    if (signal?.aborted) {
+      return;
+    }
 
     const belowThreshold =
       retrieval.chunks.length === 0 ||
@@ -256,12 +292,18 @@ export async function answerQuestionStream(
       return;
     }
 
+    emit("status", { stage: "writing", text: "Writing…" });
     const rawAnswer = await streamAnswer({
       sourcesBlock,
       history,
       question,
       onToken: (text) => emit("token", { text }),
+      signal,
     });
+
+    if (signal?.aborted) {
+      return;
+    }
 
     const validated = validateCitations(rawAnswer, sources);
     emit(
@@ -276,6 +318,9 @@ export async function answerQuestionStream(
       }),
     );
   } catch (err) {
+    if (signal?.aborted) {
+      return;
+    }
     const errName = err instanceof Error ? err.name : "UnknownError";
     logger.warn({ conversationId, userId, errName }, "Chat answer generation failed");
     await saveAssistantReply({

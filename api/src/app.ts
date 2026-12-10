@@ -4,6 +4,7 @@ import helmet from "helmet";
 import { authRouter } from "./auth/auth.routes.js";
 import { chatRouter } from "./chat/chat.routes.js";
 import { documentsRouter } from "./documents/documents.routes.js";
+import { foldersRouter, workspaceRouter } from "./folders/folders.routes.js";
 import { AppError, asyncHandler, errorHandler } from "./lib/errors.js";
 import { httpLogger } from "./lib/logger.js";
 import { prisma } from "./lib/prisma.js";
@@ -31,6 +32,8 @@ export function createApp(): express.Express {
   );
 
   app.use("/api/auth", authRouter);
+  app.use("/api/workspace", workspaceRouter);
+  app.use("/api/folders", foldersRouter);
   app.use("/api/documents", documentsRouter);
   app.use("/api/conversations", chatRouter);
 

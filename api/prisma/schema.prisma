@@ -39,6 +39,7 @@ model User {
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
   sessions         Session[]
+  folders          Folder[]
   documents        Document[]
   documentVersions DocumentVersion[]
   chunks           Chunk[]
@@ -58,20 +59,39 @@ model Session {
   @@index([expiresAt])
 }
 
+model Folder {
+  id            String         @id @default(uuid()) @db.Uuid
+  userId        String         @db.Uuid
+  name          String
+  parentId      String?        @db.Uuid
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent        Folder?        @relation("FolderTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children      Folder[]       @relation("FolderTree")
+  documents     Document[]
+  conversations Conversation[]
+
+  @@index([userId, parentId])
+}
+
 model Document {
   id               String            @id @default(uuid()) @db.Uuid
   userId           String            @db.Uuid
+  folderId         String?           @db.Uuid
   title            String
   currentVersionId String?           @unique @db.Uuid
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
   user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folder           Folder?           @relation(fields: [folderId], references: [id], onDelete: SetNull)
   currentVersion   DocumentVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
   versions         DocumentVersion[] @relation("DocumentVersions")
   chunks           Chunk[]
   citations        MessageCitation[]
 
   @@index([userId, updatedAt])
+  @@index([userId, folderId])
 }
 
 model DocumentVersion {
@@ -132,14 +152,17 @@ model Chunk {
 model Conversation {
   id               String    @id @default(uuid()) @db.Uuid
   userId           String    @db.Uuid
+  folderId         String?   @db.Uuid
   title            String?
   scopeDocumentIds String[]  @default([]) @db.Uuid
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folder           Folder?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
   messages         Message[]
 
   @@index([userId, updatedAt])
+  @@index([userId, folderId])
 }
 
 model Message {

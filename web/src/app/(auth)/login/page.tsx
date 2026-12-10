@@ -31,7 +31,7 @@ export default function LoginPage() {
 
     try {
       await apiPost<UserDto>("/auth/login", { email, password }, { redirectOn401: false });
-      router.push("/documents");
+      router.push("/home");
       router.refresh();
     } catch (err) {
       if (err instanceof ApiError) {

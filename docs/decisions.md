@@ -27,3 +27,5 @@
 ## Free-Tier Boundaries
 
 - **Free-tier quota caps (`env.ts` + `.env.example`):** Set `MAX_FILE_MB=10`, `MAX_DOCS_PER_USER=20`, `MAX_PAGES=50`, `MAX_VISION_PAGES=10`, `MAX_CHUNKS_PER_DOC=100` (`FAILED CONTEXT_LIMIT_EXCEEDED`), and `MAX_CONTEXT_TOKENS=6000` (`CONTEXT_TOO_LARGE` SSE error) so single uploads or oversized chat contexts fail explicitly instead of exhausting free-tier Gemini RPM/TPM quotas.
+
+- **Workspace folders & `shadcn` command palette (`Folder` model + `cmdk`):** Nested folders are capped at 3 levels; `Document.folderId` uses `onDelete: SetNull` in Postgres while `DELETE /api/folders/:id` atomically redacts citations, deletes subtree documents, removes stored files, and deletes the folder tree so disk cleanup is never bypassed. Installed `shadcn` `command` component (which added `cmdk`) and wrapped the app with `next-themes` per `docs/UI_ENHANCEMENT.md`.
