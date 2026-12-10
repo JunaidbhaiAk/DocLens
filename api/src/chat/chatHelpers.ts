@@ -1,7 +1,10 @@
 import type { Prisma } from "@prisma/client";
+import { collectOwnedSubtreeIds } from "../folders/folders.helpers.js";
 import { prisma } from "../lib/prisma.js";
 
 export const NO_DOCS_MESSAGE = "Upload a document first, or wait for it to finish processing.";
+export const EMPTY_FOLDER_MESSAGE =
+  "No documents in this folder yet. Upload documents to this folder first.";
 export const SCOPED_DELETED_MESSAGE =
   "The documents in this chat were deleted. Pick documents to chat with.";
 export const AI_ERROR_MESSAGE = "The AI service is temporarily unavailable. Please try again.";
@@ -77,7 +80,48 @@ export function toCitationDto(row: CitationRow): CitationDto {
   };
 }
 
-export async function resolveConversationScope(userId: string, scopeDocumentIds: string[]) {
+function countUnreadyNotice(unreadyCount: number): string | null {
+  return unreadyCount > 0
+    ? `${unreadyCount} ${unreadyCount === 1 ? "document is still processing and wasn't searched." : "documents are still processing and weren't searched."}`
+    : null;
+}
+
+export async function resolveConversationScope(
+  userId: string,
+  scopeDocumentIds: string[],
+  folderId?: string | null,
+) {
+  if (scopeDocumentIds.length === 0 && folderId) {
+    const subtreeIds = await collectOwnedSubtreeIds(userId, folderId).catch(() => null);
+    if (!subtreeIds) {
+      return {
+        readyIds: [] as string[],
+        emptyReply: SCOPED_DELETED_MESSAGE,
+        notice: null as string | null,
+      };
+    }
+
+    const folderDocs = await prisma.document.findMany({
+      where: { userId, folderId: { in: subtreeIds } },
+      select: { id: true, currentVersionId: true },
+    });
+
+    if (folderDocs.length === 0) {
+      return {
+        readyIds: [] as string[],
+        emptyReply: EMPTY_FOLDER_MESSAGE,
+        notice: null as string | null,
+      };
+    }
+
+    const readyIds = folderDocs.filter((d) => d.currentVersionId !== null).map((d) => d.id);
+    const notice = countUnreadyNotice(folderDocs.length - readyIds.length);
+    if (readyIds.length === 0) {
+      return { readyIds, emptyReply: NO_DOCS_MESSAGE, notice };
+    }
+    return { readyIds, emptyReply: null, notice };
+  }
+
   if (scopeDocumentIds.length === 0) {
     const readyCount = await prisma.document.count({
       where: { userId, currentVersionId: { not: null } },
@@ -92,11 +136,7 @@ export async function resolveConversationScope(userId: string, scopeDocumentIds:
         versions: { some: { status: { in: ["QUEUED", "PROCESSING"] } } },
       },
     });
-    const notice =
-      processingCount > 0
-        ? `${processingCount} ${processingCount === 1 ? "document is still processing and wasn't searched." : "documents are still processing and weren't searched."}`
-        : null;
-    return { readyIds: [] as string[], emptyReply: null, notice };
+    return { readyIds: [] as string[], emptyReply: null, notice: countUnreadyNotice(processingCount) };
   }
 
   const scopedDocs = await prisma.document.findMany({
@@ -113,11 +153,7 @@ export async function resolveConversationScope(userId: string, scopeDocumentIds:
   }
 
   const readyIds = scopedDocs.filter((d) => d.currentVersionId !== null).map((d) => d.id);
-  const unreadyCount = scopedDocs.length - readyIds.length;
-  const notice =
-    unreadyCount > 0
-      ? `${unreadyCount} ${unreadyCount === 1 ? "document is still processing and wasn't searched." : "documents are still processing and weren't searched."}`
-      : null;
+  const notice = countUnreadyNotice(scopedDocs.length - readyIds.length);
 
   if (readyIds.length === 0) {
     return { readyIds, emptyReply: NO_DOCS_MESSAGE, notice };

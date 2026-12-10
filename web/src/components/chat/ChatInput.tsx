@@ -1,22 +1,31 @@
 "use client";
 
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { ArrowUp, Square } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 
 interface ChatInputProps {
-  disabled: boolean;
+  streaming: boolean;
   onSend: (question: string) => Promise<void> | void;
+  onStop?: () => void;
 }
 
-export function ChatInput({ disabled, onSend }: ChatInputProps) {
+export function ChatInput({ streaming, onSend, onStop }: ChatInputProps) {
   const [question, setQuestion] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 148)}px`;
+  }, [question]);
 
   function submitCurrent() {
     const trimmed = question.trim();
-    if (!trimmed || disabled) {
-      return;
-    }
+    if (!trimmed || streaming) return;
     setQuestion("");
     void onSend(trimmed);
   }
@@ -34,26 +43,53 @@ export function ChatInput({ disabled, onSend }: ChatInputProps) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="border-t bg-card p-3">
-      <Label htmlFor="chat-question-input" className="sr-only">
-        Ask a question
-      </Label>
-      <div className="flex items-end gap-2">
-        <textarea
+    <div className="bg-background px-4 pb-4 pt-2">
+      <form
+        onSubmit={handleSubmit}
+        className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border bg-card p-2 shadow-sm focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15"
+      >
+        <Label htmlFor="chat-question-input" className="sr-only">
+          Ask a question
+        </Label>
+        <Textarea
+          ref={textareaRef}
           id="chat-question-input"
-          rows={2}
+          rows={1}
           maxLength={2000}
           value={question}
-          disabled={disabled}
+          disabled={streaming}
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Ask a question (Enter to send, Shift+Enter for new line)..."
-          className="min-h-[44px] flex-1 resize-none rounded-md border bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          placeholder="Ask a question about these documents… (Shift+Enter for new line)"
+          className="min-h-[40px] flex-1 resize-none border-0 bg-transparent px-2.5 py-2 text-sm shadow-none focus-visible:ring-0"
         />
-        <Button type="submit" disabled={disabled || question.trim().length === 0}>
-          {disabled ? "Streaming..." : "Send"}
-        </Button>
-      </div>
-    </form>
+        {streaming ? (
+          <Button
+            type="button"
+            size="icon"
+            variant="destructive"
+            aria-label="Stop generating"
+            onClick={onStop}
+            className="size-9 shrink-0 rounded-xl"
+          >
+            <Square className="size-3.5 fill-current" />
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            size="icon"
+            disabled={question.trim().length === 0}
+            aria-label="Send message"
+            className="size-9 shrink-0 rounded-xl"
+          >
+            <ArrowRightIcon />
+          </Button>
+        )}
+      </form>
+    </div>
   );
+}
+
+function ArrowRightIcon() {
+  return <ArrowUp className="size-4" />;
 }

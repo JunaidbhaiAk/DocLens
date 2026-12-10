@@ -112,8 +112,19 @@ export function apiPatch<T>(path: string, body?: unknown, options?: RequestOptio
   );
 }
 
-export function apiUpload<T>(path: string, file: File, options?: RequestOptions): Promise<T> {
+export function apiUpload<T>(
+  path: string,
+  file: File,
+  options?: RequestOptions & { fields?: Record<string, string | null | undefined> },
+): Promise<T> {
   const formData = new FormData();
+  if (options?.fields) {
+    for (const [key, value] of Object.entries(options.fields)) {
+      if (value !== undefined && value !== null) {
+        formData.append(key, value);
+      }
+    }
+  }
   formData.append("file", file);
   return apiRequest<T>(
     path,

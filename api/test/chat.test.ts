@@ -95,9 +95,14 @@ describe("Chat & Retrieval API", () => {
     expect(askRes.headers["content-type"]).toContain("text/event-stream");
 
     const events = parseSseEvents(askRes.text);
+    const statusEvents = events.filter((e) => e.event === "status");
     const tokenEvents = events.filter((e) => e.event === "token");
     const finalEvent = events.find((e) => e.event === "final");
 
+    expect(statusEvents.map((e) => (e.data as { stage: string }).stage)).toEqual([
+      "searching",
+      "writing",
+    ]);
     expect(tokenEvents.length).toBeGreaterThanOrEqual(2);
     expect(finalEvent).toBeDefined();
     expect(finalEvent?.data).toMatchObject({

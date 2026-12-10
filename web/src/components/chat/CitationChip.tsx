@@ -1,6 +1,8 @@
 "use client";
 
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { CitationDto } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 interface CitationChipProps {
   marker: number;
@@ -14,25 +16,32 @@ export function CitationChip({ marker, citation, active, onSelect }: CitationChi
     return <span className="text-xs text-muted-foreground">[{marker}]</span>;
   }
 
-  let tooltip = "source deleted";
+  let tooltipText = "Source deleted";
   if (!citation.sourceDeleted) {
     const pagePart = citation.pageStart !== null ? ` · p.${citation.pageStart}` : "";
     const supersededPart = citation.sourceSuperseded ? " (superseded)" : "";
-    tooltip = `${citation.documentTitle ?? "Document"} · v${citation.versionNumber ?? "?"}${pagePart}${supersededPart}`;
+    tooltipText = `${citation.documentTitle ?? "Document"} · v${citation.versionNumber ?? "?"}${pagePart}${supersededPart}`;
   }
 
   return (
-    <button
-      type="button"
-      title={tooltip}
-      onClick={() => onSelect(citation)}
-      className={`mx-0.5 inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-        active
-          ? "bg-primary text-primary-foreground"
-          : "bg-secondary text-secondary-foreground hover:bg-primary/20"
-      }`}
-    >
-      [{marker}]
-    </button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={() => onSelect(citation)}
+          className={cn(
+            "mx-0.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            active
+              ? "bg-primary text-primary-foreground"
+              : "bg-primary/10 text-primary hover:bg-primary/20",
+          )}
+        >
+          [{marker}]
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="max-w-xs text-xs">
+        {tooltipText}
+      </TooltipContent>
+    </Tooltip>
   );
 }

@@ -1,107 +1,69 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { MessageSquarePlus, Upload } from "lucide-react";
+import { useMemo } from "react";
 import { DocumentTable } from "@/components/documents/DocumentTable";
-import { UploadDropzone } from "@/components/documents/UploadDropzone";
+import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { ErrorBanner } from "@/components/ui/ErrorBanner";
-import { Spinner } from "@/components/ui/Spinner";
-import { ApiError, apiGet } from "@/lib/api";
-import type { DocumentListDto } from "@/lib/types";
-
-interface ListDocumentsResponse {
-  documents: DocumentListDto[];
-}
+import { Skeleton } from "@/components/ui/skeleton";
+import { usePageHeader, useWorkspace } from "@/components/workspace/WorkspaceProvider";
 
 export default function DocumentsPage() {
-  const [documents, setDocuments] = useState<DocumentListDto[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const previousStatusRef = useRef<Map<string, string>>(new Map());
+  const { allDocuments, loading, setActiveDialog, startChat } = useWorkspace();
 
-  const loadDocuments = useCallback(async () => {
-    try {
-      const data = await apiGet<ListDocumentsResponse>("/documents");
-      const prevMap = previousStatusRef.current;
-      const nextMap = new Map<string, string>();
+  const headerActions = useMemo(
+    () => (
+      <div className="flex items-center gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setActiveDialog({ type: "upload", folderId: null })}
+        >
+          <Upload className="size-3.5" />
+          Upload
+        </Button>
+        <Button size="sm" onClick={() => void startChat({})}>
+          <MessageSquarePlus className="size-3.5" />
+          Ask workspace
+        </Button>
+      </div>
+    ),
+    [setActiveDialog, startChat],
+  );
 
-      for (const doc of data.documents) {
-        const status = doc.latestVersion?.status;
-        if (status) {
-          nextMap.set(doc.id, status);
-          const prevStatus = prevMap.get(doc.id);
-          if (prevStatus && prevStatus !== status) {
-            if (status === "READY") {
-              toast.success(`"${doc.title}" is ready`);
-            } else if (status === "FAILED") {
-              const reason = doc.latestVersion?.errorMessage ?? "Processing failed";
-              toast.error(`"${doc.title}" failed: ${reason}`);
-            }
-          }
-        }
-      }
-
-      previousStatusRef.current = nextMap;
-      setDocuments(data.documents);
-      setError(null);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        return;
-      }
-      setError(err instanceof ApiError ? err.message : "Failed to load documents.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadDocuments();
-  }, [loadDocuments]);
-
-  const hasPending = documents.some((doc) => doc.pendingVersion !== null);
-
-  useEffect(() => {
-    if (!hasPending) {
-      return;
-    }
-
-    const timer = setInterval(() => {
-      void loadDocuments();
-    }, 3000);
-
-    return () => {
-      clearInterval(timer);
-    };
-  }, [hasPending, loadDocuments]);
+  usePageHeader(
+    [{ label: "Home", href: "/home" }, { label: "All documents" }],
+    headerActions,
+  );
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Documents</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Upload PDF, DOCX, TXT, or Markdown files to index and ask cited questions.
-        </p>
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">All documents</h1>
+          <p className="text-sm text-muted-foreground">
+            {allDocuments.length} {allDocuments.length === 1 ? "document" : "documents"} across your
+            workspace.
+          </p>
+        </div>
       </div>
 
-      <UploadDropzone existingDocuments={documents} onUploaded={loadDocuments} />
-
-      {loading ? <Spinner label="Loading documents..." /> : null}
-
-      {!loading && error ? (
-        <ErrorBanner message={error} onRetry={() => void loadDocuments()} />
-      ) : null}
-
-      {!loading && !error && documents.length === 0 ? (
+      {loading ? (
+        <div className="space-y-2 rounded-xl border p-4">
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+        </div>
+      ) : allDocuments.length === 0 ? (
         <EmptyState
           title="No documents yet"
-          description="Upload your first PDF, DOCX, TXT, or Markdown document above to get started."
+          description="Upload a PDF, DOCX, Markdown, or TXT document to start querying with inline citations."
+          actionLabel="Upload document"
+          onAction={() => setActiveDialog({ type: "upload", folderId: null })}
         />
-      ) : null}
-
-      {!loading && documents.length > 0 ? (
-        <DocumentTable documents={documents} onChanged={loadDocuments} />
-      ) : null}
+      ) : (
+        <DocumentTable documents={allDocuments} />
+      )}
     </div>
   );
 }

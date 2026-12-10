@@ -7,6 +7,7 @@ import { uploadSingleFile } from "../middleware/upload.js";
 import {
   documentIdParamsSchema,
   renameDocumentSchema,
+  uploadDocumentFieldsSchema,
   versionIdParamsSchema,
 } from "./documents.schemas.js";
 import * as documentsService from "./documents.service.js";
@@ -64,7 +65,8 @@ documentsRouter.post(
   uploadSingleFile,
   asyncHandler(async (req, res) => {
     const userId = getAuthUserId(req);
-    const document = await documentsService.createDocument(userId, req.file);
+    const { folderId } = uploadDocumentFieldsSchema.parse(req.body ?? {});
+    const document = await documentsService.createDocument(userId, req.file, folderId);
     res.status(201).json(document);
   }),
 );
@@ -86,8 +88,8 @@ documentsRouter.patch(
   asyncHandler(async (req, res) => {
     const userId = getAuthUserId(req);
     const { id } = documentIdParamsSchema.parse(req.params);
-    const { title } = renameDocumentSchema.parse(req.body);
-    const document = await documentsService.renameDocument(userId, id, title);
+    const input = renameDocumentSchema.parse(req.body);
+    const document = await documentsService.updateDocument(userId, id, input);
     res.status(200).json(document);
   }),
 );

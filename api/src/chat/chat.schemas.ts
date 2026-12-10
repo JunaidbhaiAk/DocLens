@@ -7,6 +7,7 @@ export const conversationIdParamsSchema = z.object({
 
 export const createConversationSchema = z.object({
   scopeDocumentIds: z.array(z.string().uuid("Invalid document ID.")).optional().default([]),
+  folderId: z.string().uuid("Invalid folder ID.").nullable().optional(),
 });
 
 export const updateConversationSchema = z.object({
@@ -17,6 +18,7 @@ export const updateConversationSchema = z.object({
     .max(120, "Title must be at most 120 characters.")
     .optional(),
   scopeDocumentIds: z.array(z.string().uuid("Invalid document ID.")).optional(),
+  folderId: z.string().uuid("Invalid folder ID.").nullable().optional(),
 });
 
 const questionBodySchema = z.object({

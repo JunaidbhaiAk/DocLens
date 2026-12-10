@@ -36,7 +36,7 @@ export default function SignupPage() {
     setSubmitting(true);
     try {
       await apiPost<UserDto>("/auth/signup", { email, password }, { redirectOn401: false });
-      router.push("/documents");
+      router.push("/home");
       router.refresh();
     } catch (err) {
       if (err instanceof ApiError) {

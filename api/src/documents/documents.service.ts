@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { Prisma } from "@prisma/client";
 import { env } from "../env.js";
+import {
+  buildFolderBreadcrumbs,
+  listUserFolderRecords,
+  verifyOwnedFolder,
+} from "../folders/folders.helpers.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { cleanupTempFile, removeFileIfExists, saveUploadedFile } from "../lib/storage.js";
@@ -10,121 +14,15 @@ import {
   getCitedCountsByDocument,
   getCitedCountsByVersion,
 } from "./documentDeletion.js";
+import {
+  type DocumentListDto,
+  documentSelect,
+  toDocumentListDto,
+  toDocumentListDtos,
+} from "./documentDtos.js";
 import { deriveDocumentTitle, validateUploadedFile } from "./uploadValidation.js";
 
-const documentSelect = {
-  id: true,
-  title: true,
-  createdAt: true,
-  updatedAt: true,
-  currentVersion: {
-    select: {
-      id: true,
-      versionNumber: true,
-      status: true,
-      stage: true,
-      pageCount: true,
-      overview: true,
-      readyAt: true,
-      errorCode: true,
-      errorMessage: true,
-      createdAt: true,
-    },
-  },
-  versions: {
-    orderBy: { versionNumber: "desc" as const },
-    take: 1,
-    select: {
-      id: true,
-      versionNumber: true,
-      status: true,
-      stage: true,
-      pageCount: true,
-      readyAt: true,
-      errorCode: true,
-      errorMessage: true,
-      createdAt: true,
-    },
-  },
-  _count: {
-    select: { versions: true },
-  },
-} satisfies Prisma.DocumentSelect;
-
-type DocumentRow = Prisma.DocumentGetPayload<{ select: typeof documentSelect }>;
-
-export interface VersionSummaryDto {
-  id: string;
-  versionNumber: number;
-  status: string;
-  stage: string | null;
-  pageCount: number | null;
-  readyAt: Date | null;
-  errorCode: string | null;
-  errorMessage: string | null;
-  createdAt: Date;
-}
-
-export interface DocumentListDto {
-  id: string;
-  title: string;
-  createdAt: Date;
-  updatedAt: Date;
-  versionCount: number;
-  citedMessageCount: number;
-  suggestedQuestions: string[];
-  currentVersion: VersionSummaryDto | null;
-  latestVersion: VersionSummaryDto | null;
-  pendingVersion: VersionSummaryDto | null;
-}
-
-function extractSuggestedQuestions(overview: Prisma.JsonValue | null | undefined): string[] {
-  if (
-    typeof overview === "object" &&
-    overview !== null &&
-    "suggestedQuestions" in overview &&
-    Array.isArray((overview as { suggestedQuestions?: unknown }).suggestedQuestions)
-  ) {
-    return (overview as { suggestedQuestions: unknown[] }).suggestedQuestions.filter(
-      (q): q is string => typeof q === "string" && q.trim().length > 0,
-    );
-  }
-  return [];
-}
-
-function toDocumentListDto(row: DocumentRow, citedMessageCount: number): DocumentListDto {
-  const latestVersion = row.versions[0] ?? null;
-  const isPending =
-    latestVersion !== null &&
-    (latestVersion.status === "QUEUED" || latestVersion.status === "PROCESSING");
-
-  const currentVersion = row.currentVersion
-    ? {
-        id: row.currentVersion.id,
-        versionNumber: row.currentVersion.versionNumber,
-        status: row.currentVersion.status,
-        stage: row.currentVersion.stage,
-        pageCount: row.currentVersion.pageCount,
-        readyAt: row.currentVersion.readyAt,
-        errorCode: row.currentVersion.errorCode,
-        errorMessage: row.currentVersion.errorMessage,
-        createdAt: row.currentVersion.createdAt,
-      }
-    : null;
-
-  return {
-    id: row.id,
-    title: row.title,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-    versionCount: row._count.versions,
-    citedMessageCount,
-    suggestedQuestions: extractSuggestedQuestions(row.currentVersion?.overview),
-    currentVersion,
-    latestVersion,
-    pendingVersion: isPending ? latestVersion : null,
-  };
-}
+export type { DocumentListDto, VersionSummaryDto } from "./documentDtos.js";
 
 export async function getOwnedDocument(userId: string, documentId: string) {
   const doc = await prisma.document.findFirst({
@@ -154,13 +52,13 @@ export async function listDocuments(userId: string): Promise<DocumentListDto[]> 
     select: documentSelect,
   });
 
-  const citedMap = await getCitedCountsByDocument(docs.map((d) => d.id));
-  return docs.map((doc) => toDocumentListDto(doc, citedMap.get(doc.id) ?? 0));
+  return toDocumentListDtos(docs);
 }
 
 export async function createDocument(
   userId: string,
   file: Express.Multer.File | undefined,
+  folderId?: string | null,
 ): Promise<DocumentListDto> {
   if (!file) {
     throw new AppError(400, "MISSING_FILE", "Please choose a file to upload.");
@@ -168,6 +66,10 @@ export async function createDocument(
 
   let storedKey: string | null = null;
   try {
+    if (folderId) {
+      await verifyOwnedFolder(userId, folderId);
+    }
+
     const existingCount = await prisma.document.count({ where: { userId } });
     if (existingCount >= env.MAX_DOCS_PER_USER) {
       throw new AppError(
@@ -189,6 +91,7 @@ export async function createDocument(
         data: {
           id: documentId,
           userId,
+          folderId: folderId ?? null,
           title,
           versions: {
             create: {
@@ -284,16 +187,22 @@ export async function createDocumentVersion(
   }
 }
 
-export async function renameDocument(
+export async function updateDocument(
   userId: string,
   documentId: string,
-  title: string,
+  input: { title?: string; folderId?: string | null },
 ): Promise<DocumentListDto> {
   await getOwnedDocument(userId, documentId);
+  if (input.folderId) {
+    await verifyOwnedFolder(userId, input.folderId);
+  }
 
   const updated = await prisma.document.update({
     where: { id: documentId },
-    data: { title },
+    data: {
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.folderId !== undefined ? { folderId: input.folderId } : {}),
+    },
     select: documentSelect,
   });
 
@@ -307,6 +216,7 @@ export async function getDocumentDetail(userId: string, documentId: string) {
     select: {
       id: true,
       title: true,
+      folderId: true,
       currentVersionId: true,
       createdAt: true,
       updatedAt: true,
@@ -335,11 +245,33 @@ export async function getDocumentDetail(userId: string, documentId: string) {
     throw new AppError(404, "NOT_FOUND", "Document not found.");
   }
 
-  const versionCitedMap = await getCitedCountsByVersion(doc.versions.map((v) => v.id));
-  const docCitedMap = await getCitedCountsByDocument([doc.id]);
+  const [versionCitedMap, docCitedMap, folderRecords, conversations] = await Promise.all([
+    getCitedCountsByVersion(doc.versions.map((v) => v.id)),
+    getCitedCountsByDocument([doc.id]),
+    doc.folderId ? listUserFolderRecords(userId) : Promise.resolve([]),
+    prisma.conversation.findMany({
+      where: { userId, scopeDocumentIds: { has: doc.id } },
+      orderBy: { updatedAt: "desc" },
+      take: 25,
+      select: {
+        id: true,
+        title: true,
+        folderId: true,
+        scopeDocumentIds: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    }),
+  ]);
+
+  const breadcrumbs = doc.folderId
+    ? buildFolderBreadcrumbs(new Map(folderRecords.map((r) => [r.id, r])), doc.folderId)
+    : [];
 
   return {
     ...doc,
+    breadcrumbs,
+    conversations,
     citedMessageCount: docCitedMap.get(doc.id) ?? 0,
     versions: doc.versions.map((v) => ({
       ...v,

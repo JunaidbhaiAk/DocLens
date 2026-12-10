@@ -2,9 +2,9 @@
 
 import dynamic from "next/dynamic";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { ChatInput } from "@/components/chat/ChatInput";
-import { ConversationList } from "@/components/chat/ConversationList";
 import { MessageList } from "@/components/chat/MessageList";
 import { ScopeSelector } from "@/components/chat/ScopeSelector";
 import { SourcePanel } from "@/components/chat/SourcePanel";
@@ -15,10 +15,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
-import { Spinner } from "@/components/ui/Spinner";
-import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  type BreadcrumbItem,
+  usePageHeader,
+  useWorkspace,
+} from "@/components/workspace/WorkspaceProvider";
+import { ApiError, apiGet, apiPatch } from "@/lib/api";
 import { streamChatQuestion } from "@/lib/stream";
-import type { CitationDto, ConversationDto, DocumentListDto, MessageDto } from "@/lib/types";
+import type { CitationDto, ConversationDto, MessageDto } from "@/lib/types";
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
 
@@ -28,11 +33,12 @@ export default function ChatDetailPage() {
   const searchParams = useSearchParams();
   const initialQuery = searchParams.get("q");
   const autoSentRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
-  const [conversations, setConversations] = useState<ConversationDto[]>([]);
-  const [documents, setDocuments] = useState<DocumentListDto[]>([]);
+  const { tree, allDocuments, refreshTree } = useWorkspace();
   const [messages, setMessages] = useState<MessageDto[]>([]);
   const [streamingText, setStreamingText] = useState<string | null>(null);
+  const [streamStatus, setStreamStatus] = useState<string | null>(null);
   const [selectedCitation, setSelectedCitation] = useState<CitationDto | null>(null);
   const [pdfModal, setPdfModal] = useState<{
     documentId: string;
@@ -43,23 +49,20 @@ export default function ChatDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const activeConversation = conversations.find((c) => c.id === params.id) ?? null;
+  const activeConversation = useMemo(
+    () => tree?.conversations.find((c) => c.id === params.id) ?? null,
+    [params.id, tree?.conversations],
+  );
 
-  const loadWorkspace = useCallback(async () => {
+  const loadMessages = useCallback(async () => {
     try {
-      const [convData, docData, msgData] = await Promise.all([
-        apiGet<{ conversations: ConversationDto[] }>("/conversations"),
-        apiGet<{ documents: DocumentListDto[] }>("/documents"),
-        apiGet<{ messages: MessageDto[] }>(`/conversations/${params.id}/messages`),
-      ]);
-      setConversations(convData.conversations);
-      setDocuments(docData.documents);
+      const msgData = await apiGet<{ messages: MessageDto[] }>(
+        `/conversations/${params.id}/messages`,
+      );
       setMessages(msgData.messages);
       setError(null);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        return;
-      }
+      if (err instanceof ApiError && err.status === 401) return;
       setError(err instanceof ApiError ? err.message : "Failed to load conversation.");
     } finally {
       setLoading(false);
@@ -67,12 +70,18 @@ export default function ChatDetailPage() {
   }, [params.id]);
 
   useEffect(() => {
-    void loadWorkspace();
-  }, [loadWorkspace]);
+    void loadMessages();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [loadMessages]);
 
   const sendQuestion = useCallback(
     async (question: string) => {
       setError(null);
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
       const tempUserMsg: MessageDto = {
         id: `temp-${Date.now()}`,
         role: "USER",
@@ -84,53 +93,61 @@ export default function ChatDetailPage() {
       };
       setMessages((prev) => [...prev, tempUserMsg]);
       setStreamingText("");
+      setStreamStatus("Searching your documents…");
 
       try {
-        await streamChatQuestion(params.id, question, {
-          onToken: (text) => {
-            setStreamingText((prev) => `${prev ?? ""}${text}`);
-          },
-          onFinal: (payload) => {
-            setStreamingText(null);
-            const finalMessage: MessageDto = {
-              id: payload.messageId,
-              role: "ASSISTANT",
-              content: payload.content,
-              status: payload.status,
-              notice: payload.notice ?? null,
-              createdAt: new Date().toISOString(),
-              citations: payload.citations,
-            };
-            setMessages((prev) => [...prev, finalMessage]);
-            if (payload.citations[0]) {
-              setSelectedCitation(payload.citations[0]);
-            }
-          },
-          onError: (msg) => {
-            setStreamingText(null);
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: `err-${Date.now()}`,
+        await streamChatQuestion(
+          params.id,
+          question,
+          {
+            onStatus: (payload) => setStreamStatus(payload.text),
+            onToken: (text) => setStreamingText((prev) => `${prev ?? ""}${text}`),
+            onFinal: (payload) => {
+              setStreamingText(null);
+              setStreamStatus(null);
+              const finalMessage: MessageDto = {
+                id: payload.messageId,
                 role: "ASSISTANT",
-                content: msg,
-                status: "ERROR",
-                notice: null,
+                content: payload.content,
+                status: payload.status,
+                notice: payload.notice ?? null,
                 createdAt: new Date().toISOString(),
-                citations: [],
-              },
-            ]);
+                citations: payload.citations,
+              };
+              setMessages((prev) => [...prev, finalMessage]);
+              void refreshTree();
+            },
+            onError: (msg) => {
+              setStreamingText(null);
+              setStreamStatus(null);
+              setError(msg);
+              void loadMessages();
+            },
           },
-        });
-        const convData = await apiGet<{ conversations: ConversationDto[] }>("/conversations");
-        setConversations(convData.conversations);
+          controller.signal,
+        );
       } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          setStreamingText(null);
+          setStreamStatus(null);
+          toast.info("Generation stopped");
+          return;
+        }
         setStreamingText(null);
-        setError(err instanceof ApiError ? err.message : "Failed to send question.");
+        setStreamStatus(null);
+        setError(err instanceof ApiError ? err.message : "Failed to send message.");
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
       }
     },
-    [params.id],
+    [loadMessages, params.id, refreshTree],
   );
+
+  function handleStop() {
+    abortControllerRef.current?.abort();
+  }
 
   useEffect(() => {
     if (!loading && initialQuery && !autoSentRef.current && messages.length === 0) {
@@ -138,84 +155,96 @@ export default function ChatDetailPage() {
       router.replace(`/chat/${params.id}`);
       void sendQuestion(initialQuery);
     }
-  }, [loading, initialQuery, messages.length, params.id, router, sendQuestion]);
+  }, [initialQuery, loading, messages.length, params.id, router, sendQuestion]);
 
-  async function handleCreate() {
-    const created = await apiPost<ConversationDto>("/conversations", { scopeDocumentIds: [] });
-    router.push(`/chat/${created.id}`);
-  }
+  const handleChangeScope = useCallback(
+    async (next: { scopeDocumentIds: string[]; folderId: string | null }) => {
+      await apiPatch<ConversationDto>(`/conversations/${params.id}`, next);
+      await refreshTree();
+      toast.success("Chat scope updated");
+    },
+    [params.id, refreshTree],
+  );
 
-  async function handleRename(id: string, title: string) {
-    await apiPatch<ConversationDto>(`/conversations/${id}`, { title });
-    await loadWorkspace();
-  }
+  const breadcrumbs = useMemo<BreadcrumbItem[]>(
+    () => [
+      { label: "Home", href: "/home" },
+      { label: "Chats", href: "/chat" },
+      { label: activeConversation?.title ?? "Conversation" },
+    ],
+    [activeConversation?.title],
+  );
 
-  async function handleDelete(id: string) {
-    await apiDelete<void>(`/conversations/${id}`);
-    if (id === params.id) {
-      router.push("/chat");
-    } else {
-      await loadWorkspace();
-    }
-  }
+  const headerActions = useMemo(
+    () =>
+      activeConversation ? (
+        <ScopeSelector
+          documents={allDocuments}
+          selectedIds={activeConversation.scopeDocumentIds}
+          folderId={activeConversation.folderId}
+          folderName={activeConversation.folderName}
+          disabled={streamingText !== null}
+          onChangeScope={handleChangeScope}
+        />
+      ) : null,
+    [activeConversation, allDocuments, handleChangeScope, streamingText],
+  );
 
-  async function handleScopeChange(nextIds: string[]) {
-    const updated = await apiPatch<ConversationDto>(`/conversations/${params.id}`, {
-      scopeDocumentIds: nextIds,
-    });
-    setConversations((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-  }
+  usePageHeader(breadcrumbs, headerActions);
+
+  const suggestedQuestions = useMemo(() => {
+    const scopeIds = activeConversation?.scopeDocumentIds ?? [];
+    const folderId = activeConversation?.folderId ?? null;
+    return allDocuments
+      .filter((d) => {
+        if (scopeIds.length > 0) return scopeIds.includes(d.id);
+        if (folderId) return d.folderId === folderId;
+        return true;
+      })
+      .flatMap((d) => d.suggestedQuestions)
+      .slice(0, 4);
+  }, [activeConversation?.folderId, activeConversation?.scopeDocumentIds, allDocuments]);
 
   if (loading) {
-    return <Spinner label="Loading conversation..." />;
+    return (
+      <div className="mx-auto max-w-3xl space-y-4 py-8">
+        <Skeleton className="ml-auto h-10 w-64 rounded-2xl" />
+        <Skeleton className="h-28 w-full rounded-xl" />
+      </div>
+    );
   }
 
-  const activeScope = activeConversation?.scopeDocumentIds ?? [];
-  const suggestedQuestions = documents
-    .filter((d) => activeScope.length === 0 || activeScope.includes(d.id))
-    .flatMap((d) => d.suggestedQuestions)
-    .slice(0, 5);
-
   return (
-    <div className="flex h-[calc(100vh-8rem)] flex-col overflow-hidden rounded-lg border bg-background md:flex-row">
-      <ConversationList
-        conversations={conversations}
-        activeId={params.id}
-        onCreate={handleCreate}
-        onRename={handleRename}
-        onDelete={handleDelete}
+    <div className="-mx-4 -my-6 flex h-[calc(100vh-3.5rem)] flex-col lg:-mx-8">
+      {error ? (
+        <div className="mx-auto w-full max-w-3xl px-4 pt-3">
+          <ErrorBanner message={error} onRetry={() => void loadMessages()} />
+        </div>
+      ) : null}
+
+      <MessageList
+        messages={messages}
+        streamingText={streamingText}
+        streamStatus={streamStatus}
+        activeCitationId={selectedCitation?.id ?? null}
+        onSelectCitation={(c) => setSelectedCitation(c)}
+        suggestedQuestions={suggestedQuestions}
+        onPickQuestion={(q) => void sendQuestion(q)}
+        onRetryQuestion={(q) => void sendQuestion(q)}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <ScopeSelector
-          documents={documents}
-          selectedIds={activeScope}
-          disabled={streamingText !== null}
-          onChangeScope={handleScopeChange}
-        />
-
-        {error ? (
-          <div className="mx-4 mt-3">
-            <ErrorBanner message={error} onRetry={() => void loadWorkspace()} />
-          </div>
-        ) : null}
-
-        <MessageList
-          messages={messages}
-          streamingText={streamingText}
-          activeCitationId={selectedCitation?.id ?? null}
-          onSelectCitation={(c) => setSelectedCitation(c)}
-          suggestedQuestions={suggestedQuestions}
-          onPickQuestion={(q) => void sendQuestion(q)}
-        />
-
-        <ChatInput disabled={streamingText !== null} onSend={sendQuestion} />
-      </div>
+      <ChatInput
+        streaming={streamingText !== null}
+        onSend={sendQuestion}
+        onStop={handleStop}
+      />
 
       <SourcePanel
         citation={selectedCitation}
+        onClose={() => setSelectedCitation(null)}
         onOpenPdf={(citation) => {
           if (citation.documentId && citation.versionId) {
+            setSelectedCitation(null);
             setPdfModal({
               documentId: citation.documentId,
               versionId: citation.versionId,
@@ -226,17 +255,19 @@ export default function ChatDetailPage() {
         }}
       />
 
-      <Dialog open={pdfModal !== null} onOpenChange={(o) => !o && setPdfModal(null)}>
+      <Dialog open={pdfModal !== null} onOpenChange={(open) => !open && setPdfModal(null)}>
         <DialogContent className="max-w-4xl">
           <DialogHeader>
-            <DialogTitle>{pdfModal?.title}</DialogTitle>
+            <DialogTitle>{pdfModal?.title ?? "Document Preview"}</DialogTitle>
           </DialogHeader>
           {pdfModal ? (
-            <PdfViewer
-              documentId={pdfModal.documentId}
-              versionId={pdfModal.versionId}
-              initialPage={pdfModal.page}
-            />
+            <div className="max-h-[75vh] overflow-y-auto">
+              <PdfViewer
+                documentId={pdfModal.documentId}
+                versionId={pdfModal.versionId}
+                initialPage={pdfModal.page}
+              />
+            </div>
           ) : null}
         </DialogContent>
       </Dialog>
