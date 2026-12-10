@@ -22,7 +22,7 @@ safe for user data and honest in answers**, and record it in `docs/decisions.md`
 
 ## 2. Stack
 
-- **web:** Next.js (App Router), TypeScript, Tailwind CSS, `react-markdown` + `remark-gfm`, `react-pdf`
+- **web:** Next.js (App Router), TypeScript, Tailwind CSS, `shadcn/ui`, `react-markdown` + `remark-gfm`, `react-pdf`
 - **api:** Express, TypeScript (ESM), **Prisma** + PostgreSQL 16 with **pgvector**, zod, argon2, multer, pino
 - **Parsing:** `pdfjs-dist` (text per page), `pdf-lib` (split single pages), `mammoth` + `turndown` + `turndown-plugin-gfm` (DOCX → Markdown)
 - **AI:** Anthropic Claude for answers, query rewriting, overviews, and page transcription. OpenAI `text-embedding-3-small` (1536 dims) for embeddings.
@@ -31,7 +31,7 @@ safe for user data and honest in answers**, and record it in `docs/decisions.md`
 ### Deliberately NOT used (don't add them)
 
 Redis/BullMQ/pg-boss (a DB-polling worker is enough), Postgres RLS, HNSW/ANN index (exact search per user is fast at this size),
-monorepo tooling or a shared package, a reranker, LangChain/LlamaIndex, React Query/Redux, UI kits, microservices, a generic repository or DI layer.
+monorepo tooling or a shared package, a reranker, LangChain/LlamaIndex, React Query/Redux, heavy UI kits (shadcn/ui primitives allowed), microservices, a generic repository or DI layer.
 
 ---
 

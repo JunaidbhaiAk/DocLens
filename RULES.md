@@ -79,7 +79,7 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 - Streaming uses `lib/stream.ts`: `fetch` POST and read `response.body` line by line. `EventSource` can't POST.
 - State lives in `useState`/`useReducer` plus small custom hooks. No global state library and no data-fetching library.
 - Polling uses `setInterval` inside `useEffect` with cleanup, and only while something is processing.
-- Styling: Tailwind utility classes only. No CSS-in-JS and no UI kit. Keep shared primitives in `components/ui`.
+- Styling: Tailwind utility classes and shadcn/ui primitives in `components/ui` (only add components when a milestone needs them; don't customize generated components unless needed). No CSS-in-JS and no heavy UI kits.
 - Every async UI has loading, empty, and error states. Buttons are disabled while their request runs.
 - Accessibility: semantic elements, `<label>` for every input, focus-visible styles, dialogs trap focus and close on Esc.
 - Show user-facing error text from the API's `error.message`. Never show raw errors.
@@ -112,7 +112,7 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 ## 10. Dependency Allowlist
 
 **api:** express, helmet, cookie-parser, express-rate-limit, multer, zod, @prisma/client, prisma, argon2, pino, pino-http, @anthropic-ai/sdk, openai, pdfjs-dist, pdf-lib, mammoth, turndown, turndown-plugin-gfm, file-type · dev: typescript, tsx, vitest, supertest, @types/_
-**web:** next, react, react-dom, tailwindcss, @tailwindcss/postcss, react-markdown, remark-gfm, react-pdf · dev: typescript, @types/_
+**web:** next, react, react-dom, tailwindcss, @tailwindcss/postcss, react-markdown, remark-gfm, react-pdf, cn (clsx + tailwind-merge), class-variance-authority, lucide-react, radix-ui, sonner, next-themes · dev: typescript, @types/*, shadcn, tw-animate-css
 
 ## 11. Known Gotchas (read before M0, M3, M4)
 
