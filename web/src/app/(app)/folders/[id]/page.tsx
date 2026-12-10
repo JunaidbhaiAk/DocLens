@@ -1,17 +1,11 @@
 "use client";
 
-import {
-  FolderPlus,
-  MessageSquarePlus,
-  MoreHorizontal,
-  Upload,
-} from "lucide-react";
+import { MessageSquarePlus, MoreHorizontal, Upload } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { StatusBadge } from "@/components/documents/StatusBadge";
+import { DocumentTable } from "@/components/documents/DocumentTable";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -21,7 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
-import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
+import { FileIcon } from "@/components/ui/FileIcon";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   type BreadcrumbItem,
@@ -29,8 +23,8 @@ import {
   useWorkspace,
 } from "@/components/workspace/WorkspaceProvider";
 import { ApiError, apiGet } from "@/lib/api";
+import { formatRelativeDate } from "@/lib/format";
 import type { FolderDetailDto } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 export default function FolderDetailPage() {
   const params = useParams<{ id: string }>();
@@ -38,7 +32,8 @@ export default function FolderDetailPage() {
   const [folder, setFolder] = useState<FolderDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [dragOver, setDragOver] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const dragDepthRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadFolder = useCallback(async () => {
@@ -83,7 +78,7 @@ export default function FolderDetailPage() {
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button size="icon" variant="outline" className="size-8" aria-label="Folder options">
+            <Button size="icon" variant="ghost" className="size-8" aria-label="Folder actions">
               <MoreHorizontal className="size-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -156,13 +151,9 @@ export default function FolderDetailPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-5xl space-y-6">
-        <Skeleton className="h-8 w-56" />
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <Skeleton className="h-24 rounded-xl" />
-          <Skeleton className="h-24 rounded-xl" />
-          <Skeleton className="h-24 rounded-xl" />
-        </div>
+      <div className="mx-auto max-w-4xl space-y-4">
+        <Skeleton className="h-7 w-48" />
+        <Skeleton className="h-32 w-full rounded-lg" />
       </div>
     );
   }
@@ -182,21 +173,37 @@ export default function FolderDetailPage() {
 
   return (
     <div
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragOver(true);
+      onDragEnter={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          dragDepthRef.current += 1;
+          setDragging(true);
+        }
       }}
-      onDragLeave={() => setDragOver(false)}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+      }}
+      onDragLeave={() => {
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDragging(false);
+      }}
       onDrop={(e) => {
         e.preventDefault();
-        setDragOver(false);
+        dragDepthRef.current = 0;
+        setDragging(false);
         void handleFiles(e.dataTransfer.files);
       }}
-      className={cn(
-        "mx-auto max-w-5xl space-y-6 rounded-xl transition-colors",
-        dragOver && "ring-2 ring-primary ring-offset-4 ring-offset-background",
-      )}
+      className="relative mx-auto max-w-4xl space-y-6"
     >
+      {dragging ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs">
+          <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-indigo-600 bg-card px-10 py-8 shadow-sm">
+            <Upload className="size-5 text-indigo-600 dark:text-indigo-400" />
+            <p className="text-[13px] font-medium">Drop files into {folder.name}</p>
+          </div>
+        </div>
+      ) : null}
+
       <input
         ref={fileInputRef}
         type="file"
@@ -209,175 +216,66 @@ export default function FolderDetailPage() {
         }}
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <FileIcon type="folder" size="lg" />
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight">{folder.name}</h1>
-            <p className="text-xs text-muted-foreground">
-              {folder.counts.documents} {folder.counts.documents === 1 ? "document" : "documents"} ·{" "}
-              {folder.counts.subfolders} {folder.counts.subfolders === 1 ? "subfolder" : "subfolders"}
-            </p>
-          </div>
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5">
+          <FileIcon type="folder" />
+          <h1 className="text-lg font-semibold tracking-tight">{folder.name}</h1>
         </div>
-        {depth < 3 ? (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              setActiveDialog({
-                type: "new-folder",
-                parentId: folder.id,
-                parentName: folder.name,
-              })
-            }
-          >
-            <FolderPlus className="size-3.5" />
-            New subfolder
-          </Button>
-        ) : null}
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {folder.counts.documents} {folder.counts.documents === 1 ? "doc" : "docs"} ·{" "}
+          {folder.counts.subfolders} {folder.counts.subfolders === 1 ? "subfolder" : "subfolders"}
+        </span>
       </div>
 
       {isEmpty ? (
         <EmptyState
-          title="This folder is empty"
-          description="Drag and drop documents here, or upload files directly into this folder."
-          actionLabel="Upload to folder"
+          title="Empty folder"
+          actionLabel="Upload"
           onAction={() => fileInputRef.current?.click()}
         />
       ) : (
         <div className="space-y-6">
           {folder.subfolders.length > 0 ? (
-            <section className="space-y-3">
-              <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                Subfolders
-              </h2>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {folder.subfolders.map((sub) => (
-                  <Card
-                    key={sub.id}
-                    className="group rounded-xl transition-all duration-150 hover:border-muted-foreground/30 hover:shadow-sm"
-                  >
-                    <CardContent className="flex items-center justify-between gap-2 p-4">
-                      <Link href={`/folders/${sub.id}`} className="flex min-w-0 flex-1 items-center gap-3">
-                        <FileIcon type="folder" />
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium">{sub.name}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {sub.documentCount} {sub.documentCount === 1 ? "doc" : "docs"}
-                          </p>
-                        </div>
-                      </Link>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <button
-                            type="button"
-                            aria-label={`Actions for ${sub.name}`}
-                            className="flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-muted group-hover:opacity-100 data-[state=open]:opacity-100"
-                          >
-                            <MoreHorizontal className="size-4" />
-                          </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem
-                            onClick={() => void startChat({ folderId: sub.id })}
-                          >
-                            Ask folder
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() =>
-                              setActiveDialog({
-                                type: "rename-folder",
-                                id: sub.id,
-                                currentName: sub.name,
-                              })
-                            }
-                          >
-                            Rename
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() =>
-                              setActiveDialog({
-                                type: "move-folder",
-                                id: sub.id,
-                                currentName: sub.name,
-                                currentParentId: sub.parentId,
-                              })
-                            }
-                          >
-                            Move
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onClick={() =>
-                              setActiveDialog({
-                                type: "delete-folder",
-                                id: sub.id,
-                                name: sub.name,
-                                documentCount: sub.documentCount,
-                                subfolderCount: sub.subfolderCount,
-                              })
-                            }
-                          >
-                            Delete
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            </section>
-          ) : null}
-
-          {folder.documents.length > 0 ? (
-            <section className="space-y-3">
-              <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                Documents
-              </h2>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {folder.documents.map((doc) => {
-                  const version = doc.currentVersion ?? doc.latestVersion;
-                  return (
-                    <Card
-                      key={doc.id}
-                      className="group rounded-xl transition-all duration-150 hover:border-muted-foreground/30 hover:shadow-sm"
+            <section className="space-y-2">
+              <h2 className="text-xs font-medium text-muted-foreground">Subfolders</h2>
+              <div className="overflow-hidden rounded-lg border border-border bg-card">
+                <div className="divide-y divide-border">
+                  {folder.subfolders.map((sub) => (
+                    <div
+                      key={sub.id}
+                      className="group flex h-11 items-center gap-3 px-3 text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
                     >
-                      <CardContent className="flex items-start justify-between gap-2 p-4">
-                        <Link href={`/documents/${doc.id}`} className="flex min-w-0 flex-1 gap-3">
-                          <FileIcon type={mimeToFileType(version?.mimeType)} />
-                          <div className="min-w-0 flex-1 space-y-1.5">
-                            <p className="truncate text-sm font-medium">{doc.title}</p>
-                            <StatusBadge
-                              status={version?.status ?? "QUEUED"}
-                              stage={version?.stage ?? null}
-                            />
-                          </div>
-                        </Link>
+                      <Link
+                        href={`/folders/${sub.id}`}
+                        className="flex min-w-0 flex-1 items-center gap-2.5"
+                      >
+                        <FileIcon type="folder" />
+                        <span className="truncate font-medium text-foreground">{sub.name}</span>
+                      </Link>
+                      <span className="w-16 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                        {sub.documentCount} {sub.documentCount === 1 ? "doc" : "docs"}
+                      </span>
+                      <div className="flex w-7 shrink-0 items-center justify-end">
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <button
                               type="button"
-                              aria-label={`Actions for ${doc.title}`}
-                              className="flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-muted group-hover:opacity-100 data-[state=open]:opacity-100"
+                              aria-label={`Actions for ${sub.name}`}
+                              className="flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity duration-[120ms] hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
                             >
                               <MoreHorizontal className="size-4" />
                             </button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              disabled={!doc.currentVersion}
-                              onClick={() => void startChat({ scopeDocumentIds: [doc.id] })}
-                            >
-                              Chat with document
+                            <DropdownMenuItem onClick={() => void startChat({ folderId: sub.id })}>
+                              Ask folder
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() =>
                                 setActiveDialog({
-                                  type: "rename-document",
-                                  id: doc.id,
-                                  currentTitle: doc.title,
+                                  type: "rename-folder",
+                                  id: sub.id,
+                                  currentName: sub.name,
                                 })
                               }
                             >
@@ -386,24 +284,25 @@ export default function FolderDetailPage() {
                             <DropdownMenuItem
                               onClick={() =>
                                 setActiveDialog({
-                                  type: "move-document",
-                                  id: doc.id,
-                                  currentTitle: doc.title,
-                                  currentFolderId: doc.folderId,
+                                  type: "move-folder",
+                                  id: sub.id,
+                                  currentName: sub.name,
+                                  currentParentId: sub.parentId,
                                 })
                               }
                             >
-                              Move to folder
+                              Move
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                               variant="destructive"
                               onClick={() =>
                                 setActiveDialog({
-                                  type: "delete-document",
-                                  id: doc.id,
-                                  title: doc.title,
-                                  citedMessageCount: doc.citedMessageCount,
+                                  type: "delete-folder",
+                                  id: sub.id,
+                                  name: sub.name,
+                                  documentCount: sub.documentCount,
+                                  subfolderCount: sub.subfolderCount,
                                 })
                               }
                             >
@@ -411,34 +310,46 @@ export default function FolderDetailPage() {
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
-                      </CardContent>
-                    </Card>
-                  );
-                })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
+            </section>
+          ) : null}
+
+          {folder.documents.length > 0 ? (
+            <section className="space-y-2">
+              <h2 className="text-xs font-medium text-muted-foreground">Documents</h2>
+              <DocumentTable documents={folder.documents} />
             </section>
           ) : null}
         </div>
       )}
 
       {folder.conversations.length > 0 ? (
-        <section className="space-y-3 pt-2">
-          <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Folder chats
-          </h2>
-          <div className="grid gap-2.5 sm:grid-cols-2">
-            {folder.conversations.map((conv) => (
-              <Link
-                key={conv.id}
-                href={`/chat/${conv.id}`}
-                className="flex items-center gap-3 rounded-xl border bg-card p-3.5 transition-all hover:border-muted-foreground/30 hover:shadow-sm"
-              >
-                <FileIcon type="chat" />
-                <span className="truncate text-sm font-medium">
-                  {conv.title ?? "Untitled folder chat"}
-                </span>
-              </Link>
-            ))}
+        <section className="space-y-2">
+          <h2 className="text-xs font-medium text-muted-foreground">Chats</h2>
+          <div className="overflow-hidden rounded-lg border border-border bg-card">
+            <div className="divide-y divide-border">
+              {folder.conversations.map((conv) => (
+                <Link
+                  key={conv.id}
+                  href={`/chat/${conv.id}`}
+                  className="flex h-10 items-center justify-between gap-3 px-3 text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <FileIcon type="chat" />
+                    <span className="truncate font-medium text-foreground">
+                      {conv.title ?? "Untitled chat"}
+                    </span>
+                  </span>
+                  <span className="w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                    {formatRelativeDate(conv.updatedAt)}
+                  </span>
+                </Link>
+              ))}
+            </div>
           </div>
         </section>
       ) : null}

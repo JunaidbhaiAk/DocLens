@@ -1,6 +1,6 @@
 "use client";
 
-import { MessageSquarePlus, Upload } from "lucide-react";
+import { Upload } from "lucide-react";
 import { useMemo } from "react";
 import { DocumentTable } from "@/components/documents/DocumentTable";
 import { Button } from "@/components/ui/button";
@@ -9,60 +9,49 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { usePageHeader, useWorkspace } from "@/components/workspace/WorkspaceProvider";
 
 export default function DocumentsPage() {
-  const { allDocuments, loading, setActiveDialog, startChat } = useWorkspace();
+  const { allDocuments, loading, setActiveDialog } = useWorkspace();
 
   const headerActions = useMemo(
     () => (
-      <div className="flex items-center gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setActiveDialog({ type: "upload", folderId: null })}
-        >
-          <Upload className="size-3.5" />
-          Upload
-        </Button>
-        <Button size="sm" onClick={() => void startChat({})}>
-          <MessageSquarePlus className="size-3.5" />
-          Ask workspace
-        </Button>
-      </div>
+      <Button
+        size="sm"
+        onClick={() => setActiveDialog({ type: "upload", folderId: null })}
+      >
+        <Upload className="size-3.5" />
+        Upload
+      </Button>
     ),
-    [setActiveDialog, startChat],
+    [setActiveDialog],
   );
 
   usePageHeader(
-    [{ label: "Home", href: "/home" }, { label: "All documents" }],
+    [{ label: "Home", href: "/home" }, { label: "Documents" }],
     headerActions,
   );
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">All documents</h1>
-          <p className="text-sm text-muted-foreground">
-            {allDocuments.length} {allDocuments.length === 1 ? "document" : "documents"} across your
-            workspace.
-          </p>
-        </div>
+    <div className="mx-auto max-w-4xl space-y-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-lg font-semibold tracking-tight">Documents</h1>
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {allDocuments.length} {allDocuments.length === 1 ? "item" : "items"}
+        </span>
       </div>
 
       {loading ? (
-        <div className="space-y-2 rounded-xl border p-4">
-          <Skeleton className="h-12 w-full" />
-          <Skeleton className="h-12 w-full" />
-          <Skeleton className="h-12 w-full" />
+        <div className="space-y-1.5 rounded-lg border border-border p-3">
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-9 w-full" />
         </div>
       ) : allDocuments.length === 0 ? (
         <EmptyState
           title="No documents yet"
-          description="Upload a PDF, DOCX, Markdown, or TXT document to start querying with inline citations."
-          actionLabel="Upload document"
+          actionLabel="Upload"
           onAction={() => setActiveDialog({ type: "upload", folderId: null })}
         />
       ) : (
-        <DocumentTable documents={allDocuments} />
+        <DocumentTable documents={allDocuments} showFolder />
       )}
     </div>
   );

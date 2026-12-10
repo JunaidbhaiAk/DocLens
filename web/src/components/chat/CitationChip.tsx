@@ -1,6 +1,7 @@
 "use client";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { formatDisplayName } from "@/lib/format";
 import type { CitationDto } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -20,7 +21,7 @@ export function CitationChip({ marker, citation, active, onSelect }: CitationChi
   if (!citation.sourceDeleted) {
     const pagePart = citation.pageStart !== null ? ` · p.${citation.pageStart}` : "";
     const supersededPart = citation.sourceSuperseded ? " (superseded)" : "";
-    tooltipText = `${citation.documentTitle ?? "Document"} · v${citation.versionNumber ?? "?"}${pagePart}${supersededPart}`;
+    tooltipText = `${formatDisplayName(citation.documentTitle ?? "Document")} · v${citation.versionNumber ?? "?"}${pagePart}${supersededPart}`;
   }
 
   return (
@@ -30,10 +31,10 @@ export function CitationChip({ marker, citation, active, onSelect }: CitationChi
           type="button"
           onClick={() => onSelect(citation)}
           className={cn(
-            "mx-0.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "mx-0.5 inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[11px] font-medium transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             active
-              ? "bg-primary text-primary-foreground"
-              : "bg-primary/10 text-primary hover:bg-primary/20",
+              ? "bg-indigo-600 text-white dark:bg-indigo-500"
+              : "bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900/60",
           )}
         >
           [{marker}]

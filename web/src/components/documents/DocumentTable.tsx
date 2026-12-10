@@ -3,7 +3,6 @@
 import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useMemo } from "react";
-import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,16 +11,19 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { flattenFolderTree } from "@/components/workspace/folderHelpers";
 import { useWorkspace } from "@/components/workspace/WorkspaceProvider";
+import { formatDisplayName, formatFileExtension, formatRelativeDate } from "@/lib/format";
 import type { DocumentListDto } from "@/lib/types";
 import { StatusBadge } from "./StatusBadge";
 
 interface DocumentTableProps {
   documents: DocumentListDto[];
+  showFolder?: boolean;
 }
 
-export function DocumentTable({ documents }: DocumentTableProps) {
+export function DocumentTable({ documents, showFolder = false }: DocumentTableProps) {
   const { tree, setActiveDialog, startChat } = useWorkspace();
 
   const folderNameById = useMemo(() => {
@@ -34,47 +36,62 @@ export function DocumentTable({ documents }: DocumentTableProps) {
   }, [tree]);
 
   return (
-    <div className="overflow-hidden rounded-xl border bg-card">
-      <div className="divide-y">
+    <div className="overflow-hidden rounded-lg border border-border bg-card">
+      <div className="divide-y divide-border">
         {documents.map((doc) => {
           const displayVersion = doc.pendingVersion ?? doc.currentVersion ?? doc.latestVersion;
-          const folderName = doc.folderId ? folderNameById.get(doc.folderId) : null;
+          const folderName =
+            showFolder && doc.folderId ? folderNameById.get(doc.folderId) : null;
+          const displayName = formatDisplayName(doc.title);
+          const extLabel = formatFileExtension(displayVersion?.mimeType);
+          const pages = doc.currentVersion?.pageCount ?? displayVersion?.pageCount ?? null;
 
           return (
             <div
               key={doc.id}
-              className="group flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
+              className="group flex h-11 items-center gap-3 px-3 text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
             >
-              <Link href={`/documents/${doc.id}`} className="flex min-w-0 flex-1 items-center gap-3">
+              <Link
+                href={`/documents/${doc.id}`}
+                className="flex min-w-0 flex-1 items-center gap-2.5 focus-visible:outline-none"
+              >
                 <FileIcon type={mimeToFileType(displayVersion?.mimeType)} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-sm font-medium">{doc.title}</span>
-                    {folderName && doc.folderId ? (
-                      <Badge variant="outline" className="text-[11px] font-normal">
-                        {folderName}
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {displayVersion ? `v${displayVersion.versionNumber}` : "—"} · Updated{" "}
-                    {new Date(doc.updatedAt).toLocaleDateString()}
-                  </p>
-                </div>
-              </Link>
-
-              <div className="flex items-center gap-3">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="truncate font-medium text-foreground">{displayName}</span>
+                  </TooltipTrigger>
+                  <TooltipContent>{doc.title}</TooltipContent>
+                </Tooltip>
                 <StatusBadge
                   status={displayVersion?.status ?? "QUEUED"}
-                  stage={displayVersion?.stage ?? null}
+                  errorMessage={displayVersion?.errorMessage ?? null}
                 />
+                {folderName ? (
+                  <span className="hidden shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground sm:inline">
+                    {folderName}
+                  </span>
+                ) : null}
+              </Link>
 
+              <span className="w-10 shrink-0 font-mono text-xs text-muted-foreground">
+                {extLabel}
+              </span>
+
+              <span className="hidden w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground sm:block">
+                {pages !== null ? `${pages} pp` : "—"}
+              </span>
+
+              <span className="hidden w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground md:block">
+                {formatRelativeDate(doc.updatedAt)}
+              </span>
+
+              <div className="flex w-7 shrink-0 items-center justify-end">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
-                      aria-label={`Actions for ${doc.title}`}
-                      className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      aria-label={`Actions for ${displayName}`}
+                      className="flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity duration-[120ms] hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 data-[state=open]:opacity-100"
                     >
                       <MoreHorizontal className="size-4" />
                     </button>

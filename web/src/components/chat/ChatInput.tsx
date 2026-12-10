@@ -20,7 +20,7 @@ export function ChatInput({ streaming, onSend, onStop }: ChatInputProps) {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 148)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
   }, [question]);
 
   function submitCurrent() {
@@ -46,7 +46,7 @@ export function ChatInput({ streaming, onSend, onStop }: ChatInputProps) {
     <div className="bg-background px-4 pb-4 pt-2">
       <form
         onSubmit={handleSubmit}
-        className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border bg-card p-2 shadow-sm focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15"
+        className="mx-auto flex max-w-3xl items-end gap-2 rounded-lg border border-border bg-card p-1.5 focus-within:border-indigo-600 focus-within:ring-1 focus-within:ring-indigo-600 dark:focus-within:border-indigo-500 dark:focus-within:ring-indigo-500"
       >
         <Label htmlFor="chat-question-input" className="sr-only">
           Ask a question
@@ -60,17 +60,17 @@ export function ChatInput({ streaming, onSend, onStop }: ChatInputProps) {
           disabled={streaming}
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Ask a question about these documents… (Shift+Enter for new line)"
-          className="min-h-[40px] flex-1 resize-none border-0 bg-transparent px-2.5 py-2 text-sm shadow-none focus-visible:ring-0"
+          placeholder="Ask a question…"
+          className="min-h-[38px] flex-1 resize-none border-0 bg-transparent px-2.5 py-2 text-sm shadow-none focus-visible:ring-0"
         />
         {streaming ? (
           <Button
             type="button"
             size="icon"
-            variant="destructive"
-            aria-label="Stop generating"
+            variant="outline"
+            aria-label="Stop"
             onClick={onStop}
-            className="size-9 shrink-0 rounded-xl"
+            className="size-8 shrink-0 rounded-md"
           >
             <Square className="size-3.5 fill-current" />
           </Button>
@@ -79,17 +79,13 @@ export function ChatInput({ streaming, onSend, onStop }: ChatInputProps) {
             type="submit"
             size="icon"
             disabled={question.trim().length === 0}
-            aria-label="Send message"
-            className="size-9 shrink-0 rounded-xl"
+            aria-label="Send"
+            className="size-8 shrink-0 rounded-md"
           >
-            <ArrowRightIcon />
+            <ArrowUp className="size-4" />
           </Button>
         )}
       </form>
     </div>
   );
-}
-
-function ArrowRightIcon() {
-  return <ArrowUp className="size-4" />;
 }

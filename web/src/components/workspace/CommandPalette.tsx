@@ -13,6 +13,7 @@ import {
   CommandSeparator,
 } from "@/components/ui/command";
 import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
+import { formatDisplayName, formatFileExtension } from "@/lib/format";
 import { flattenFolderTree } from "./folderHelpers";
 import { useWorkspace } from "./WorkspaceProvider";
 
@@ -40,12 +41,12 @@ export function CommandPalette() {
     <CommandDialog
       open={commandOpen}
       onOpenChange={setCommandOpen}
-      title="Search workspace"
+      title="Search"
       description="Jump to folders, documents, chats, or actions."
     >
-      <CommandInput placeholder="Search documents, folders, chats, or actions…" />
+      <CommandInput placeholder="Search documents, folders, chats…" />
       <CommandList>
-        <CommandEmpty>No matching items.</CommandEmpty>
+        <CommandEmpty>No results.</CommandEmpty>
 
         <CommandGroup heading="Actions">
           <CommandItem
@@ -55,7 +56,7 @@ export function CommandPalette() {
             }}
           >
             <Upload className="size-4" />
-            <span>Upload document</span>
+            <span>Upload</span>
           </CommandItem>
           <CommandItem
             onSelect={() => {
@@ -82,7 +83,7 @@ export function CommandPalette() {
             }}
           >
             {resolvedTheme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
-            <span>Toggle light / dark theme</span>
+            <span>Toggle theme</span>
           </CommandItem>
           <CommandItem onSelect={() => go("/settings")}>
             <Settings className="size-4" />
@@ -96,9 +97,9 @@ export function CommandPalette() {
             <CommandGroup heading="Folders">
               {folders.map((folder) => (
                 <CommandItem key={folder.id} onSelect={() => go(`/folders/${folder.id}`)}>
-                  <FileIcon type="folder" size="sm" />
+                  <FileIcon type="folder" />
                   <span className="truncate">{folder.name}</span>
-                  <span className="ml-auto text-xs text-muted-foreground">
+                  <span className="ml-auto text-xs tabular-nums text-muted-foreground">
                     {folder.documentCount}
                   </span>
                 </CommandItem>
@@ -115,8 +116,11 @@ export function CommandPalette() {
                 const version = doc.currentVersion ?? doc.latestVersion;
                 return (
                   <CommandItem key={doc.id} onSelect={() => go(`/documents/${doc.id}`)}>
-                    <FileIcon type={mimeToFileType(version?.mimeType)} size="sm" />
-                    <span className="truncate">{doc.title}</span>
+                    <FileIcon type={mimeToFileType(version?.mimeType)} />
+                    <span className="truncate">{formatDisplayName(doc.title)}</span>
+                    <span className="ml-auto font-mono text-[11px] text-muted-foreground">
+                      {formatFileExtension(version?.mimeType)}
+                    </span>
                   </CommandItem>
                 );
               })}
@@ -130,7 +134,7 @@ export function CommandPalette() {
             <CommandGroup heading="Chats">
               {conversations.slice(0, 12).map((conv) => (
                 <CommandItem key={conv.id} onSelect={() => go(`/chat/${conv.id}`)}>
-                  <FileIcon type="chat" size="sm" />
+                  <FileIcon type="chat" />
                   <span className="truncate">{conv.title ?? "Untitled chat"}</span>
                 </CommandItem>
               ))}

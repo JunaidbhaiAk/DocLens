@@ -28,6 +28,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { usePageHeader, useWorkspace } from "@/components/workspace/WorkspaceProvider";
 import { ApiError, apiDelete, apiPatch, apiPost } from "@/lib/api";
+import { formatRelativeDate } from "@/lib/format";
 import type { ConversationDto } from "@/lib/types";
 
 export default function ChatIndexPage() {
@@ -121,78 +122,84 @@ export default function ChatIndexPage() {
   const conversations = tree?.conversations ?? [];
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Chats</h1>
-        <p className="text-sm text-muted-foreground">
-          {conversations.length} {conversations.length === 1 ? "conversation" : "conversations"} in
-          your workspace.
-        </p>
+    <div className="mx-auto max-w-4xl space-y-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-lg font-semibold tracking-tight">Chats</h1>
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {conversations.length} {conversations.length === 1 ? "thread" : "threads"}
+        </span>
       </div>
 
       {loading ? (
-        <div className="space-y-2.5">
-          <Skeleton className="h-16 w-full rounded-xl" />
-          <Skeleton className="h-16 w-full rounded-xl" />
-          <Skeleton className="h-16 w-full rounded-xl" />
+        <div className="space-y-1.5 rounded-lg border border-border p-3">
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-9 w-full" />
         </div>
       ) : conversations.length === 0 ? (
         <EmptyState
           title="No chats yet"
-          description="Pick a scope in the header or ask across all your ready documents."
-          actionLabel="Start a chat"
+          actionLabel="New chat"
           onAction={() => void handleNewChat()}
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border bg-card">
-          <div className="divide-y">
+        <div className="overflow-hidden rounded-lg border border-border bg-card">
+          <div className="divide-y divide-border">
             {conversations.map((conv) => (
               <div
                 key={conv.id}
-                className="group flex items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-muted/40"
+                className="group flex h-11 items-center gap-3 px-3 text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
               >
-                <Link href={`/chat/${conv.id}`} className="flex min-w-0 flex-1 items-center gap-3">
+                <Link
+                  href={`/chat/${conv.id}`}
+                  className="flex min-w-0 flex-1 items-center gap-2.5"
+                >
                   <FileIcon type="chat" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{conv.title ?? "Untitled chat"}</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      {conv.folderName
-                        ? `Folder: ${conv.folderName}`
-                        : conv.scopeDocumentIds.length > 0
-                          ? `${conv.scopeDocumentIds.length} scoped ${conv.scopeDocumentIds.length === 1 ? "document" : "documents"}`
-                          : "All documents"}{" "}
-                      · {new Date(conv.updatedAt).toLocaleDateString()}
-                    </p>
-                  </div>
+                  <span className="truncate font-medium text-foreground">
+                    {conv.title ?? "Untitled chat"}
+                  </span>
                 </Link>
 
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={`Actions for ${conv.title ?? "chat"}`}
-                      className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                    >
-                      <MoreHorizontal className="size-4" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      onClick={() =>
-                        setRenameTarget({ id: conv.id, title: conv.title ?? "" })
-                      }
-                    >
-                      Rename
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onClick={() => void handleDeleteChat(conv.id)}
-                    >
-                      Delete
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                  {conv.folderName ??
+                    (conv.scopeDocumentIds.length > 0
+                      ? `${conv.scopeDocumentIds.length} docs`
+                      : "All")}
+                </span>
+
+                <span className="hidden w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground md:block">
+                  {formatRelativeDate(conv.updatedAt)}
+                </span>
+
+                <div className="flex w-7 shrink-0 items-center justify-end">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={`Actions for ${conv.title ?? "chat"}`}
+                        className="flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity duration-[120ms] hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+                      >
+                        <MoreHorizontal className="size-4" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem
+                        onClick={() =>
+                          setRenameTarget({ id: conv.id, title: conv.title ?? "" })
+                        }
+                      >
+                        Rename
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={() => void handleDeleteChat(conv.id)}
+                      >
+                        Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
               </div>
             ))}
           </div>
@@ -216,10 +223,16 @@ export default function ChatIndexPage() {
             />
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setRenameTarget(null)} disabled={savingRename}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setRenameTarget(null)}
+              disabled={savingRename}
+            >
               Cancel
             </Button>
             <Button
+              size="sm"
               disabled={savingRename || !renameTarget?.title.trim()}
               onClick={() => void handleSaveRename()}
             >

@@ -253,7 +253,7 @@ export function WorkspaceDialogs() {
                         : !disabled && "hover:bg-accent",
                     )}
                   >
-                    <FileIcon type="folder" size="sm" />
+                    <FileIcon type="folder" />
                     <span className="truncate">{folder.name}</span>
                   </button>
                 );
@@ -274,10 +274,7 @@ export function WorkspaceDialogs() {
       <Dialog open={activeDialog?.type === "upload"} onOpenChange={(open) => !open && close()}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Upload documents</DialogTitle>
-            <DialogDescription>
-              PDF, DOCX, TXT, or Markdown files. They become searchable as soon as processing finishes.
-            </DialogDescription>
+            <DialogTitle>Upload</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-1.5">
@@ -311,17 +308,17 @@ export function WorkspaceDialogs() {
               }}
               onClick={() => fileInputRef.current?.click()}
               className={cn(
-                "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors",
+                "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-8 text-center transition-colors duration-[120ms]",
                 dragOver
-                  ? "border-primary bg-primary/5"
-                  : "border-border hover:border-muted-foreground/50 hover:bg-muted/30",
+                  ? "border-indigo-500 bg-indigo-50/40 dark:bg-indigo-950/20"
+                  : "border-border hover:border-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-900",
               )}
             >
-              <Upload className="size-6 text-muted-foreground" />
-              <div className="text-sm font-medium">
-                {submitting ? "Uploading…" : "Drop files here or click to browse"}
+              <Upload className="size-5 text-muted-foreground" />
+              <div className="text-[13px] font-medium">
+                {submitting ? "Uploading…" : "Drop files or browse"}
               </div>
-              <p className="text-xs text-muted-foreground">PDF, DOCX, TXT, MD supported</p>
+              <p className="text-xs text-muted-foreground">PDF, DOCX, TXT, MD</p>
               <input
                 ref={fileInputRef}
                 type="file"

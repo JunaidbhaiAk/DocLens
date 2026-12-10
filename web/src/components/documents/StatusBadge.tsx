@@ -1,4 +1,4 @@
-import { Badge } from "@/components/ui/badge";
+import { Loader2 } from "lucide-react";
 import type { VersionSummaryDto } from "@/lib/types";
 
 interface StatusBadgeProps {
@@ -8,57 +8,37 @@ interface StatusBadgeProps {
   errorMessage?: string | null;
 }
 
-export function StatusBadge({ version, status, stage, errorMessage }: StatusBadgeProps) {
+export function StatusBadge({ version, status, errorMessage }: StatusBadgeProps) {
   const effectiveStatus = version?.status ?? status;
-  const effectiveStage = version?.stage ?? stage ?? null;
   const effectiveError = version?.errorMessage ?? errorMessage ?? null;
 
-  if (!effectiveStatus) {
-    return <Badge variant="outline">Unknown</Badge>;
+  if (!effectiveStatus || effectiveStatus === "READY") {
+    return null;
   }
 
-  if (effectiveStatus === "QUEUED") {
+  if (effectiveStatus === "QUEUED" || effectiveStatus === "PROCESSING") {
     return (
-      <Badge
-        variant="secondary"
-        className="bg-amber-500/10 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
-      >
-        Queued
-      </Badge>
-    );
-  }
-
-  if (effectiveStatus === "PROCESSING") {
-    const label = effectiveStage ? `Processing · ${effectiveStage}` : "Processing";
-    return (
-      <Badge
-        variant="secondary"
-        className="bg-amber-500/10 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
-      >
-        {label}
-      </Badge>
-    );
-  }
-
-  if (effectiveStatus === "READY") {
-    return (
-      <Badge
-        variant="secondary"
-        className="bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
-      >
-        Ready
-      </Badge>
+      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Loader2 className="size-3 animate-spin" />
+        <span>Processing</span>
+      </span>
     );
   }
 
   if (effectiveStatus === "FAILED") {
-    const reason = effectiveError ?? "Processing failed";
     return (
-      <Badge variant="destructive" title={reason}>
+      <span
+        title={effectiveError ?? "Processing failed"}
+        className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium text-red-600 bg-red-500/10 dark:text-red-400"
+      >
         Failed
-      </Badge>
+      </span>
     );
   }
 
-  return <Badge variant="outline">{effectiveStatus}</Badge>;
+  return (
+    <span className="text-xs text-muted-foreground capitalize">
+      {effectiveStatus.toLowerCase()}
+    </span>
+  );
 }

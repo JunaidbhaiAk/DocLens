@@ -1,8 +1,6 @@
 "use client";
 
-import { ArrowRight, Sparkles } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ArrowRight } from "lucide-react";
 import type { DocumentOverviewDto } from "@/lib/types";
 
 interface DocumentOverviewProps {
@@ -14,55 +12,45 @@ interface DocumentOverviewProps {
 export function DocumentOverview({ overview, asking, onAskQuestion }: DocumentOverviewProps) {
   return (
     <div className="space-y-6">
-      <Card className="rounded-xl">
-        <CardHeader>
-          <CardTitle className="text-base">Summary</CardTitle>
-          <CardDescription>
-            Auto-generated overview and topics for the current live version.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {!overview ? (
-            <p className="text-sm text-muted-foreground">
-              No overview available for this version yet.
-            </p>
-          ) : (
-            <>
-              <p className="text-sm leading-relaxed text-foreground/90">{overview.summary}</p>
-              <div className="flex flex-wrap gap-1.5">
-                {overview.keyTopics.map((topic) => (
-                  <Badge key={topic} variant="secondary">
-                    {topic}
-                  </Badge>
-                ))}
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
+      <div className="rounded-lg border border-border bg-card p-5 space-y-4">
+        <h2 className="text-[13px] font-medium text-foreground">Summary</h2>
+        {!overview ? (
+          <p className="text-[13px] text-muted-foreground">No summary available yet.</p>
+        ) : (
+          <>
+            <p className="text-sm leading-relaxed text-foreground/90">{overview.summary}</p>
+            <div className="flex flex-wrap gap-1.5">
+              {overview.keyTopics.map((topic) => (
+                <span
+                  key={topic}
+                  className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground"
+                >
+                  {topic}
+                </span>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
 
       {overview && overview.suggestedQuestions.length > 0 ? (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            <Sparkles className="size-3.5 text-primary" />
-            <span>Suggested questions</span>
-          </div>
-          <div className="grid gap-3 md:grid-cols-3">
-            {overview.suggestedQuestions.slice(0, 3).map((question) => (
-              <button
-                key={question}
-                type="button"
-                disabled={asking}
-                onClick={() => onAskQuestion(question)}
-                className="group flex flex-col justify-between rounded-xl border bg-card p-4 text-left transition-all duration-150 hover:border-primary/40 hover:shadow-sm disabled:opacity-50"
-              >
-                <p className="text-sm font-medium leading-snug">{question}</p>
-                <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-primary">
-                  Ask
-                  <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" />
-                </span>
-              </button>
-            ))}
+        <div className="space-y-2">
+          <h2 className="text-[13px] font-medium text-foreground">Suggested</h2>
+          <div className="overflow-hidden rounded-lg border border-border bg-card">
+            <div className="divide-y divide-border">
+              {overview.suggestedQuestions.slice(0, 3).map((question) => (
+                <button
+                  key={question}
+                  type="button"
+                  disabled={asking}
+                  onClick={() => onAskQuestion(question)}
+                  className="group flex w-full items-center justify-between gap-4 px-3.5 py-2.5 text-left text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 disabled:opacity-50 dark:hover:bg-zinc-800/60"
+                >
+                  <span className="text-foreground">{question}</span>
+                  <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-[120ms] group-hover:translate-x-0.5 group-hover:text-foreground" />
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       ) : null}
