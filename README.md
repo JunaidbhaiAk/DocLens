@@ -1,0 +1,189 @@
+# DocLens
+
+Private document Q&A workspace built from scratch with retrieval-augmented generation (RAG), strict user isolation, versioned indexing, and server-verified inline citations.
+
+> _"DocLens refuses rather than guesses. An answer is only shown if every claim cites a passage from the current version, checked on the server."_
+
+---
+
+## Quick Start
+
+1. Copy the example environment file and add your Google Gemini API key:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Edit `.env` and set `GEMINI_API_KEY=...` (all other defaults work out of the box).
+
+2. Build and start PostgreSQL (with `pgvector`), the Express API + ingestion worker, and the Next.js web app:
+
+   ```bash
+   docker compose up --build
+   ```
+
+3. Open [http://localhost:3000](http://localhost:3000), sign up for an account, upload PDF / DOCX / TXT / MD files, and ask questions.
+
+> **Port note:** `docker-compose.yml` exposes Postgres on host port `5434` by default (`DB_HOST_PORT=5434`) to avoid colliding with any local Postgres on `5432`, while containers talk over `db:5432`.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Browser["Browser (Next.js App Router)"] -->|"/api/* (rewrite + SSE)"| Web["web container (:3000)"]
+  Web -->|"API_INTERNAL_URL"| Api["api container (:4000, Express)"]
+  Api -->|"Prisma + raw SQL ($queryRaw)"| Db["db (PostgreSQL 16 + pgvector)"]
+  Api -->|"UPLOAD_DIR/{userId}/{versionId}"| Disk["Local Volume (uploads)"]
+  Worker["Ingestion Worker (2s DB poll)"] -->|"FOR UPDATE SKIP LOCKED"| Db
+  Worker -->|"Read uploaded files"| Disk
+  Worker -->|"Page transcription, overview, embeddings"| Gemini["Google Gemini (@google/genai)"]
+  Api -->|"Query rewrite, streaming answers, query embed"| Gemini
+```
+
+---
+
+## User Needs → Requirements (U1–U6)
+
+| # | User Need | What DocLens Does | Verified By |
+| --- | --- | --- | --- |
+| U1 | "A wrong answer is worse than no answer, and I need to see where each answer came from." | Answers only from retrieved `<sources>`. Every factual claim carries `[n]` checked by a server-side citation validator. Weak matches trigger `"I couldn't find this in your documents."` Clicking `[n]` opens the source quote and cited PDF page. | `citations.test.ts`, `chat.test.ts`, `eval/run-eval.ts` |
+| U2 | "My documents are private. Nobody else should ever see them, or anything taken from them." | Every DB query and retrieval query filters by `userId` from `req.userId`. Cross-user requests return `404`. Files stream only after an ownership check. No document text, questions, answers, or keys are logged. | `isolation.test.ts` |
+| U3 | "I often upload a newer version. I can't have answers coming from the old one." | Explicit `DocumentVersion` rows. A new version goes live in one transaction that updates `Document.currentVersionId` and deletes the old version's chunks. Retrieval joins on `currentVersionId`. | `versioning.test.ts` |
+| U4 | "My files are long PDFs full of tables, not neat text." | Page-by-page PDF extraction (`pdfjs-dist`). Scanned or table-like pages are extracted with `pdf-lib` and transcribed to GFM tables by Gemini (`application/pdf`). Tables never split mid-row and repeat caption + header rows on split. | `chunker.test.ts`, `eval/run-eval.ts` |
+| U5 | "Half my documents were written by other people. I don't always know what's in them." | Auto-generated overview per document (summary, key topics, 5 suggested questions). Document text is wrapped in `<sources>` with closing tags escaped, and Markdown rendering disables HTML, images, and clickable external links. | `edgeCases.test.ts`, `untrusted-notes.md` in eval |
+| U6 | "When I delete something, I expect it to be gone." | Hard delete of files, versions, chunks, and overviews. Chat answers citing deleted sources are redacted in the same transaction and citations are scrubbed. Account deletion removes everything and deletes `UPLOAD_DIR/{userId}`. Orphan files are swept on boot and hourly. | `deletion.test.ts` |
+
+---
+
+## How It Works
+
+### 1. Ingestion (`api/src/ingestion/`)
+
+- **Upload validation:** `multer` writes uploads to a temp file (`MAX_FILE_MB=25`), `file-type` verifies magic bytes for PDF/DOCX, and `.txt`/`.md` files require valid UTF-8 with no null bytes. Files move to `UPLOAD_DIR/{userId}/{versionId}` (never using user filenames) and start `QUEUED`.
+- **Worker & recovery:** A DB-polling worker inside the `api` process claims up to 2 concurrent `QUEUED` jobs every 2 seconds via `UPDATE ... FOR UPDATE SKIP LOCKED`. At startup, `cleanup.ts` resets interrupted `PROCESSING` jobs (`attempts < 3` → `QUEUED`, `attempts >= 3` → `FAILED` `INTERRUPTED`), deletes partial chunks, and sweeps orphan files (repeated hourly with expired-session cleanup).
+- **Parsing:**
+  - **PDF (`parsePdf.ts`):** `pdfjs-dist` (`4.10.38` for Node 20) extracts text per page and marks headings (`>= 1.25×` median font height). Scanned (`< 20` non-space chars) or table-like pages (`>= 4` multi-gap lines or `> 40%` numeric tokens) are extracted with `pdf-lib` and sent inline as `application/pdf` to Gemini (`PROMPTS.transcribePage`), falling back cleanly to extracted text if transcription fails.
+  - **DOCX (`parseDocx.ts`):** `mammoth` → HTML table normalization → `turndown` + `turndown-plugin-gfm` → Markdown tables (`pageStart`/`pageEnd` null).
+  - **TXT/MD (`parseText.ts`):** UTF-8 with BOM stripped as page 1.
+- **Chunking (`chunker.ts`):** Pure function tracking heading stacks into `sectionPath`. Text chunks target `~500` tokens (`Math.ceil(chars / 4)`) with `~60`-token overlap; tables up to `800` tokens stay whole, or split at row boundaries while repeating the caption, header, and separator rows.
+- **Embeddings & Overview:** `gemini-embedding-001` (`outputDimensionality: 1536`, `taskType: RETRIEVAL_DOCUMENT`, L2-normalized) runs in batches of 100 and inserts into `Chunk.embedding` (`vector(1536)`) via tagged `$executeRaw`. Overview JSON (`summary <= 120 words`, `keyTopics <= 8`, `5` suggested questions) is validated with `zod` and degrades gracefully to `null` if unavailable.
+
+### 2. Retrieval (`api/src/chat/retrieval.ts`)
+
+- The **only** module permitted to query `Chunk` for answering.
+- Runs two tagged `$queryRaw` queries filtered by `c."userId" = ${userId}::uuid`, joined to `Document` on `d."currentVersionId" = c."versionId"`, and optionally filtered to `scopeDocumentIds`:
+  1. **Vector search:** top 30 by cosine distance (`embedding <=> queryVec::vector`, using `RETRIEVAL_QUERY` embedding).
+  2. **Keyword search:** top 30 by `to_tsvector('simple', c."embedText") @@ websearch_to_tsquery('simple', query)` ordered by `ts_rank_cd`.
+- Merges rankings using **Reciprocal Rank Fusion** (`k = 60`), keeping top `RETRIEVAL_TOP_K = 8` chunks with at most 5 per document.
+
+### 3. Answering & Citation Validation (`api/src/chat/`)
+
+- If the conversation has prior messages, `rewriteQuery` resolves follow-up pronouns using the last 4 turns before retrieval.
+- **Not-found gate:** if no chunks match or `bestSimilarity < MIN_RELEVANCE` (`0.35`) **and** keyword search returned 0 rows, DocLens skips the LLM call and returns `"I couldn't find this in your documents."`
+- Otherwise `streamAnswer` streams tokens over SSE (`event: token`) through the Next.js `/api` rewrite (`Cache-Control: no-transform`, `res.flushHeaders()`).
+- After generation, pure `validateCitations` strips out-of-range `[n]` markers, replaces answers with 0 valid markers with `"I couldn't find this in your documents."`, stores `MessageCitation` snapshots (title, version, pages, 300-char quote), and sends `event: final` so the UI displays the exact validated text.
+
+### 4. Versions & Deletion (`api/src/documents/`)
+
+- Uploading a new version checks for active `QUEUED`/`PROCESSING` versions (`409 VERSION_PROCESSING`) and identical `sha256` hashes (`409 DUPLICATE_VERSION`).
+- While v2 processes, retrieval continues serving v1. Once v2 finishes, a single `prisma.$transaction` updates `Document.currentVersionId`, marks v2 `READY`, marks v1 `SUPERSEDED`, and deletes all v1 chunks. If v2 fails, v1 remains live.
+- Deleting a document (or an old `SUPERSEDED`/`FAILED` version) runs inside one `prisma.$transaction`: any assistant answers that cited it are updated to `_This answer was removed because a source document was deleted._` (`status: REDACTED`), citation snapshots are nulled with `sourceDeleted: true`, DB rows cascade, and disk files are removed after commit.
+
+---
+
+## Decisions & Trade-offs
+
+Full decision log lives in [docs/decisions.md](docs/decisions.md). Key trade-offs:
+
+- **DB-polling worker over Redis/BullMQ:** A 2-second `FOR UPDATE SKIP LOCKED` poll inside the API process avoids running a broker container and recovers cleanly on boot.
+- **Exact per-user vector search over HNSW/RLS:** Per-user `userId` scoping in `retrieval.ts` keeps queries tiny and isolated without maintaining ANN indexes or Postgres RLS session state.
+- **Single AI provider (`@google/genai`) with 1536-dim L2-normalized embeddings:** Keeps setup to one `GEMINI_API_KEY`; `gemini-embedding-001` uses `outputDimensionality: 1536` with explicit L2 normalization so `schema.prisma` stays at `vector(1536)`.
+- **`MIN_RELEVANCE=0.35`:** Validated by the 25-question live eval (`100%` answer accuracy and `100%` not-found precision/recall).
+- **`shadcn/ui` primitives over hand-rolled Radix dialogs:** Approved exception in [RULES.md](RULES.md) to keep focus on core RAG logic while keeping accessible focus-trapped dialogs and form controls.
+
+---
+
+## Deliberately Not Built in v1
+
+- **Sharing or teams:** Widens the single-owner privacy boundary.
+- **OAuth, email verification, or password reset:** Requires email infrastructure and slows reviewer onboarding.
+- **XLSX / PPTX / standalone images / handwriting:** Each format requires its own parser pipeline.
+- **General-knowledge answers:** Directly contradicts U1 ("wrong answer is worse than no answer").
+- **Whole-document "summarize everything" queries:** Requires map-reduce/full-context architecture instead of top-k RAG.
+- **Self-hosted models:** Operational overhead and lower extraction/table transcription quality.
+
+---
+
+## Known Risks
+
+1. The model can cite a real passage and still misread a detail — inline quotes and the one-click PDF page viewer let users verify directly.
+2. Complex tables (merged cells, charts, multi-page tables) and LLM transcription of numbers can still contain errors.
+3. Prompt injection defense (`<sources>`/`<question>` isolation, `skipHtml`, stripped links/images, server citation checks) reduces risk but does not eliminate all semantic manipulation.
+4. Document text is sent to Google Gemini APIs under provider retention terms; deleting a document in DocLens cannot delete provider-side logs.
+5. Database/volume backups retain deleted bytes until rotated; v1 has no application-level encryption at rest.
+6. Exact `pgvector` scan per user is fast today, but would need an ANN index past roughly 50k chunks per user.
+7. Top-k retrieval (`RETRIEVAL_TOP_K=8`) cannot exhaustively answer global aggregation questions spanning hundreds of pages.
+
+---
+
+## Tests & Evaluation
+
+### Integration & Unit Tests (`api`)
+
+Requires Postgres with `pgvector` reachable at `TEST_DATABASE_URL` (e.g., `postgresql://doclens:doclens@localhost:5434/doclens_test` with migrations applied):
+
+```bash
+cd api
+npm run typecheck && npm test
+```
+
+Current suite: **11 test files, 34 tests passing** (`health`, `auth`, `upload`, `chunker`, `ingestion`, `citations`, `chat`, `isolation`, `versioning`, `deletion`, `edgeCases`).
+
+Web typecheck:
+
+```bash
+cd web
+npm run typecheck
+```
+
+### Live Black-Box Eval (`eval/run-eval.ts`)
+
+With `docker compose up --build` running and `GEMINI_API_KEY` set in `.env`:
+
+```bash
+./api/node_modules/.bin/tsx eval/run-eval.ts
+```
+
+Observed results from [eval/results.md](eval/results.md) (25 questions across PDF tables, multi-page PDFs, DOCX tables, Markdown, cross-document queries, 5 unanswerable queries, 1 prompt injection, and a live v1→v2 swap):
+
+| Metric | Score | Count |
+| --- | --- | --- |
+| Answer accuracy | 100.0% | 19/19 |
+| Not-found precision | 100.0% | 6/6 |
+| Not-found recall | 100.0% | 6/6 |
+| Citation correctness | 100.0% | 19/19 |
+
+---
+
+## AI Workflow & Setup
+
+- [REQUIREMENTS.md](REQUIREMENTS.md) — product specification and acceptance criteria
+- [RULES.md](RULES.md) — strict engineering, security, and git rules
+- [CLAUDE.md](CLAUDE.md) & [GEMINI.md](GEMINI.md) — agent entry instructions
+- [docs/decisions.md](docs/decisions.md) — architecture & tuning decisions
+- [docs/ai-log.md](docs/ai-log.md) — real mistakes caught during build/testing and how they were fixed
+
+---
+
+## Demo Recording Checklist (≤ 5 min)
+
+1. Sign up at `/signup` on `http://localhost:3000`.
+2. Upload a PDF with tables (e.g. `eval/docs/benefits-handbook.pdf`); watch status transition to `Ready`.
+3. Open the document detail view to inspect the generated overview and suggested questions.
+4. Ask a table question in `/chat` (e.g., annual leave days); click the `[1]` citation chip and open the PDF at the cited page.
+5. Upload `eval/docs/v2/benefits-handbook.pdf` as v2; ask the same question again and show the updated v2 answer and citation.
+6. Ask an unanswerable question and show `"I couldn't find this in your documents."`
+7. Delete the document and show the citing chat answer is redacted.
+8. Close with: _"DocLens refuses rather than guesses. An answer is only shown if every claim cites a passage from the current version, checked on the server."_
