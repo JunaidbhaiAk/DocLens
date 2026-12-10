@@ -6,6 +6,8 @@ import { AppError } from "./errors.js";
 
 const OVERVIEW_TIMEOUT_MS = 30_000;
 const TRANSCRIBE_TIMEOUT_MS = 30_000;
+const REWRITE_TIMEOUT_MS = 30_000;
+const ANSWER_TIMEOUT_MS = 60_000;
 const MAX_RETRIES = 3;
 
 export const overviewSchema = z.object({
@@ -21,6 +23,11 @@ export const overviewSchema = z.object({
 });
 
 export type DocumentOverview = z.infer<typeof overviewSchema>;
+
+export interface ChatTurn {
+  role: "USER" | "ASSISTANT";
+  content: string;
+}
 
 function getClient(): GoogleGenAI {
   if (!env.GEMINI_API_KEY) {
@@ -155,4 +162,96 @@ ${safeExcerpt}
   }
 
   return null;
+}
+
+export async function rewriteQuery(history: ChatTurn[], question: string): Promise<string> {
+  if (history.length === 0 || !env.GEMINI_API_KEY) {
+    return question;
+  }
+
+  try {
+    const ai = getClient();
+    const historyLines = history
+      .slice(-4)
+      .map((turn) => `${turn.role}: ${turn.content}`)
+      .join("\n");
+
+    const response = await withProviderRetry(() =>
+      ai.models.generateContent({
+        model: env.LLM_MODEL_FAST,
+        contents: `${PROMPTS.rewriteQuery}\n\nConversation:\n${historyLines}\n\nFollow-up question: ${question}`,
+        config: {
+          abortSignal: AbortSignal.timeout(REWRITE_TIMEOUT_MS),
+        },
+      }),
+    );
+
+    const rewritten = response.text?.trim();
+    return rewritten && rewritten.length > 0 ? rewritten : question;
+  } catch {
+    return question;
+  }
+}
+
+export async function streamAnswer(params: {
+  sourcesBlock: string;
+  history: ChatTurn[];
+  question: string;
+  onToken: (text: string) => void;
+}): Promise<string> {
+  const ai = getClient();
+  const contents = [
+    ...params.history.slice(-4).map((turn) => ({
+      role: turn.role === "USER" ? ("user" as const) : ("model" as const),
+      parts: [{ text: turn.content }],
+    })),
+    {
+      role: "user" as const,
+      parts: [
+        {
+          text: `${params.sourcesBlock}\n\nQuestion: ${params.question}`,
+        },
+      ],
+    },
+  ];
+
+  let emittedAny = false;
+  let fullText = "";
+
+  const runStream = async () => {
+    const stream = await ai.models.generateContentStream({
+      model: env.LLM_MODEL_ANSWER,
+      contents,
+      config: {
+        systemInstruction: PROMPTS.answer,
+        abortSignal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
+      },
+    });
+
+    for await (const chunk of stream) {
+      const text = chunk.text;
+      if (text) {
+        emittedAny = true;
+        fullText += text;
+        params.onToken(text);
+      }
+    }
+  };
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      await runStream();
+      return fullText;
+    } catch (err) {
+      lastError = err;
+      if (emittedAny || attempt === MAX_RETRIES || !isRetryableProviderError(err)) {
+        throw err;
+      }
+      const delayMs = 500 * 2 ** attempt + Math.floor(Math.random() * 150);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+
+  throw lastError;
 }

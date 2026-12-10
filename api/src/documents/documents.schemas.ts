@@ -4,6 +4,11 @@ export const documentIdParamsSchema = z.object({
   id: z.string().uuid("Invalid document ID."),
 });
 
+export const versionIdParamsSchema = z.object({
+  id: z.string().uuid("Invalid document ID."),
+  versionId: z.string().uuid("Invalid version ID."),
+});
+
 export const renameDocumentSchema = z.object({
   title: z
     .string()

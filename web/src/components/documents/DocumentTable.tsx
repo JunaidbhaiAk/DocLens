@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { toast } from "sonner";
 import { StatusBadge } from "@/components/documents/StatusBadge";
@@ -134,7 +135,11 @@ export function DocumentTable({ documents, onChanged }: DocumentTableProps) {
 
               return (
                 <tr key={doc.id} className="hover:bg-muted/20">
-                  <td className="px-4 py-3 font-medium">{doc.title}</td>
+                  <td className="px-4 py-3 font-medium">
+                    <Link href={`/documents/${doc.id}`} className="hover:underline">
+                      {doc.title}
+                    </Link>
+                  </td>
                   <td className="px-4 py-3 text-muted-foreground">
                     {displayVersion ? `v${displayVersion.versionNumber}` : "—"}
                     {failedWhileLive ? (
@@ -152,6 +157,9 @@ export function DocumentTable({ documents, onChanged }: DocumentTableProps) {
                   <td className="px-4 py-3 text-muted-foreground">{formatDate(doc.updatedAt)}</td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-2">
+                      <Button asChild variant="ghost" size="sm">
+                        <Link href={`/documents/${doc.id}`}>Open</Link>
+                      </Button>
                       <Button
                         type="button"
                         variant="outline"

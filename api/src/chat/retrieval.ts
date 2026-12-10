@@ -1,0 +1,133 @@
+import { Prisma } from "@prisma/client";
+import { env } from "../env.js";
+import { embedQuery } from "../lib/embeddings.js";
+import { prisma } from "../lib/prisma.js";
+
+const RRF_K = 60;
+const CANDIDATE_LIMIT = 30;
+const MAX_CHUNKS_PER_DOC = 5;
+
+export interface RetrievedChunk {
+  chunkId: string;
+  documentId: string;
+  versionId: string;
+  documentTitle: string;
+  versionNumber: number;
+  content: string;
+  sectionPath: string | null;
+  pageStart: number | null;
+  pageEnd: number | null;
+}
+
+interface VectorCandidateRow extends RetrievedChunk {
+  similarity: number;
+}
+
+interface KeywordCandidateRow extends RetrievedChunk {
+  rank: number;
+}
+
+export interface RetrievalResult {
+  chunks: RetrievedChunk[];
+  bestSimilarity: number;
+  keywordCount: number;
+}
+
+export async function retrieveChunks(
+  userId: string,
+  query: string,
+  scopeDocumentIds: string[],
+): Promise<RetrievalResult> {
+  const queryVec = await embedQuery(query);
+  const vecStr = `[${queryVec.join(",")}]`;
+  const scopeFilter =
+    scopeDocumentIds.length > 0
+      ? Prisma.sql`AND c."documentId" = ANY(${scopeDocumentIds}::uuid[])`
+      : Prisma.empty;
+
+  const vectorRows = await prisma.$queryRaw<VectorCandidateRow[]>`
+    SELECT
+      c.id AS "chunkId",
+      c."documentId",
+      c."versionId",
+      d.title AS "documentTitle",
+      dv."versionNumber",
+      c.content,
+      c."sectionPath",
+      c."pageStart",
+      c."pageEnd",
+      (1 - (c.embedding <=> ${vecStr}::vector))::float AS similarity
+    FROM "Chunk" c
+    JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
+    JOIN "DocumentVersion" dv ON dv.id = c."versionId"
+    WHERE c."userId" = ${userId}::uuid
+      ${scopeFilter}
+    ORDER BY c.embedding <=> ${vecStr}::vector ASC
+    LIMIT ${CANDIDATE_LIMIT}
+  `;
+
+  const keywordRows = await prisma.$queryRaw<KeywordCandidateRow[]>`
+    SELECT
+      c.id AS "chunkId",
+      c."documentId",
+      c."versionId",
+      d.title AS "documentTitle",
+      dv."versionNumber",
+      c.content,
+      c."sectionPath",
+      c."pageStart",
+      c."pageEnd",
+      ts_rank_cd(to_tsvector('simple', c."embedText"), websearch_to_tsquery('simple', ${query}))::float AS rank
+    FROM "Chunk" c
+    JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
+    JOIN "DocumentVersion" dv ON dv.id = c."versionId"
+    WHERE c."userId" = ${userId}::uuid
+      ${scopeFilter}
+      AND to_tsvector('simple', c."embedText") @@ websearch_to_tsquery('simple', ${query})
+    ORDER BY rank DESC
+    LIMIT ${CANDIDATE_LIMIT}
+  `;
+
+  const bestSimilarity = vectorRows[0]?.similarity ?? 0;
+  const keywordCount = keywordRows.length;
+
+  const rrfScores = new Map<string, { chunk: RetrievedChunk; score: number }>();
+
+  vectorRows.forEach((row, index) => {
+    const score = 1 / (RRF_K + index + 1);
+    const existing = rrfScores.get(row.chunkId);
+    if (existing) {
+      existing.score += score;
+    } else {
+      rrfScores.set(row.chunkId, { chunk: row, score });
+    }
+  });
+
+  keywordRows.forEach((row, index) => {
+    const score = 1 / (RRF_K + index + 1);
+    const existing = rrfScores.get(row.chunkId);
+    if (existing) {
+      existing.score += score;
+    } else {
+      rrfScores.set(row.chunkId, { chunk: row, score });
+    }
+  });
+
+  const sorted = Array.from(rrfScores.values()).sort((a, b) => b.score - a.score);
+  const selected: RetrievedChunk[] = [];
+  const countPerDoc = new Map<string, number>();
+
+  for (const item of sorted) {
+    if (selected.length >= env.RETRIEVAL_TOP_K) {
+      break;
+    }
+    const docCount = countPerDoc.get(item.chunk.documentId) ?? 0;
+    if (docCount >= MAX_CHUNKS_PER_DOC) {
+      continue;
+    }
+    countPerDoc.set(item.chunk.documentId, docCount + 1);
+    selected.push(item.chunk);
+  }
+
+  return { chunks: selected, bestSimilarity, keywordCount };
+}

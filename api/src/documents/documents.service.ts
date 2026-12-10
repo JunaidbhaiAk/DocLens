@@ -254,3 +254,62 @@ export async function renameDocument(
 
   return toDocumentListDto(updated);
 }
+
+export async function getDocumentDetail(userId: string, documentId: string) {
+  const doc = await prisma.document.findFirst({
+    where: { id: documentId, userId },
+    select: {
+      id: true,
+      title: true,
+      currentVersionId: true,
+      createdAt: true,
+      updatedAt: true,
+      versions: {
+        orderBy: { versionNumber: "desc" },
+        select: {
+          id: true,
+          versionNumber: true,
+          status: true,
+          stage: true,
+          mimeType: true,
+          sizeBytes: true,
+          pageCount: true,
+          parseStats: true,
+          overview: true,
+          errorCode: true,
+          errorMessage: true,
+          readyAt: true,
+          createdAt: true,
+        },
+      },
+    },
+  });
+
+  if (!doc) {
+    throw new AppError(404, "NOT_FOUND", "Document not found.");
+  }
+
+  return doc;
+}
+
+export async function getOwnedVersionFile(
+  userId: string,
+  documentId: string,
+  versionId: string,
+) {
+  const version = await prisma.documentVersion.findFirst({
+    where: { id: versionId, documentId, userId },
+    select: {
+      id: true,
+      storageKey: true,
+      mimeType: true,
+      sizeBytes: true,
+    },
+  });
+
+  if (!version) {
+    throw new AppError(404, "NOT_FOUND", "Document version not found.");
+  }
+
+  return version;
+}

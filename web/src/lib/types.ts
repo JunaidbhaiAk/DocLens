@@ -12,6 +12,12 @@ export interface UserDto {
 
 export type VersionStatus = "QUEUED" | "PROCESSING" | "READY" | "SUPERSEDED" | "FAILED";
 
+export interface DocumentOverviewDto {
+  summary: string;
+  keyTopics: string[];
+  suggestedQuestions: string[];
+}
+
 export interface VersionSummaryDto {
   id: string;
   versionNumber: number;
@@ -32,4 +38,62 @@ export interface DocumentListDto {
   currentVersion: VersionSummaryDto | null;
   latestVersion: VersionSummaryDto | null;
   pendingVersion: VersionSummaryDto | null;
+}
+
+export interface DocumentVersionDetailDto extends VersionSummaryDto {
+  mimeType: string;
+  sizeBytes: number;
+  overview: DocumentOverviewDto | null;
+}
+
+export interface DocumentDetailDto {
+  id: string;
+  title: string;
+  currentVersionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  versions: DocumentVersionDetailDto[];
+}
+
+export interface ConversationDto {
+  id: string;
+  title: string | null;
+  scopeDocumentIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CitationDto {
+  id: string;
+  marker: number;
+  documentId: string | null;
+  versionId: string | null;
+  chunkId: string | null;
+  documentTitle: string | null;
+  versionNumber: number | null;
+  pageStart: number | null;
+  pageEnd: number | null;
+  sectionPath: string | null;
+  quote: string | null;
+  sourceDeleted: boolean;
+  sourceSuperseded: boolean;
+  mimeType: string | null;
+}
+
+export interface MessageDto {
+  id: string;
+  role: "USER" | "ASSISTANT";
+  content: string;
+  status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
+  notice: string | null;
+  createdAt: string;
+  citations: CitationDto[];
+}
+
+export interface SseFinalPayload {
+  messageId: string;
+  content: string;
+  status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
+  citations: CitationDto[];
+  notice?: string;
 }

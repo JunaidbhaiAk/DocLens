@@ -85,6 +85,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 
   const navItems = [
     { href: "/documents", label: "Documents" },
+    { href: "/chat", label: "Chat" },
     { href: "/settings", label: "Settings" },
   ];
 

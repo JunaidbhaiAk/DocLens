@@ -1,9 +1,14 @@
 import { Router } from "express";
 import { asyncHandler } from "../lib/errors.js";
+import { createStoredFileStream } from "../lib/storage.js";
 import { uploadRateLimit } from "../middleware/rateLimits.js";
 import { getAuthUserId, requireAuth } from "../middleware/requireAuth.js";
 import { uploadSingleFile } from "../middleware/upload.js";
-import { documentIdParamsSchema, renameDocumentSchema } from "./documents.schemas.js";
+import {
+  documentIdParamsSchema,
+  renameDocumentSchema,
+  versionIdParamsSchema,
+} from "./documents.schemas.js";
 import * as documentsService from "./documents.service.js";
 
 export const documentsRouter = Router();
@@ -16,6 +21,40 @@ documentsRouter.get(
     const userId = getAuthUserId(req);
     const documents = await documentsService.listDocuments(userId);
     res.status(200).json({ documents });
+  }),
+);
+
+documentsRouter.get(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const { id } = documentIdParamsSchema.parse(req.params);
+    const document = await documentsService.getDocumentDetail(userId, id);
+    res.status(200).json(document);
+  }),
+);
+
+documentsRouter.get(
+  "/:id/versions/:versionId/file",
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const { id, versionId } = versionIdParamsSchema.parse(req.params);
+    const version = await documentsService.getOwnedVersionFile(userId, id, versionId);
+
+    res.setHeader("Content-Type", version.mimeType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Disposition", "inline");
+    res.setHeader("Content-Length", String(version.sizeBytes));
+
+    const stream = createStoredFileStream(version.storageKey);
+    stream.on("error", () => {
+      if (!res.headersSent) {
+        res.status(404).json({ error: { code: "NOT_FOUND", message: "File not found." } });
+      } else {
+        res.end();
+      }
+    });
+    stream.pipe(res);
   }),
 );
 
