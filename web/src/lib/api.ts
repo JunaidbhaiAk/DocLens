@@ -100,3 +100,27 @@ export function apiDelete<T>(path: string, body?: unknown, options?: RequestOpti
     options,
   );
 }
+
+export function apiPatch<T>(path: string, body?: unknown, options?: RequestOptions): Promise<T> {
+  return apiRequest<T>(
+    path,
+    {
+      method: "PATCH",
+      body: body === undefined ? undefined : JSON.stringify(body),
+    },
+    options,
+  );
+}
+
+export function apiUpload<T>(path: string, file: File, options?: RequestOptions): Promise<T> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return apiRequest<T>(
+    path,
+    {
+      method: "POST",
+      body: formData,
+    },
+    options,
+  );
+}

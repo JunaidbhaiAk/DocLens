@@ -1,4 +1,4 @@
-import rateLimit from "express-rate-limit";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { env } from "../env.js";
 
 export const authRateLimit = rateLimit({
@@ -12,6 +12,23 @@ export const authRateLimit = rateLimit({
       error: {
         code: "RATE_LIMITED",
         message: "Too many authentication attempts. Please try again in a minute.",
+      },
+    });
+  },
+});
+
+export const uploadRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 20,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  keyGenerator: (req) => req.userId ?? ipKeyGenerator(req.ip ?? ""),
+  skip: () => env.NODE_ENV === "test",
+  handler: (_req, res) => {
+    res.status(429).json({
+      error: {
+        code: "RATE_LIMITED",
+        message: "Upload rate limit reached. Please wait a minute and try again.",
       },
     });
   },
