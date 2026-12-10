@@ -12,8 +12,8 @@ doclens/
 │ │ │ ├─ logger.ts # pino with redaction
 │ │ │ ├─ errors.ts # AppError, asyncHandler, errorHandler
 │ │ │ ├─ storage.ts # save / stream / delete files on disk
-│ │ │ ├─ llm.ts # ALL Anthropic calls (answer, fast, page transcription)
-│ │ │ └─ embeddings.ts # ALL embedding calls
+│ │ │ ├─ llm.ts # ALL Gemini calls via @google/genai (answer, fast, page transcription)
+│ │ │ └─ embeddings.ts # ALL Gemini embedding calls via @google/genai
 │ │ ├─ middleware/
 │ │ │ ├─ requireAuth.ts # session cookie → req.userId
 │ │ │ ├─ originCheck.ts # CSRF: Origin must equal WEB_ORIGIN on mutations

@@ -1,0 +1,184 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum VersionStatus {
+  QUEUED
+  PROCESSING
+  READY
+  SUPERSEDED
+  FAILED
+}
+
+enum ChunkKind {
+  TEXT
+  TABLE
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+enum MessageStatus {
+  COMPLETE
+  NOT_FOUND
+  REDACTED
+  ERROR
+}
+
+model User {
+  id               String            @id @default(uuid()) @db.Uuid
+  email            String            @unique
+  passwordHash     String
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  sessions         Session[]
+  documents        Document[]
+  documentVersions DocumentVersion[]
+  chunks           Chunk[]
+  conversations    Conversation[]
+  messages         Message[]
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Document {
+  id               String            @id @default(uuid()) @db.Uuid
+  userId           String            @db.Uuid
+  title            String
+  currentVersionId String?           @unique @db.Uuid
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currentVersion   DocumentVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
+  versions         DocumentVersion[] @relation("DocumentVersions")
+  chunks           Chunk[]
+  citations        MessageCitation[]
+
+  @@index([userId, updatedAt])
+}
+
+model DocumentVersion {
+  id            String            @id @default(uuid()) @db.Uuid
+  documentId    String            @db.Uuid
+  userId        String            @db.Uuid
+  versionNumber Int
+  status        VersionStatus     @default(QUEUED)
+  stage         String?
+  attempts      Int               @default(0)
+  storageKey    String
+  mimeType      String
+  sizeBytes     Int
+  sha256        String
+  pageCount     Int?
+  parseStats    Json?
+  overview      Json?
+  errorCode     String?
+  errorMessage  String?
+  readyAt       DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  document      Document          @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Cascade)
+  currentFor    Document?         @relation("CurrentVersion")
+  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chunks        Chunk[]
+  citations     MessageCitation[]
+
+  @@unique([documentId, versionNumber])
+  @@index([status, createdAt])
+  @@index([userId, documentId])
+}
+
+model Chunk {
+  id          String                       @id @default(uuid()) @db.Uuid
+  documentId  String                       @db.Uuid
+  versionId   String                       @db.Uuid
+  userId      String                       @db.Uuid
+  chunkIndex  Int
+  kind        ChunkKind
+  content     String
+  embedText   String
+  sectionPath String?
+  pageStart   Int?
+  pageEnd     Int?
+  tokenCount  Int
+  embedding   Unsupported("vector(1536)")
+  createdAt   DateTime                     @default(now())
+  document    Document                     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version     DocumentVersion              @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  user        User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  citations   MessageCitation[]
+
+  @@index([userId, documentId, versionId])
+  @@index([versionId])
+}
+
+model Conversation {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  title            String?
+  scopeDocumentIds String[]  @default([]) @db.Uuid
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages         Message[]
+
+  @@index([userId, updatedAt])
+}
+
+model Message {
+  id             String            @id @default(uuid()) @db.Uuid
+  conversationId String            @db.Uuid
+  userId         String            @db.Uuid
+  role           MessageRole
+  content        String
+  status         MessageStatus     @default(COMPLETE)
+  notice         String?
+  createdAt      DateTime          @default(now())
+  conversation   Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  citations      MessageCitation[]
+
+  @@index([conversationId, createdAt])
+  @@index([userId])
+}
+
+model MessageCitation {
+  id            String           @id @default(uuid()) @db.Uuid
+  messageId     String           @db.Uuid
+  marker        Int
+  documentId    String?          @db.Uuid
+  versionId     String?          @db.Uuid
+  chunkId       String?          @db.Uuid
+  documentTitle String?
+  versionNumber Int?
+  pageStart     Int?
+  pageEnd       Int?
+  sectionPath   String?
+  quote         String?
+  sourceDeleted Boolean          @default(false)
+  message       Message          @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  document      Document?        @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  version       DocumentVersion? @relation(fields: [versionId], references: [id], onDelete: SetNull)
+  chunk         Chunk?           @relation(fields: [chunkId], references: [id], onDelete: SetNull)
+
+  @@index([messageId])
+  @@index([documentId])
+  @@index([versionId])
+}
