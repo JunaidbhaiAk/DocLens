@@ -61,7 +61,7 @@ flowchart LR
 
 ### 1. Ingestion (`api/src/ingestion/`)
 
-- **Upload validation:** `multer` writes uploads to a temp file (`MAX_FILE_MB=25`), `file-type` verifies magic bytes for PDF/DOCX, and `.txt`/`.md` files require valid UTF-8 with no null bytes. Files move to `UPLOAD_DIR/{userId}/{versionId}` (never using user filenames) and start `QUEUED`.
+- **Upload validation:** `multer` writes uploads to a temp file (`MAX_FILE_MB=10`), `file-type` verifies magic bytes for PDF/DOCX, and `.txt`/`.md` files require valid UTF-8 with no null bytes. Files move to `UPLOAD_DIR/{userId}/{versionId}` (never using user filenames) and start `QUEUED`. (`MAX_DOCS_PER_USER=20`, `MAX_PAGES=50`, `MAX_VISION_PAGES=10`, `MAX_CHUNKS_PER_DOC=100`.)
 - **Worker & recovery:** A DB-polling worker inside the `api` process claims up to 2 concurrent `QUEUED` jobs every 2 seconds via `UPDATE ... FOR UPDATE SKIP LOCKED`. At startup, `cleanup.ts` resets interrupted `PROCESSING` jobs (`attempts < 3` → `QUEUED`, `attempts >= 3` → `FAILED` `INTERRUPTED`), deletes partial chunks, and sweeps orphan files (repeated hourly with expired-session cleanup).
 - **Parsing:**
   - **PDF (`parsePdf.ts`):** `pdfjs-dist` (`4.10.38` for Node 20) extracts text per page and marks headings (`>= 1.25×` median font height). Scanned (`< 20` non-space chars) or table-like pages (`>= 4` multi-gap lines or `> 40%` numeric tokens) are extracted with `pdf-lib` and sent inline as `application/pdf` to Gemini (`PROMPTS.transcribePage`), falling back cleanly to extracted text if transcription fails.
@@ -82,7 +82,7 @@ flowchart LR
 
 - If the conversation has prior messages, `rewriteQuery` resolves follow-up pronouns using the last 4 turns before retrieval.
 - **Not-found gate:** if no chunks match or `bestSimilarity < MIN_RELEVANCE` (`0.35`) **and** keyword search returned 0 rows, DocLens skips the LLM call and returns `"I couldn't find this in your documents."`
-- Otherwise `streamAnswer` streams tokens over SSE (`event: token`) through the Next.js `/api` rewrite (`Cache-Control: no-transform`, `res.flushHeaders()`).
+- Otherwise `streamAnswer` validates total prompt context (`history + <sources> + <question> <= MAX_CONTEXT_TOKENS` = `6000`) and streams tokens over SSE (`event: token`) through the Next.js `/api` rewrite (`Cache-Control: no-transform`, `res.flushHeaders()`).
 - After generation, pure `validateCitations` strips out-of-range `[n]` markers, replaces answers with 0 valid markers with `"I couldn't find this in your documents."`, stores `MessageCitation` snapshots (title, version, pages, 300-char quote), and sends `event: final` so the UI displays the exact validated text.
 
 ### 4. Versions & Deletion (`api/src/documents/`)

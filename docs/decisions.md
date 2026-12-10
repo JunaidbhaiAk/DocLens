@@ -23,3 +23,7 @@
 
 - **Keep `MIN_RELEVANCE=0.35`:** Evaluated 25 live questions (`eval/run-eval.ts` against `gemini-embedding-001` 1536-dim L2-normalized + `gemini-2.5-flash`) covering PDF tables, DOCX tables, multi-page facts, cross-document synthesis, 5 unanswerable queries, 1 prompt injection, and a v1→v2 swap. Achieved 100.0% answer accuracy (19/19), 100.0% not-found precision (6/6), 100.0% not-found recall (6/6), and 100.0% citation correctness (19/19), so `MIN_RELEVANCE=0.35` stays unchanged.
 - **Normalize DOCX tables before Turndown (`parseDocx.ts`):** `mammoth` emits `<table><tbody><tr><td><p>...</p></td></tr>...` without `<thead>`/`<th>`, causing `turndown-plugin-gfm` to emit raw HTML instead of pipe tables. Promoting the first table row to `<thead><th>` and flattening `<p>` inside cells yields clean GFM tables for `chunker.ts`.
+
+## Free-Tier Boundaries
+
+- **Free-tier quota caps (`env.ts` + `.env.example`):** Set `MAX_FILE_MB=10`, `MAX_DOCS_PER_USER=20`, `MAX_PAGES=50`, `MAX_VISION_PAGES=10`, `MAX_CHUNKS_PER_DOC=100` (`FAILED CONTEXT_LIMIT_EXCEEDED`), and `MAX_CONTEXT_TOKENS=6000` (`CONTEXT_TOO_LARGE` SSE error) so single uploads or oversized chat contexts fail explicitly instead of exhausting free-tier Gemini RPM/TPM quotas.

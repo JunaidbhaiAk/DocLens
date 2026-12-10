@@ -14,9 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { ApiError, apiUpload } from "@/lib/api";
 import type { DocumentListDto } from "@/lib/types";
-
-const ALLOWED_EXTENSIONS = new Set([".pdf", ".docx", ".txt", ".md"]);
-const MAX_FILE_BYTES = 25 * 1024 * 1024;
+import { MAX_FILE_MB, validateClientUploadFile } from "@/lib/uploadLimits";
 
 interface UploadDropzoneProps {
   existingDocuments: DocumentListDto[];
@@ -29,28 +27,9 @@ interface ConflictPrompt {
   resolve: (choice: "version" | "new" | "skip") => void;
 }
 
-function getFileExtension(name: string): string {
-  const idx = name.lastIndexOf(".");
-  return idx >= 0 ? name.slice(idx).toLowerCase() : "";
-}
-
 function stripExtension(name: string): string {
   const idx = name.lastIndexOf(".");
   return (idx > 0 ? name.slice(0, idx) : name).trim();
-}
-
-function validateClientFile(file: File): string | null {
-  if (file.size === 0) {
-    return `"${file.name}" is empty (0 bytes).`;
-  }
-  if (file.size > MAX_FILE_BYTES) {
-    return `"${file.name}" exceeds the 25 MB upload limit.`;
-  }
-  const ext = getFileExtension(file.name);
-  if (!ALLOWED_EXTENSIONS.has(ext)) {
-    return `"${file.name}" is unsupported. Use PDF, DOCX, TXT, or MD.`;
-  }
-  return null;
 }
 
 export function UploadDropzone({ existingDocuments, onUploaded }: UploadDropzoneProps) {
@@ -77,7 +56,7 @@ export function UploadDropzone({ existingDocuments, onUploaded }: UploadDropzone
 
     try {
       for (const file of files) {
-        const validationError = validateClientFile(file);
+        const validationError = validateClientUploadFile(file);
         if (validationError) {
           setError(validationError);
           continue;
@@ -150,7 +129,7 @@ export function UploadDropzone({ existingDocuments, onUploaded }: UploadDropzone
       >
         <Upload className="mb-3 h-8 w-8 text-muted-foreground" aria-hidden="true" />
         <p className="text-sm font-medium">Drop PDF, DOCX, TXT, or MD files here</p>
-        <p className="mt-1 text-xs text-muted-foreground">Up to 25 MB per file.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Up to {MAX_FILE_MB} MB per file.</p>
         <input
           ref={inputRef}
           id="document-upload-input"

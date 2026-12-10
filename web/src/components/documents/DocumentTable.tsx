@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiError, apiDelete, apiPatch, apiUpload } from "@/lib/api";
 import type { DocumentListDto } from "@/lib/types";
+import { validateClientUploadFile } from "@/lib/uploadLimits";
 
 interface DocumentTableProps {
   documents: DocumentListDto[];
@@ -52,6 +53,12 @@ export function DocumentTable({ documents, onChanged }: DocumentTableProps) {
     setTargetDocId(null);
 
     if (!file || !docId) {
+      return;
+    }
+
+    const validationError = validateClientUploadFile(file);
+    if (validationError) {
+      setActionError(validationError);
       return;
     }
 

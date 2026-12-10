@@ -236,6 +236,26 @@ export async function answerQuestionStream(
       })),
     );
 
+    const historyTokens = history.reduce(
+      (sum, turn) => sum + Math.ceil(turn.content.length / 4),
+      0,
+    );
+    const totalContextTokens =
+      Math.ceil(sourcesBlock.length / 4) + Math.ceil(question.length / 4) + historyTokens;
+
+    if (totalContextTokens > env.MAX_CONTEXT_TOKENS) {
+      const limitMsg = `Selected context (${totalContextTokens} tokens) exceeds the ${env.MAX_CONTEXT_TOKENS}-token limit. Narrow your document scope or shorten your question.`;
+      await saveAssistantReply({
+        userId,
+        conversationId,
+        content: limitMsg,
+        status: "ERROR",
+        notice: scope.notice,
+      });
+      emit("error", { code: "CONTEXT_TOO_LARGE", message: limitMsg });
+      return;
+    }
+
     const rawAnswer = await streamAnswer({
       sourcesBlock,
       history,

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
+import { env } from "../env.js";
 import { embedDocuments } from "../lib/embeddings.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
@@ -138,6 +139,12 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
     });
     if (chunks.length === 0) {
       throw new IngestionError("NO_TEXT", "We couldn't read any text from this file.");
+    }
+    if (chunks.length > env.MAX_CHUNKS_PER_DOC) {
+      throw new IngestionError(
+        "CONTEXT_LIMIT_EXCEEDED",
+        `This document produces ${chunks.length} chunks, exceeding the ${env.MAX_CHUNKS_PER_DOC}-chunk limit.`,
+      );
     }
 
     await prisma.documentVersion.updateMany({
