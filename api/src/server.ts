@@ -1,24 +1,37 @@
 import { app } from "./app.js";
 import { env } from "./env.js";
+import { runStartupCleanup, startHourlyCleanup, stopHourlyCleanup } from "./ingestion/cleanup.js";
+import { startIngestionWorker, stopIngestionWorker } from "./ingestion/worker.js";
 import { logger } from "./lib/logger.js";
 import { prisma } from "./lib/prisma.js";
 
-const server = app.listen(env.API_PORT, () => {
-  logger.info({ port: env.API_PORT }, "DocLens API listening");
-});
+async function startServer(): Promise<void> {
+  await runStartupCleanup();
+  startHourlyCleanup();
+  startIngestionWorker();
 
-async function shutdown(signal: string): Promise<void> {
-  logger.info({ signal }, "Shutting down API server");
-  server.close(async () => {
-    await prisma.$disconnect();
-    process.exit(0);
+  const server = app.listen(env.API_PORT, () => {
+    logger.info({ port: env.API_PORT }, "DocLens API listening");
   });
+
+  const shutdown = (signal: string) => {
+    logger.info({ signal }, "Shutting down API server");
+    stopHourlyCleanup();
+    server.close(async () => {
+      await stopIngestionWorker();
+      await prisma.$disconnect();
+      process.exit(0);
+    });
+  };
+
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
 }
 
-process.on("SIGINT", () => {
-  void shutdown("SIGINT");
-});
-
-process.on("SIGTERM", () => {
-  void shutdown("SIGTERM");
+startServer().catch(async (err) => {
+  const errName = err instanceof Error ? err.name : "UnknownError";
+  const errMessage = err instanceof Error ? err.message : "Failed to start server";
+  logger.error({ errName, errMessage }, "Fatal startup error");
+  await prisma.$disconnect();
+  process.exit(1);
 });

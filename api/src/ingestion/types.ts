@@ -1,0 +1,26 @@
+export interface ParsedPage {
+  page: number | null;
+  markdown: string;
+}
+
+export interface ParseStats {
+  totalPages: number | null;
+  visionPages: number[];
+  fallbackPages: number[];
+}
+
+export interface ParsedDocument {
+  pageCount: number | null;
+  pages: ParsedPage[];
+  parseStats: ParseStats;
+}
+
+export class IngestionError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "IngestionError";
+    this.code = code;
+  }
+}

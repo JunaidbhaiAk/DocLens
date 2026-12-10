@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { DocumentTable } from "@/components/documents/DocumentTable";
 import { UploadDropzone } from "@/components/documents/UploadDropzone";
 import { Button } from "@/components/ui/button";
@@ -16,10 +17,31 @@ export default function DocumentsPage() {
   const [documents, setDocuments] = useState<DocumentListDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const previousStatusRef = useRef<Map<string, string>>(new Map());
 
   const loadDocuments = useCallback(async () => {
     try {
       const data = await apiGet<ListDocumentsResponse>("/documents");
+      const prevMap = previousStatusRef.current;
+      const nextMap = new Map<string, string>();
+
+      for (const doc of data.documents) {
+        const status = doc.latestVersion?.status;
+        if (status) {
+          nextMap.set(doc.id, status);
+          const prevStatus = prevMap.get(doc.id);
+          if (prevStatus && prevStatus !== status) {
+            if (status === "READY") {
+              toast.success(`"${doc.title}" is ready`);
+            } else if (status === "FAILED") {
+              const reason = doc.latestVersion?.errorMessage ?? "Processing failed";
+              toast.error(`"${doc.title}" failed: ${reason}`);
+            }
+          }
+        }
+      }
+
+      previousStatusRef.current = nextMap;
       setDocuments(data.documents);
       setError(null);
     } catch (err) {
