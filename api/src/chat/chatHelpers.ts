@@ -94,7 +94,7 @@ export async function resolveConversationScope(userId: string, scopeDocumentIds:
     });
     const notice =
       processingCount > 0
-        ? `${processingCount} ${processingCount === 1 ? "document is" : "documents are"} still processing and weren't searched.`
+        ? `${processingCount} ${processingCount === 1 ? "document is still processing and wasn't searched." : "documents are still processing and weren't searched."}`
         : null;
     return { readyIds: [] as string[], emptyReply: null, notice };
   }
@@ -116,7 +116,7 @@ export async function resolveConversationScope(userId: string, scopeDocumentIds:
   const unreadyCount = scopedDocs.length - readyIds.length;
   const notice =
     unreadyCount > 0
-      ? `${unreadyCount} ${unreadyCount === 1 ? "document is" : "documents are"} still processing and weren't searched.`
+      ? `${unreadyCount} ${unreadyCount === 1 ? "document is still processing and wasn't searched." : "documents are still processing and weren't searched."}`
       : null;
 
   if (readyIds.length === 0) {

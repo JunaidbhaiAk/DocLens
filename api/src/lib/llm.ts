@@ -38,6 +38,9 @@ function getClient(): GoogleGenAI {
 
 export function isRetryableProviderError(err: unknown): boolean {
   if (err instanceof AppError) {
+    if (err.code === "AI_UNAVAILABLE") {
+      return false;
+    }
     return err.statusCode === 429 || err.statusCode >= 500;
   }
   if (typeof err === "object" && err !== null) {
@@ -209,7 +212,7 @@ export async function streamAnswer(params: {
       role: "user" as const,
       parts: [
         {
-          text: `${params.sourcesBlock}\n\nQuestion: ${params.question}`,
+          text: `${params.sourcesBlock}\n\n<question>\n${params.question.replace(/<\/?(question|sources?)>/gi, "")}\n</question>`,
         },
       ],
     },

@@ -24,6 +24,7 @@ const documentSelect = {
       status: true,
       stage: true,
       pageCount: true,
+      overview: true,
       readyAt: true,
       errorCode: true,
       errorMessage: true,
@@ -71,9 +72,24 @@ export interface DocumentListDto {
   updatedAt: Date;
   versionCount: number;
   citedMessageCount: number;
+  suggestedQuestions: string[];
   currentVersion: VersionSummaryDto | null;
   latestVersion: VersionSummaryDto | null;
   pendingVersion: VersionSummaryDto | null;
+}
+
+function extractSuggestedQuestions(overview: Prisma.JsonValue | null | undefined): string[] {
+  if (
+    typeof overview === "object" &&
+    overview !== null &&
+    "suggestedQuestions" in overview &&
+    Array.isArray((overview as { suggestedQuestions?: unknown }).suggestedQuestions)
+  ) {
+    return (overview as { suggestedQuestions: unknown[] }).suggestedQuestions.filter(
+      (q): q is string => typeof q === "string" && q.trim().length > 0,
+    );
+  }
+  return [];
 }
 
 function toDocumentListDto(row: DocumentRow, citedMessageCount: number): DocumentListDto {
@@ -82,6 +98,20 @@ function toDocumentListDto(row: DocumentRow, citedMessageCount: number): Documen
     latestVersion !== null &&
     (latestVersion.status === "QUEUED" || latestVersion.status === "PROCESSING");
 
+  const currentVersion = row.currentVersion
+    ? {
+        id: row.currentVersion.id,
+        versionNumber: row.currentVersion.versionNumber,
+        status: row.currentVersion.status,
+        stage: row.currentVersion.stage,
+        pageCount: row.currentVersion.pageCount,
+        readyAt: row.currentVersion.readyAt,
+        errorCode: row.currentVersion.errorCode,
+        errorMessage: row.currentVersion.errorMessage,
+        createdAt: row.currentVersion.createdAt,
+      }
+    : null;
+
   return {
     id: row.id,
     title: row.title,
@@ -89,7 +119,8 @@ function toDocumentListDto(row: DocumentRow, citedMessageCount: number): Documen
     updatedAt: row.updatedAt,
     versionCount: row._count.versions,
     citedMessageCount,
-    currentVersion: row.currentVersion,
+    suggestedQuestions: extractSuggestedQuestions(row.currentVersion?.overview),
+    currentVersion,
     latestVersion,
     pendingVersion: isPending ? latestVersion : null,
   };

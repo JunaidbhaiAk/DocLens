@@ -14,6 +14,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { Spinner } from "@/components/ui/Spinner";
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
 import { streamChatQuestion } from "@/lib/stream";
 import type { CitationDto, ConversationDto, DocumentListDto, MessageDto } from "@/lib/types";
@@ -165,8 +167,14 @@ export default function ChatDetailPage() {
   }
 
   if (loading) {
-    return <p className="text-sm text-muted-foreground">Loading conversation...</p>;
+    return <Spinner label="Loading conversation..." />;
   }
+
+  const activeScope = activeConversation?.scopeDocumentIds ?? [];
+  const suggestedQuestions = documents
+    .filter((d) => activeScope.length === 0 || activeScope.includes(d.id))
+    .flatMap((d) => d.suggestedQuestions)
+    .slice(0, 5);
 
   return (
     <div className="flex h-[calc(100vh-8rem)] flex-col overflow-hidden rounded-lg border bg-background md:flex-row">
@@ -181,18 +189,15 @@ export default function ChatDetailPage() {
       <div className="flex min-w-0 flex-1 flex-col">
         <ScopeSelector
           documents={documents}
-          selectedIds={activeConversation?.scopeDocumentIds ?? []}
+          selectedIds={activeScope}
           disabled={streamingText !== null}
           onChangeScope={handleScopeChange}
         />
 
         {error ? (
-          <p
-            role="alert"
-            className="mx-4 mt-3 rounded border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-          >
-            {error}
-          </p>
+          <div className="mx-4 mt-3">
+            <ErrorBanner message={error} onRetry={() => void loadWorkspace()} />
+          </div>
         ) : null}
 
         <MessageList
@@ -200,7 +205,7 @@ export default function ChatDetailPage() {
           streamingText={streamingText}
           activeCitationId={selectedCitation?.id ?? null}
           onSelectCitation={(c) => setSelectedCitation(c)}
-          suggestedQuestions={[]}
+          suggestedQuestions={suggestedQuestions}
           onPickQuestion={(q) => void sendQuestion(q)}
         />
 

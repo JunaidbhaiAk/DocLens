@@ -10,6 +10,8 @@ import { VersionList } from "@/components/documents/VersionList";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
+import { Spinner } from "@/components/ui/Spinner";
 import { ApiError, apiDelete, apiGet, apiPost, apiUpload } from "@/lib/api";
 import type { ConversationDto, DocumentDetailDto, DocumentListDto } from "@/lib/types";
 
@@ -111,26 +113,27 @@ export default function DocumentDetailPage() {
   }
 
   if (loading) {
-    return <p className="text-sm text-muted-foreground">Loading document...</p>;
+    return <Spinner label="Loading document..." />;
   }
 
   if (error || !doc) {
     return (
-      <Card>
-        <CardContent className="flex items-center justify-between py-6">
-          <p role="alert" className="text-sm text-destructive">
-            {error ?? "Document not found."}
-          </p>
-          <Button asChild variant="outline" size="sm">
-            <Link href="/documents">Back to documents</Link>
-          </Button>
-        </CardContent>
-      </Card>
+      <div className="space-y-4">
+        <ErrorBanner message={error ?? "Document not found."} onRetry={() => void loadDetail()} />
+        <Button asChild variant="outline" size="sm">
+          <Link href="/documents">Back to documents</Link>
+        </Button>
+      </div>
     );
   }
 
   const currentVersion =
     doc.versions.find((v) => v.id === doc.currentVersionId) ?? doc.versions[0] ?? null;
+  const latestVersion = doc.versions[0] ?? null;
+  const failedWhileLive =
+    latestVersion?.status === "FAILED" &&
+    doc.currentVersionId !== null &&
+    latestVersion.id !== doc.currentVersionId;
   const overview = currentVersion?.overview ?? null;
   const isPdf = currentVersion?.mimeType === "application/pdf";
 
@@ -173,6 +176,13 @@ export default function DocumentDetailPage() {
           </Button>
         </div>
       </div>
+
+      {failedWhileLive && currentVersion && latestVersion ? (
+        <ErrorBanner
+          variant="warning"
+          message={`Latest upload (v${latestVersion.versionNumber}) failed: ${latestVersion.errorMessage ?? "Processing failed."} Version v${currentVersion.versionNumber} stays live.`}
+        />
+      ) : null}
 
       <DocumentOverview overview={overview} asking={asking} onAskQuestion={handleAskQuestion} />
 
