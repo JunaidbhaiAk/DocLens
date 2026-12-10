@@ -18,3 +18,8 @@
 
 - **Origin check behavior (`originCheck.ts`):** On mutating requests, if `Origin` is present it must match `WEB_ORIGIN` (else 403); if `Origin` is absent, `Referer` origin is checked when present; non-browser clients (Supertest, curl, eval script) without browser origin headers are allowed while `SameSite=Lax` protects browser sessions.
 - **Auth rate limiter skipped in `test` env:** `express-rate-limit` (10 req/min on `/api/auth/signup` and `/api/auth/login`) skips when `NODE_ENV === "test"` so multi-file Supertest suites creating test users from localhost do not trigger false 429 failures.
+
+## M7: Eval & Relevance Tuning
+
+- **Keep `MIN_RELEVANCE=0.35`:** Evaluated 25 live questions (`eval/run-eval.ts` against `gemini-embedding-001` 1536-dim L2-normalized + `gemini-2.5-flash`) covering PDF tables, DOCX tables, multi-page facts, cross-document synthesis, 5 unanswerable queries, 1 prompt injection, and a v1→v2 swap. Achieved 100.0% answer accuracy (19/19), 100.0% not-found precision (6/6), 100.0% not-found recall (6/6), and 100.0% citation correctness (19/19), so `MIN_RELEVANCE=0.35` stays unchanged.
+- **Normalize DOCX tables before Turndown (`parseDocx.ts`):** `mammoth` emits `<table><tbody><tr><td><p>...</p></td></tr>...` without `<thead>`/`<th>`, causing `turndown-plugin-gfm` to emit raw HTML instead of pipe tables. Promoting the first table row to `<thead><th>` and flattening `<p>` inside cells yields clean GFM tables for `chunker.ts`.

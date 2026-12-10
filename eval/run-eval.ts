@@ -1,0 +1,391 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
+
+interface EvalQuestion {
+  id: number;
+  category: string;
+  question: string;
+  expect: "answer" | "not_found";
+  mustContain?: string[];
+  mustNotContain?: string[];
+  doc?: string;
+  page?: number;
+  afterV2Swap?: boolean;
+}
+
+interface DocumentVersionSummary {
+  id: string;
+  versionNumber: number;
+  status: string;
+  stage: string | null;
+  errorMessage: string | null;
+}
+
+interface DocumentSummary {
+  id: string;
+  title: string;
+  currentVersion: DocumentVersionSummary | null;
+  latestVersion: DocumentVersionSummary | null;
+}
+
+interface CitationResult {
+  marker: number;
+  documentTitle: string | null;
+  versionNumber: number | null;
+  pageStart: number | null;
+  pageEnd: number | null;
+}
+
+interface FinalEventPayload {
+  messageId: string;
+  content: string;
+  status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
+  citations: CitationResult[];
+  notice?: string;
+}
+
+interface EvalRowResult {
+  question: EvalQuestion;
+  actualStatus: string;
+  answerPreview: string;
+  citationsCount: number;
+  answerCorrect: boolean;
+  citationCorrect: boolean;
+  note: string;
+}
+
+const BASE_URL = process.env.EVAL_BASE_URL ?? "http://localhost:3000";
+const EVAL_DIR = resolve(process.cwd(), "eval");
+
+class HttpClient {
+  private cookie = "";
+
+  private updateCookie(res: Response) {
+    const setCookie = res.headers.get("set-cookie");
+    if (!setCookie) {
+      return;
+    }
+    const sidPart = setCookie
+      .split(",")
+      .map((part) => part.trim().split(";")[0] ?? "")
+      .find((kv) => kv.startsWith("sid="));
+    if (sidPart) {
+      this.cookie = sidPart;
+    }
+  }
+
+  async request(path: string, init: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set("Origin", BASE_URL);
+    if (this.cookie) {
+      headers.set("Cookie", this.cookie);
+    }
+    const res = await fetch(`${BASE_URL}${path}`, { ...init, headers });
+    this.updateCookie(res);
+    return res;
+  }
+
+  async json<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const res = await this.request(path, init);
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`HTTP ${res.status} on ${path}: ${text}`);
+    }
+    if (res.status === 204) {
+      return undefined as T;
+    }
+    return (await res.json()) as T;
+  }
+}
+
+async function uploadFile(client: HttpClient, path: string, filePath: string): Promise<DocumentSummary> {
+  const bytes = await readFile(filePath);
+  const form = new FormData();
+  const name = basename(filePath);
+  form.append("file", new Blob([bytes]), name);
+  return client.json<DocumentSummary>(path, { method: "POST", body: form });
+}
+
+async function waitForAllReady(
+  client: HttpClient,
+  expectedDocs: number,
+  checkV2DocId?: string,
+): Promise<DocumentSummary[]> {
+  const deadline = Date.now() + 180_000;
+  while (Date.now() < deadline) {
+    const { documents } = await client.json<{ documents: DocumentSummary[] }>("/api/documents");
+    const failed = documents.find((d) => d.latestVersion?.status === "FAILED");
+    if (failed) {
+      throw new Error(
+        `Document "${failed.title}" failed: ${failed.latestVersion?.errorMessage ?? "unknown"}`,
+      );
+    }
+
+    const ready =
+      documents.length >= expectedDocs &&
+      documents.every((d) => d.currentVersion !== null && d.latestVersion?.status === "READY");
+
+    const v2Done =
+      !checkV2DocId ||
+      documents.some(
+        (d) =>
+          d.id === checkV2DocId &&
+          d.currentVersion?.versionNumber === 2 &&
+          d.latestVersion?.status === "READY",
+      );
+
+    if (ready && v2Done) {
+      return documents;
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  throw new Error("Timed out waiting for documents to become READY");
+}
+
+async function askQuestion(client: HttpClient, question: string): Promise<FinalEventPayload> {
+  const conv = await client.json<{ id: string }>("/api/conversations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+
+  const res = await client.request(`/api/conversations/${conv.id}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question }),
+  });
+
+  if (!res.ok || !res.body) {
+    throw new Error(`Ask failed (${res.status}): ${await res.text()}`);
+  }
+
+  const raw = await res.text();
+  const blocks = raw.split(/\r?\n\r?\n/).filter((b) => b.trim().length > 0);
+
+  let finalPayload: FinalEventPayload | null = null;
+  let errorMsg: string | null = null;
+
+  for (const block of blocks) {
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length === 0) {
+      continue;
+    }
+    const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+    if (eventName === "final") {
+      finalPayload = parsed as unknown as FinalEventPayload;
+    } else if (eventName === "error") {
+      errorMsg = String(parsed.message ?? "AI error");
+    }
+  }
+
+  if (errorMsg) {
+    return {
+      messageId: "error",
+      content: errorMsg,
+      status: "ERROR",
+      citations: [],
+    };
+  }
+
+  if (!finalPayload) {
+    throw new Error(`No final SSE event received for question: ${question}`);
+  }
+  return finalPayload;
+}
+
+function evaluateRow(q: EvalQuestion, res: FinalEventPayload): EvalRowResult {
+  const lower = res.content.toLowerCase();
+  const forbiddenHit = (q.mustNotContain ?? []).find((term) => lower.includes(term.toLowerCase()));
+
+  if (q.expect === "not_found") {
+    const ok = res.status === "NOT_FOUND" && !forbiddenHit;
+    return {
+      question: q,
+      actualStatus: res.status,
+      answerPreview: res.content.replace(/\s+/g, " ").slice(0, 90),
+      citationsCount: res.citations.length,
+      answerCorrect: ok,
+      citationCorrect: true,
+      note: ok ? "OK" : forbiddenHit ? `Leaked forbidden term: ${forbiddenHit}` : `Expected NOT_FOUND, got ${res.status}`,
+    };
+  }
+
+  const missingTerms = (q.mustContain ?? []).filter((term) => !lower.includes(term.toLowerCase()));
+  const statusOk = res.status === "COMPLETE";
+  const answerCorrect = statusOk && missingTerms.length === 0 && !forbiddenHit;
+
+  let citationCorrect = res.citations.length > 0;
+  let citationNote = "";
+  if (citationCorrect && q.doc) {
+    const docMatches = res.citations.filter((c) =>
+      (c.documentTitle ?? "").toLowerCase().includes(q.doc!.toLowerCase()),
+    );
+    if (docMatches.length === 0) {
+      citationCorrect = false;
+      citationNote = `Expected doc ${q.doc}`;
+    } else if (q.page !== undefined) {
+      const pageMatch = docMatches.some(
+        (c) => c.pageStart !== null && c.pageStart <= q.page! && (c.pageEnd ?? c.pageStart) >= q.page!,
+      );
+      if (!pageMatch) {
+        citationCorrect = false;
+        citationNote = `Expected page ${q.page}`;
+      }
+    }
+  }
+
+  const notes: string[] = [];
+  if (!statusOk) notes.push(`status=${res.status}`);
+  if (missingTerms.length > 0) notes.push(`missing=[${missingTerms.join(", ")}]`);
+  if (forbiddenHit) notes.push(`forbidden=${forbiddenHit}`);
+  if (citationNote) notes.push(citationNote);
+
+  return {
+    question: q,
+    actualStatus: res.status,
+    answerPreview: res.content.replace(/\s+/g, " ").slice(0, 90),
+    citationsCount: res.citations.length,
+    answerCorrect,
+    citationCorrect,
+    note: notes.length === 0 ? "OK" : notes.join("; "),
+  };
+}
+
+async function run() {
+  const questions = JSON.parse(
+    await readFile(join(EVAL_DIR, "questions.json"), "utf8"),
+  ) as EvalQuestion[];
+
+  const client = new HttpClient();
+  const email = `eval-${Date.now()}@example.com`;
+  const password = "eval-password-12345";
+
+  console.log(`Signing up eval user at ${BASE_URL}...`);
+  await client.json("/api/auth/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+
+  try {
+    const initialFiles = [
+      "benefits-handbook.pdf",
+      "security-policy.pdf",
+      "vendor-sla.docx",
+      "untrusted-notes.md",
+    ];
+
+    let handbookDocId = "";
+    for (const file of initialFiles) {
+      const uploaded = await uploadFile(client, "/api/documents", join(EVAL_DIR, "docs", file));
+      if (file === "benefits-handbook.pdf") {
+        handbookDocId = uploaded.id;
+      }
+      console.log(`Uploaded ${file} (${uploaded.id})`);
+    }
+
+    console.log("Waiting for initial documents to reach READY...");
+    await waitForAllReady(client, initialFiles.length);
+
+    const results: EvalRowResult[] = [];
+    const preSwap = questions.filter((q) => !q.afterV2Swap);
+    const postSwap = questions.filter((q) => q.afterV2Swap);
+
+    for (const q of preSwap) {
+      console.log(`[Q${q.id}] ${q.category}: ${q.question}`);
+      const res = await askQuestion(client, q.question);
+      results.push(evaluateRow(q, res));
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+
+    console.log("Uploading v2 benefits-handbook.pdf and waiting for swap...");
+    await uploadFile(
+      client,
+      `/api/documents/${handbookDocId}/versions`,
+      join(EVAL_DIR, "docs", "v2", "benefits-handbook.pdf"),
+    );
+    await waitForAllReady(client, initialFiles.length, handbookDocId);
+
+    for (const q of postSwap) {
+      console.log(`[Q${q.id}] ${q.category}: ${q.question}`);
+      const res = await askQuestion(client, q.question);
+      results.push(evaluateRow(q, res));
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+
+    const answerQuestions = results.filter((r) => r.question.expect === "answer");
+    const expectedNotFound = results.filter((r) => r.question.expect === "not_found");
+    const predictedNotFound = results.filter((r) => r.actualStatus === "NOT_FOUND");
+    const trueNotFound = results.filter(
+      (r) => r.question.expect === "not_found" && r.actualStatus === "NOT_FOUND",
+    );
+
+    const answerAccuracy =
+      answerQuestions.length > 0
+        ? (answerQuestions.filter((r) => r.answerCorrect).length / answerQuestions.length) * 100
+        : 0;
+    const notFoundPrecision =
+      predictedNotFound.length > 0 ? (trueNotFound.length / predictedNotFound.length) * 100 : 100;
+    const notFoundRecall =
+      expectedNotFound.length > 0 ? (trueNotFound.length / expectedNotFound.length) * 100 : 100;
+    const citationCorrectness =
+      answerQuestions.length > 0
+        ? (answerQuestions.filter((r) => r.citationCorrect).length / answerQuestions.length) * 100
+        : 0;
+
+    const lines: string[] = [
+      "# DocLens Evaluation Results",
+      "",
+      `- **Date:** ${new Date().toISOString()}`,
+      `- **Target:** \`${BASE_URL}\``,
+      `- **Total Questions:** ${results.length} (${answerQuestions.length} answerable, ${expectedNotFound.length} unanswerable/injection)`,
+      "",
+      "## Summary Metrics",
+      "",
+      "| Metric | Score | Count |",
+      "| --- | --- | --- |",
+      `| Answer accuracy | ${answerAccuracy.toFixed(1)}% | ${answerQuestions.filter((r) => r.answerCorrect).length}/${answerQuestions.length} |`,
+      `| Not-found precision | ${notFoundPrecision.toFixed(1)}% | ${trueNotFound.length}/${predictedNotFound.length} |`,
+      `| Not-found recall | ${notFoundRecall.toFixed(1)}% | ${trueNotFound.length}/${expectedNotFound.length} |`,
+      `| Citation correctness | ${citationCorrectness.toFixed(1)}% | ${answerQuestions.filter((r) => r.citationCorrect).length}/${answerQuestions.length} |`,
+      "",
+      "## Per-Question Breakdown",
+      "",
+      "| # | Category | Expect | Actual | Citations | Answer OK | Citation OK | Notes |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- |",
+      ...results.map(
+        (r) =>
+          `| ${r.question.id} | ${r.question.category} | ${r.question.expect} | ${r.actualStatus} | ${r.citationsCount} | ${r.answerCorrect ? "PASS" : "FAIL"} | ${r.citationCorrect ? "PASS" : "FAIL"} | ${r.note.replace(/\|/g, "\\|")} |`,
+      ),
+      "",
+    ];
+
+    await writeFile(join(EVAL_DIR, "results.md"), lines.join("\n"), "utf8");
+    console.log("\nEval complete. Metrics:");
+    console.log(`Answer accuracy: ${answerAccuracy.toFixed(1)}%`);
+    console.log(`Not-found precision: ${notFoundPrecision.toFixed(1)}%`);
+    console.log(`Not-found recall: ${notFoundRecall.toFixed(1)}%`);
+    console.log(`Citation correctness: ${citationCorrectness.toFixed(1)}%`);
+  } finally {
+    await client
+      .request("/api/auth/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      })
+      .catch(() => undefined);
+  }
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
