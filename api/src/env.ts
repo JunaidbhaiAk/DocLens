@@ -17,11 +17,11 @@ const envSchema = z.object({
   MAX_VISION_PAGES: z.coerce.number().int().positive().default(30),
   RETRIEVAL_TOP_K: z.coerce.number().int().positive().default(8),
   MIN_RELEVANCE: z.coerce.number().min(0).max(1).default(0.35),
-  LLM_MODEL_ANSWER: z.string().min(1).default("claude-sonnet-4-20250514"),
-  LLM_MODEL_FAST: z.string().min(1).default("claude-haiku-4-5-20251001"),
-  EMBEDDING_MODEL: z.string().min(1).default("text-embedding-3-small"),
-  ANTHROPIC_API_KEY: z.string().default(""),
-  OPENAI_API_KEY: z.string().default(""),
+  GEMINI_API_KEY: z.string().default(""),
+  LLM_MODEL_ANSWER: z.string().min(1).default("gemini-2.5-flash"),
+  LLM_MODEL_FAST: z.string().min(1).default("gemini-2.5-flash"),
+  EMBEDDING_MODEL: z.string().min(1).default("gemini-embedding-001"),
+  EMBEDDING_DIM: z.coerce.number().int().positive().default(1536),
 });
 
 export type Env = z.infer<typeof envSchema>;

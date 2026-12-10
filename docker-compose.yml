@@ -34,11 +34,11 @@ services:
       MAX_VISION_PAGES: ${MAX_VISION_PAGES:-30}
       RETRIEVAL_TOP_K: ${RETRIEVAL_TOP_K:-8}
       MIN_RELEVANCE: ${MIN_RELEVANCE:-0.35}
-      LLM_MODEL_ANSWER: ${LLM_MODEL_ANSWER:-claude-sonnet-4-20250514}
-      LLM_MODEL_FAST: ${LLM_MODEL_FAST:-claude-haiku-4-5-20251001}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_MODEL_ANSWER: ${LLM_MODEL_ANSWER:-gemini-2.5-flash}
+      LLM_MODEL_FAST: ${LLM_MODEL_FAST:-gemini-2.5-flash}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-gemini-embedding-001}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-1536}
     volumes:
       - uploads:/app/uploads
     ports:

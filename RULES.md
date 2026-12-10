@@ -66,7 +66,9 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 
 ## 6. RAG / LLM Code
 
-- `llm.ts` exports small named functions only: `streamAnswer`, `rewriteQuery`, `generateOverview`, `transcribePage`. Model names come from env.
+- `llm.ts` and `embeddings.ts` are the only files that call the AI provider (Google Gemini via `@google/genai`, using `GEMINI_API_KEY` from env).
+- `llm.ts` exports small named functions only: `streamAnswer`, `rewriteQuery`, `generateOverview`, `transcribePage`. Model names come from env (`LLM_MODEL_ANSWER`, `LLM_MODEL_FAST`). `transcribePage` sends single PDF pages inline as `application/pdf`.
+- `embeddings.ts` uses `EMBEDDING_MODEL` (`gemini-embedding-001`) with `outputDimensionality: env.EMBEDDING_DIM` (`1536`), `taskType: "RETRIEVAL_DOCUMENT"` for chunks and `"RETRIEVAL_QUERY"` for questions, and L2-normalizes every vector (dimensions below 3072 are not normalized by default).
 - LLM JSON output is parsed with zod. If parsing fails, retry once, then degrade gracefully (for example, no overview). Never crash ingestion over an overview.
 - The citation validator and chunker are **pure functions** with unit tests. Keep them free of I/O.
 - Don't add answer features that bypass the validator, such as "answer from general knowledge".
@@ -111,7 +113,7 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 
 ## 10. Dependency Allowlist
 
-**api:** express, helmet, cookie-parser, express-rate-limit, multer, zod, @prisma/client, prisma, argon2, pino, pino-http, @anthropic-ai/sdk, openai, pdfjs-dist, pdf-lib, mammoth, turndown, turndown-plugin-gfm, file-type · dev: typescript, tsx, vitest, supertest, @types/_
+**api:** express, helmet, cookie-parser, express-rate-limit, multer, zod, @prisma/client, prisma, argon2, pino, pino-http, @google/genai, pdfjs-dist, pdf-lib, mammoth, turndown, turndown-plugin-gfm, file-type · dev: typescript, tsx, vitest, supertest, @types/_
 **web:** next, react, react-dom, tailwindcss, @tailwindcss/postcss, react-markdown, remark-gfm, react-pdf, cn (clsx + tailwind-merge), class-variance-authority, lucide-react, radix-ui, sonner, next-themes · dev: typescript, @types/*, shadcn, tw-animate-css
 
 ## 11. Known Gotchas (read before M0, M3, M4)

@@ -25,7 +25,7 @@ safe for user data and honest in answers**, and record it in `docs/decisions.md`
 - **web:** Next.js (App Router), TypeScript, Tailwind CSS, `shadcn/ui`, `react-markdown` + `remark-gfm`, `react-pdf`
 - **api:** Express, TypeScript (ESM), **Prisma** + PostgreSQL 16 with **pgvector**, zod, argon2, multer, pino
 - **Parsing:** `pdfjs-dist` (text per page), `pdf-lib` (split single pages), `mammoth` + `turndown` + `turndown-plugin-gfm` (DOCX → Markdown)
-- **AI:** Anthropic Claude for answers, query rewriting, overviews, and page transcription. OpenAI `text-embedding-3-small` (1536 dims) for embeddings.
+- **AI:** Google Gemini via `@google/genai` (`gemini-2.5-flash`) for answers, query rewriting, overviews, and PDF page transcription (PDF pages passed inline as `application/pdf`). Gemini `gemini-embedding-001` with `outputDimensionality: 1536` (L2-normalized; `taskType` `RETRIEVAL_DOCUMENT` for chunks, `RETRIEVAL_QUERY` for questions) for embeddings.
 - **Run:** `docker compose up --build` starts db, api (API + worker in one process), and web.
 
 ### Deliberately NOT used (don't add them)
@@ -121,7 +121,7 @@ Every route except signup/login/health requires auth. Mutating routes check the 
 3. Classify each page:
    - **scanned**: fewer than 20 non-space characters.
    - **table-like**: at least 4 lines with 3 or more text items separated by large x-gaps (more than 2× the median character width), **or** more than 40% numeric tokens.
-4. **Scanned or table-like pages** (up to `MAX_VISION_PAGES` per document): extract that page with `pdf-lib` and send it to the fast model as a base64 PDF document block, using `PROMPTS.transcribePage` (Markdown, every table as a GFM table, no summarizing). If the call fails, fall back to the extracted text and add the page to `parseStats.fallbackPages`.
+4. **Scanned or table-like pages** (up to `MAX_VISION_PAGES` per document): extract that page with `pdf-lib` and send it to the fast model inline as `application/pdf` data, using `PROMPTS.transcribePage` (Markdown, every table as a GFM table, no summarizing). If the call fails, fall back to the extracted text and add the page to `parseStats.fallbackPages`.
 5. Output: `{ page: number, markdown: string }[]`.
 
 **DOCX:** mammoth → HTML → turndown with the GFM plugin (keeps tables) → Markdown. There are no pages, so `pageStart` and `pageEnd` are null.
@@ -289,7 +289,7 @@ Every list and action has loading, empty, and error states. Pages are keyboard a
 
 ## 11. Config (`.env.example`)
 
-All variables are validated in `env.ts`. The embedding dimension 1536 is fixed in the schema. Changing the embedding model requires a migration.
+All variables are validated in `env.ts` (`GEMINI_API_KEY`, `LLM_MODEL_ANSWER`, `LLM_MODEL_FAST`, `EMBEDDING_MODEL`, `EMBEDDING_DIM=1536`). `gemini-embedding-001` uses `outputDimensionality: 1536` (L2-normalized) so the embedding dimension 1536 stays fixed in the schema. Changing the embedding dimension requires a migration.
 
 ---
 
@@ -332,7 +332,7 @@ It writes `eval/results.md` with answer accuracy, not-found precision and recall
 ## 14. Submission
 
 - Repo with a meaningful commit history and no secrets.
-- `cp .env.example .env`, add the two API keys, then `docker compose up --build` → http://localhost:3000
+- `cp .env.example .env`, add `GEMINI_API_KEY`, then `docker compose up --build` → http://localhost:3000
 - **README:** quick start, a Mermaid architecture diagram, how it works (ingestion, retrieval, answering, versions, deletion), the U1–U6 table, decisions and trade-offs, what's not built and why, risks (§15), eval results.
 - **AI setup:** RULES.md, CLAUDE.md, GEMINI.md, and `docs/ai-log.md` with at least one real case where the AI was wrong and how it was caught.
 - **Demo video (≤ 5 min):** sign up → upload a PDF with tables → overview → ask a table question → click the citation → upload v2 → the answer changes and cites v2 → unanswerable question → not found → delete → the answer is redacted. Close with the decision you'd defend: _"DocLens refuses rather than guesses. An answer is only shown if every claim cites a passage from the current version, checked on the server."_
