@@ -1,9 +1,11 @@
 import cookieParser from "cookie-parser";
 import express from "express";
 import helmet from "helmet";
+import { authRouter } from "./auth/auth.routes.js";
 import { AppError, asyncHandler, errorHandler } from "./lib/errors.js";
 import { httpLogger } from "./lib/logger.js";
 import { prisma } from "./lib/prisma.js";
+import { originCheck } from "./middleware/originCheck.js";
 
 export function createApp(): express.Express {
   const app = express();
@@ -12,6 +14,7 @@ export function createApp(): express.Express {
   app.use(cookieParser());
   app.use(express.json({ limit: "1mb" }));
   app.use(httpLogger);
+  app.use(originCheck);
 
   app.get(
     "/api/health",
@@ -24,6 +27,8 @@ export function createApp(): express.Express {
       res.status(200).json({ ok: true });
     }),
   );
+
+  app.use("/api/auth", authRouter);
 
   app.use((_req, _res, next) => {
     next(new AppError(404, "NOT_FOUND", "Route not found."));
