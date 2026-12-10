@@ -35,6 +35,8 @@ export interface DocumentListDto {
   title: string;
   createdAt: string;
   updatedAt: string;
+  versionCount: number;
+  citedMessageCount: number;
   currentVersion: VersionSummaryDto | null;
   latestVersion: VersionSummaryDto | null;
   pendingVersion: VersionSummaryDto | null;
@@ -43,6 +45,7 @@ export interface DocumentListDto {
 export interface DocumentVersionDetailDto extends VersionSummaryDto {
   mimeType: string;
   sizeBytes: number;
+  citedMessageCount: number;
   overview: DocumentOverviewDto | null;
 }
 
@@ -50,6 +53,7 @@ export interface DocumentDetailDto {
   id: string;
   title: string;
   currentVersionId: string | null;
+  citedMessageCount: number;
   createdAt: string;
   updatedAt: string;
   versions: DocumentVersionDetailDto[];

@@ -4,6 +4,12 @@ import { env } from "../env.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { cleanupTempFile, removeFileIfExists, saveUploadedFile } from "../lib/storage.js";
+import {
+  deleteOwnedDocument,
+  deleteOwnedVersion,
+  getCitedCountsByDocument,
+  getCitedCountsByVersion,
+} from "./documentDeletion.js";
 import { deriveDocumentTitle, validateUploadedFile } from "./uploadValidation.js";
 
 const documentSelect = {
@@ -39,6 +45,9 @@ const documentSelect = {
       createdAt: true,
     },
   },
+  _count: {
+    select: { versions: true },
+  },
 } satisfies Prisma.DocumentSelect;
 
 type DocumentRow = Prisma.DocumentGetPayload<{ select: typeof documentSelect }>;
@@ -60,12 +69,14 @@ export interface DocumentListDto {
   title: string;
   createdAt: Date;
   updatedAt: Date;
+  versionCount: number;
+  citedMessageCount: number;
   currentVersion: VersionSummaryDto | null;
   latestVersion: VersionSummaryDto | null;
   pendingVersion: VersionSummaryDto | null;
 }
 
-function toDocumentListDto(row: DocumentRow): DocumentListDto {
+function toDocumentListDto(row: DocumentRow, citedMessageCount: number): DocumentListDto {
   const latestVersion = row.versions[0] ?? null;
   const isPending =
     latestVersion !== null &&
@@ -76,6 +87,8 @@ function toDocumentListDto(row: DocumentRow): DocumentListDto {
     title: row.title,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    versionCount: row._count.versions,
+    citedMessageCount,
     currentVersion: row.currentVersion,
     latestVersion,
     pendingVersion: isPending ? latestVersion : null,
@@ -92,7 +105,7 @@ export async function getOwnedDocument(userId: string, documentId: string) {
       currentVersion: { select: { id: true, sha256: true } },
       versions: {
         orderBy: { versionNumber: "desc" },
-        select: { id: true, versionNumber: true, status: true },
+        select: { id: true, versionNumber: true, status: true, storageKey: true },
       },
     },
   });
@@ -100,7 +113,6 @@ export async function getOwnedDocument(userId: string, documentId: string) {
   if (!doc) {
     throw new AppError(404, "NOT_FOUND", "Document not found.");
   }
-
   return doc;
 }
 
@@ -111,7 +123,8 @@ export async function listDocuments(userId: string): Promise<DocumentListDto[]> 
     select: documentSelect,
   });
 
-  return docs.map(toDocumentListDto);
+  const citedMap = await getCitedCountsByDocument(docs.map((d) => d.id));
+  return docs.map((doc) => toDocumentListDto(doc, citedMap.get(doc.id) ?? 0));
 }
 
 export async function createDocument(
@@ -163,7 +176,7 @@ export async function createDocument(
       });
     });
 
-    return toDocumentListDto(created);
+    return toDocumentListDto(created, 0);
   } catch (err) {
     if (storedKey) {
       await removeFileIfExists(storedKey);
@@ -228,7 +241,8 @@ export async function createDocumentVersion(
       });
     });
 
-    return toDocumentListDto(updated);
+    const citedMap = await getCitedCountsByDocument([doc.id]);
+    return toDocumentListDto(updated, citedMap.get(doc.id) ?? 0);
   } catch (err) {
     if (storedKey) {
       await removeFileIfExists(storedKey);
@@ -252,7 +266,8 @@ export async function renameDocument(
     select: documentSelect,
   });
 
-  return toDocumentListDto(updated);
+  const citedMap = await getCitedCountsByDocument([documentId]);
+  return toDocumentListDto(updated, citedMap.get(documentId) ?? 0);
 }
 
 export async function getDocumentDetail(userId: string, documentId: string) {
@@ -289,7 +304,17 @@ export async function getDocumentDetail(userId: string, documentId: string) {
     throw new AppError(404, "NOT_FOUND", "Document not found.");
   }
 
-  return doc;
+  const versionCitedMap = await getCitedCountsByVersion(doc.versions.map((v) => v.id));
+  const docCitedMap = await getCitedCountsByDocument([doc.id]);
+
+  return {
+    ...doc,
+    citedMessageCount: docCitedMap.get(doc.id) ?? 0,
+    versions: doc.versions.map((v) => ({
+      ...v,
+      citedMessageCount: versionCitedMap.get(v.id) ?? 0,
+    })),
+  };
 }
 
 export async function getOwnedVersionFile(
@@ -299,17 +324,25 @@ export async function getOwnedVersionFile(
 ) {
   const version = await prisma.documentVersion.findFirst({
     where: { id: versionId, documentId, userId },
-    select: {
-      id: true,
-      storageKey: true,
-      mimeType: true,
-      sizeBytes: true,
-    },
+    select: { id: true, storageKey: true, mimeType: true, sizeBytes: true },
   });
 
   if (!version) {
     throw new AppError(404, "NOT_FOUND", "Document version not found.");
   }
-
   return version;
+}
+
+export async function deleteDocument(userId: string, documentId: string): Promise<void> {
+  const doc = await getOwnedDocument(userId, documentId);
+  await deleteOwnedDocument(doc);
+}
+
+export async function deleteDocumentVersion(
+  userId: string,
+  documentId: string,
+  versionId: string,
+): Promise<void> {
+  const doc = await getOwnedDocument(userId, documentId);
+  await deleteOwnedVersion(doc, versionId);
 }

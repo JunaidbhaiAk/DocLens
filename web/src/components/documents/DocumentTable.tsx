@@ -5,6 +5,7 @@ import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { toast } from "sonner";
 import { StatusBadge } from "@/components/documents/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
   Dialog,
   DialogContent,
@@ -15,7 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ApiError, apiPatch, apiUpload } from "@/lib/api";
+import { ApiError, apiDelete, apiPatch, apiUpload } from "@/lib/api";
 import type { DocumentListDto } from "@/lib/types";
 
 interface DocumentTableProps {
@@ -34,6 +35,8 @@ export function DocumentTable({ documents, onChanged }: DocumentTableProps) {
   const [renameDoc, setRenameDoc] = useState<DocumentListDto | null>(null);
   const [renameTitle, setRenameTitle] = useState("");
   const [renaming, setRenaming] = useState(false);
+  const [deleteDoc, setDeleteDoc] = useState<DocumentListDto | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   function triggerNewVersion(docId: string) {
@@ -88,6 +91,24 @@ export function DocumentTable({ documents, onChanged }: DocumentTableProps) {
       setActionError(err instanceof ApiError ? err.message : "Failed to rename document.");
     } finally {
       setRenaming(false);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteDoc) {
+      return;
+    }
+    setDeleting(true);
+    setActionError(null);
+    try {
+      await apiDelete<void>(`/documents/${deleteDoc.id}`);
+      toast.success(`Deleted "${deleteDoc.title}"`);
+      setDeleteDoc(null);
+      await onChanged();
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : "Failed to delete document.");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -177,6 +198,15 @@ export function DocumentTable({ documents, onChanged }: DocumentTableProps) {
                       >
                         Rename
                       </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive hover:text-destructive"
+                        onClick={() => setDeleteDoc(doc)}
+                      >
+                        Delete
+                      </Button>
                     </div>
                   </td>
                 </tr>
@@ -228,6 +258,15 @@ export function DocumentTable({ documents, onChanged }: DocumentTableProps) {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={deleteDoc !== null}
+        onOpenChange={(open) => !open && setDeleteDoc(null)}
+        title={`Delete "${deleteDoc?.title ?? ""}"?`}
+        description={`Deletes ${deleteDoc?.versionCount ?? 0} ${(deleteDoc?.versionCount ?? 0) === 1 ? "version" : "versions"}. ${deleteDoc?.citedMessageCount ?? 0} chat ${(deleteDoc?.citedMessageCount ?? 0) === 1 ? "answer" : "answers"} that used this document will be removed.`}
+        busy={deleting}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }
