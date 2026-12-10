@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, MoreHorizontal } from "lucide-react";
+import { ChevronRight, Loader2, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
@@ -17,6 +17,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { formatDisplayName } from "@/lib/format";
 import type { DocumentListDto, WorkspaceFolderNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "./WorkspaceProvider";
@@ -35,38 +37,41 @@ export function SidebarDocRow({
   const version = doc.currentVersion ?? doc.latestVersion;
   const active = pathname === `/documents/${doc.id}`;
   const isPending = doc.pendingVersion !== null;
+  const displayName = formatDisplayName(doc.title);
 
   return (
     <div
       style={{ paddingLeft: `${indentPx}px` }}
       className={cn(
-        "group flex h-8 items-center gap-2 rounded-md pr-1.5 text-sm transition-colors",
+        "group flex h-8 items-center gap-2 rounded-md pr-1 text-[13px] transition-colors duration-[120ms]",
         active
-          ? "bg-primary/10 font-medium text-foreground"
-          : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+          ? "bg-indigo-50 font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400"
+          : "text-muted-foreground hover:bg-zinc-100 hover:text-foreground dark:hover:bg-zinc-800/60",
       )}
     >
-      <Link
-        href={`/documents/${doc.id}`}
-        onClick={onNavigate}
-        className="flex min-w-0 flex-1 items-center gap-2"
-      >
-        <FileIcon type={mimeToFileType(version?.mimeType)} size="sm" />
-        <span className="truncate text-[13px]">{doc.title}</span>
-        {isPending ? (
-          <span
-            title="Processing"
-            className="size-1.5 shrink-0 animate-pulse rounded-full bg-amber-500"
-          />
-        ) : null}
-      </Link>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Link
+            href={`/documents/${doc.id}`}
+            onClick={onNavigate}
+            className="flex min-w-0 flex-1 items-center gap-2"
+          >
+            <FileIcon type={mimeToFileType(version?.mimeType)} />
+            <span className="truncate">{displayName}</span>
+            {isPending ? (
+              <Loader2 className="size-3 shrink-0 animate-spin text-muted-foreground" />
+            ) : null}
+          </Link>
+        </TooltipTrigger>
+        <TooltipContent side="right">{doc.title}</TooltipContent>
+      </Tooltip>
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            aria-label={`Actions for ${doc.title}`}
-            className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-background/80 hover:text-foreground group-hover:opacity-100 data-[state=open]:opacity-100"
+            aria-label={`Actions for ${displayName}`}
+            className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity duration-[120ms] hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 data-[state=open]:opacity-100"
           >
             <MoreHorizontal className="size-3.5" />
           </button>
@@ -142,10 +147,10 @@ export function FolderTreeItem({
       <div
         style={{ paddingLeft: `${padLeft}px` }}
         className={cn(
-          "group flex h-8 items-center gap-1 rounded-md pr-1.5 text-sm transition-colors",
+          "group flex h-8 items-center gap-1 rounded-md pr-1 text-[13px] transition-colors duration-[120ms]",
           active
-            ? "bg-primary/10 font-medium text-foreground"
-            : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+            ? "bg-indigo-50 font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400"
+            : "text-muted-foreground hover:bg-zinc-100 hover:text-foreground dark:hover:bg-zinc-800/60",
         )}
       >
         <CollapsibleTrigger asChild>
@@ -153,12 +158,15 @@ export function FolderTreeItem({
             type="button"
             aria-label={open ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
             className={cn(
-              "flex size-5 shrink-0 items-center justify-center rounded hover:bg-background/60",
-              !hasItems && "opacity-40",
+              "flex size-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-zinc-200/70 dark:hover:bg-zinc-700/60",
+              !hasItems && "opacity-35",
             )}
           >
             <ChevronRight
-              className={cn("size-3.5 transition-transform duration-150", open && "rotate-90")}
+              className={cn(
+                "size-3.5 transition-transform duration-[120ms]",
+                open && "rotate-90",
+              )}
             />
           </button>
         </CollapsibleTrigger>
@@ -168,10 +176,10 @@ export function FolderTreeItem({
           onClick={onNavigate}
           className="flex min-w-0 flex-1 items-center gap-2"
         >
-          <FileIcon type="folder" size="sm" />
-          <span className="truncate text-[13px]">{folder.name}</span>
+          <FileIcon type="folder" />
+          <span className="truncate">{folder.name}</span>
           {folder.documentCount > 0 ? (
-            <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground">
+            <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">
               {folder.documentCount}
             </span>
           ) : null}
@@ -182,7 +190,7 @@ export function FolderTreeItem({
             <button
               type="button"
               aria-label={`Actions for folder ${folder.name}`}
-              className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-background/80 hover:text-foreground group-hover:opacity-100 data-[state=open]:opacity-100"
+              className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity duration-[120ms] hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 data-[state=open]:opacity-100"
             >
               <MoreHorizontal className="size-3.5" />
             </button>
@@ -207,7 +215,7 @@ export function FolderTreeItem({
               </DropdownMenuItem>
             ) : null}
             <DropdownMenuItem onClick={() => void startChat({ folderId: folder.id })}>
-              Ask this folder
+              Ask folder
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem

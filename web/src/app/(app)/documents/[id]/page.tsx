@@ -1,6 +1,6 @@
 "use client";
 
-import { MessageSquarePlus, MoreHorizontal, Upload } from "lucide-react";
+import { Download, MessageSquarePlus, MoreHorizontal, Upload } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -8,10 +8,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import { toast } from "sonner";
 import { DocumentOverview } from "@/components/documents/DocumentOverview";
 import { StatusBadge } from "@/components/documents/StatusBadge";
+import { TextPreview } from "@/components/documents/TextPreview";
 import { VersionList } from "@/components/documents/VersionList";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,12 +23,14 @@ import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   type BreadcrumbItem,
   usePageHeader,
   useWorkspace,
 } from "@/components/workspace/WorkspaceProvider";
 import { ApiError, apiGet, apiPost, apiUpload } from "@/lib/api";
+import { formatDisplayName, formatFileExtension, formatRelativeDate } from "@/lib/format";
 import type { ConversationDto, DocumentDetailDto, DocumentListDto } from "@/lib/types";
 import { validateClientUploadFile } from "@/lib/uploadLimits";
 
@@ -122,7 +123,7 @@ export default function DocumentDetailPage() {
       for (const crumb of doc.breadcrumbs) {
         items.push({ label: crumb.name, href: `/folders/${crumb.id}` });
       }
-      items.push({ label: doc.title });
+      items.push({ label: formatDisplayName(doc.title) });
     }
     return items;
   }, [doc]);
@@ -131,23 +132,26 @@ export default function DocumentDetailPage() {
     if (!doc) return null;
     return (
       <div className="flex items-center gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={hasPending || uploading}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Upload className="size-3.5" />
+          {uploading ? "Uploading…" : "New version"}
+        </Button>
         <Button size="sm" disabled={asking} onClick={() => void handleAskQuestion()}>
           <MessageSquarePlus className="size-3.5" />
-          Chat with document
+          Chat
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button size="icon" variant="outline" className="size-8" aria-label="Document actions">
+            <Button size="icon" variant="ghost" className="size-8" aria-label="Document actions">
               <MoreHorizontal className="size-4" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              disabled={hasPending || uploading}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              Upload new version
-            </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() =>
                 setActiveDialog({
@@ -183,7 +187,7 @@ export default function DocumentDetailPage() {
                 })
               }
             >
-              Delete document
+              Delete
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -195,9 +199,9 @@ export default function DocumentDetailPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-5xl space-y-6">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-44 rounded-xl" />
+      <div className="mx-auto max-w-4xl space-y-4">
+        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-40 rounded-lg" />
       </div>
     );
   }
@@ -221,10 +225,14 @@ export default function DocumentDetailPage() {
     doc.currentVersionId !== null &&
     latestVersion.id !== doc.currentVersionId;
   const overview = currentVersion?.overview ?? null;
-  const isPdf = currentVersion?.mimeType === "application/pdf";
+  const mimeType = currentVersion?.mimeType ?? "";
+  const isPdf = mimeType === "application/pdf";
+  const isTextPreviewable =
+    mimeType.includes("markdown") || mimeType.startsWith("text/");
+  const displayTitle = formatDisplayName(doc.title);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6">
       <input
         ref={fileInputRef}
         type="file"
@@ -234,51 +242,53 @@ export default function DocumentDetailPage() {
         onChange={handleNewVersionFile}
       />
 
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <FileIcon type={mimeToFileType(currentVersion?.mimeType)} size="lg" />
-          <div className="space-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <FileIcon type={mimeToFileType(currentVersion?.mimeType)} />
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-semibold tracking-tight">{doc.title}</h1>
-              {currentVersion ? (
-                <Badge variant="outline">v{currentVersion.versionNumber}</Badge>
-              ) : null}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <h1 className="truncate text-lg font-semibold tracking-tight">{displayTitle}</h1>
+                </TooltipTrigger>
+                <TooltipContent>{doc.title}</TooltipContent>
+              </Tooltip>
               <StatusBadge
                 status={latestVersion?.status ?? "QUEUED"}
-                stage={latestVersion?.stage ?? null}
+                errorMessage={latestVersion?.errorMessage ?? null}
               />
             </div>
-            <p className="text-xs text-muted-foreground">
-              {doc.versions.length} {doc.versions.length === 1 ? "version" : "versions"} · Cited in{" "}
-              {doc.citedMessageCount} {doc.citedMessageCount === 1 ? "answer" : "answers"}
+            <p className="text-xs tabular-nums text-muted-foreground">
+              {formatFileExtension(currentVersion?.mimeType)}
+              {currentVersion ? ` · v${currentVersion.versionNumber}` : ""}
+              {currentVersion?.pageCount ? ` · ${currentVersion.pageCount} pp` : ""} ·{" "}
+              {doc.citedMessageCount} {doc.citedMessageCount === 1 ? "citation" : "citations"}
             </p>
           </div>
         </div>
-
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={hasPending || uploading}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <Upload className="size-3.5" />
-          {uploading ? "Uploading…" : "New version"}
-        </Button>
       </div>
 
       {failedWhileLive && currentVersion && latestVersion ? (
         <ErrorBanner
           variant="warning"
-          message={`Latest upload (v${latestVersion.versionNumber}) failed: ${latestVersion.errorMessage ?? "Processing failed."} Version v${currentVersion.versionNumber} stays live.`}
+          message={`v${latestVersion.versionNumber} failed: ${latestVersion.errorMessage ?? "Processing failed."} v${currentVersion.versionNumber} stays live.`}
         />
       ) : null}
 
       <Tabs defaultValue="overview" className="space-y-4">
         <TabsList>
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="chats">Chats ({doc.conversations.length})</TabsTrigger>
-          <TabsTrigger value="versions">Versions ({doc.versions.length})</TabsTrigger>
-          <TabsTrigger value="preview">Preview</TabsTrigger>
+          <TabsTrigger value="overview" className="text-[13px]">
+            Overview
+          </TabsTrigger>
+          <TabsTrigger value="chats" className="text-[13px] tabular-nums">
+            Chats ({doc.conversations.length})
+          </TabsTrigger>
+          <TabsTrigger value="versions" className="text-[13px] tabular-nums">
+            Versions ({doc.versions.length})
+          </TabsTrigger>
+          <TabsTrigger value="preview" className="text-[13px]">
+            Preview
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="overview">
@@ -292,28 +302,31 @@ export default function DocumentDetailPage() {
         <TabsContent value="chats" className="space-y-3">
           {doc.conversations.length === 0 ? (
             <EmptyState
-              title="No chats about this document yet"
-              description="Start a dedicated conversation scoped specifically to this document."
-              actionLabel="Chat with document"
+              title="No chats yet"
+              actionLabel="Chat"
               onAction={() => void handleAskQuestion()}
             />
           ) : (
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {doc.conversations.map((conv) => (
-                <Link
-                  key={conv.id}
-                  href={`/chat/${conv.id}`}
-                  className="flex items-center gap-3 rounded-xl border bg-card p-3.5 transition-all hover:border-muted-foreground/30 hover:shadow-sm"
-                >
-                  <FileIcon type="chat" />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{conv.title ?? "Untitled chat"}</p>
-                    <p className="text-xs text-muted-foreground">
-                      Updated {new Date(conv.updatedAt).toLocaleDateString()}
-                    </p>
-                  </div>
-                </Link>
-              ))}
+            <div className="overflow-hidden rounded-lg border border-border bg-card">
+              <div className="divide-y divide-border">
+                {doc.conversations.map((conv) => (
+                  <Link
+                    key={conv.id}
+                    href={`/chat/${conv.id}`}
+                    className="flex h-10 items-center justify-between gap-3 px-3 text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+                  >
+                    <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <FileIcon type="chat" />
+                      <span className="truncate font-medium text-foreground">
+                        {conv.title ?? "Untitled chat"}
+                      </span>
+                    </span>
+                    <span className="w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                      {formatRelativeDate(conv.updatedAt)}
+                    </span>
+                  </Link>
+                ))}
+              </div>
             </div>
           )}
         </TabsContent>
@@ -331,36 +344,49 @@ export default function DocumentDetailPage() {
 
         <TabsContent value="preview">
           {currentVersion && isPdf ? (
-            <Card className="rounded-xl">
-              <CardHeader>
-                <CardTitle className="text-base">
-                  Document Preview (v{currentVersion.versionNumber})
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <PdfViewer documentId={doc.id} versionId={currentVersion.id} initialPage={1} />
-              </CardContent>
-            </Card>
-          ) : currentVersion ? (
-            <Card className="rounded-xl">
-              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-6">
-                <div>
-                  <p className="text-sm font-medium">Inline PDF preview not available for this format</p>
-                  <p className="text-xs text-muted-foreground">
-                    Format: {currentVersion.mimeType}
-                  </p>
-                </div>
+            <div className="rounded-lg border border-border bg-card p-4">
+              <PdfViewer documentId={doc.id} versionId={currentVersion.id} initialPage={1} />
+            </div>
+          ) : currentVersion && isTextPreviewable ? (
+            <div className="space-y-3 rounded-lg border border-border bg-card p-5">
+              <div className="flex items-center justify-between border-b border-border pb-3">
+                <span className="text-xs font-medium text-muted-foreground">
+                  v{currentVersion.versionNumber} · {formatFileExtension(currentVersion.mimeType)}
+                </span>
                 <Button asChild variant="outline" size="sm">
                   <a
                     href={`/api/documents/${doc.id}/versions/${currentVersion.id}/file`}
                     target="_blank"
                     rel="noreferrer"
                   >
-                    Download file
+                    <Download className="size-3.5" />
+                    Download
                   </a>
                 </Button>
-              </CardContent>
-            </Card>
+              </div>
+              <TextPreview
+                documentId={doc.id}
+                versionId={currentVersion.id}
+                mimeType={currentVersion.mimeType}
+              />
+            </div>
+          ) : currentVersion ? (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card p-5">
+              <div>
+                <p className="text-[13px] font-medium">Preview unavailable for DOCX</p>
+                <p className="text-xs text-muted-foreground">{currentVersion.mimeType}</p>
+              </div>
+              <Button asChild variant="outline" size="sm">
+                <a
+                  href={`/api/documents/${doc.id}/versions/${currentVersion.id}/file`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <Download className="size-3.5" />
+                  Download
+                </a>
+              </Button>
+            </div>
           ) : null}
         </TabsContent>
       </Tabs>

@@ -1,88 +1,25 @@
 "use client";
 
-import {
-  ArrowRight,
-  FolderPlus,
-  MessageSquarePlus,
-  MoreHorizontal,
-  Sparkles,
-  Upload,
-} from "lucide-react";
+import { ArrowRight, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
-import { StatusBadge } from "@/components/documents/StatusBadge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { toast } from "sonner";
+import { DocumentTable } from "@/components/documents/DocumentTable";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
+import { FileIcon } from "@/components/ui/FileIcon";
 import { usePageHeader, useWorkspace } from "@/components/workspace/WorkspaceProvider";
 import { ApiError, apiPost } from "@/lib/api";
+import { formatDisplayName, formatRelativeDate } from "@/lib/format";
 import type { ConversationDto } from "@/lib/types";
-import { cn } from "@/lib/utils";
-import { toast } from "sonner";
-
-function getGreeting(): string {
-  const hour = new Date().getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 18) return "Good afternoon";
-  return "Good evening";
-}
-
-function formatRelativeDate(iso: string): string {
-  const diffMs = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diffMs / 60_000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(iso).toLocaleDateString();
-}
 
 export default function HomePage() {
   const router = useRouter();
-  const {
-    user,
-    tree,
-    allDocuments,
-    setActiveDialog,
-    uploadDocument,
-    startChat,
-  } = useWorkspace();
-  const [dragOver, setDragOver] = useState(false);
-  const [selectedFolderId, setSelectedFolderId] = useState<string>("");
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const { tree, allDocuments, setActiveDialog, uploadDocument } = useWorkspace();
+  const [dragging, setDragging] = useState(false);
+  const dragDepthRef = useRef(0);
 
-  const headerActions = useMemo(
-    () => (
-      <div className="flex items-center gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setActiveDialog({ type: "new-folder", parentId: null })}
-        >
-          <FolderPlus className="size-3.5" />
-          New folder
-        </Button>
-        <Button size="sm" onClick={() => void startChat({})}>
-          <MessageSquarePlus className="size-3.5" />
-          New chat
-        </Button>
-      </div>
-    ),
-    [setActiveDialog, startChat],
-  );
-
-  usePageHeader([{ label: "Home" }], headerActions);
+  usePageHeader([{ label: "Home" }]);
 
   const suggestedPrompts = useMemo(() => {
     const items: Array<{ docId: string; docTitle: string; question: string }> = [];
@@ -98,14 +35,14 @@ export default function HomePage() {
   }, [allDocuments]);
 
   const recentDocs = tree?.recentDocuments.slice(0, 6) ?? [];
-  const recentChats = tree?.conversations.slice(0, 4) ?? [];
+  const recentChats = tree?.conversations.slice(0, 5) ?? [];
   const folders = tree?.folders ?? [];
+  const isEmpty = allDocuments.length === 0 && folders.length === 0 && recentChats.length === 0;
 
   async function handleFiles(files: FileList | null) {
     if (!files || files.length === 0) return;
-    const folderId = selectedFolderId || null;
     for (const file of Array.from(files)) {
-      await uploadDocument(file, folderId);
+      await uploadDocument(file, null);
     }
   }
 
@@ -120,249 +57,134 @@ export default function HomePage() {
     }
   }
 
-  const namePrefix = user?.email.split("@")[0] ?? "there";
-
   return (
-    <div className="mx-auto max-w-5xl space-y-8">
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          {getGreeting()}, {namePrefix}
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          Drop documents below, organize into folders, and ask cited questions across your workspace.
-        </p>
-      </div>
-
-      <section
-        onDragOver={(e) => {
+    <div
+      onDragEnter={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
-          setDragOver(true);
-        }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={(e) => {
+          dragDepthRef.current += 1;
+          setDragging(true);
+        }
+      }}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
-          setDragOver(false);
-          void handleFiles(e.dataTransfer.files);
-        }}
-        className={cn(
-          "rounded-xl border-2 border-dashed p-6 transition-colors duration-150",
-          dragOver
-            ? "border-primary bg-primary/5"
-            : "border-border bg-card hover:border-muted-foreground/40",
-        )}
-      >
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
-          className="sr-only"
-          onChange={(e) => {
-            void handleFiles(e.target.files);
-            e.target.value = "";
-          }}
-        />
-        <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-3.5">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <Upload className="size-5" />
-            </div>
-            <div>
-              <p className="text-sm font-medium">Upload PDF, DOCX, TXT, or Markdown</p>
-              <p className="text-xs text-muted-foreground">
-                Drag files anywhere here or choose from your computer.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-            {folders.length > 0 ? (
-              <select
-                aria-label="Target folder"
-                value={selectedFolderId}
-                onChange={(e) => setSelectedFolderId(e.target.value)}
-                className="h-9 rounded-md border border-input bg-background px-2.5 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                <option value="">Unfiled</option>
-                {folders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            <Button type="button" onClick={() => fileInputRef.current?.click()}>
-              Choose files
-            </Button>
+        }
+      }}
+      onDragLeave={() => {
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDragging(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        dragDepthRef.current = 0;
+        setDragging(false);
+        void handleFiles(e.dataTransfer.files);
+      }}
+      className="relative mx-auto max-w-4xl space-y-8"
+    >
+      {dragging ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs">
+          <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-indigo-600 bg-card px-10 py-8 shadow-sm">
+            <Upload className="size-5 text-indigo-600 dark:text-indigo-400" />
+            <p className="text-[13px] font-medium">Drop files to upload</p>
           </div>
         </div>
-      </section>
-
-      {suggestedPrompts.length > 0 ? (
-        <section className="space-y-3">
-          <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            <Sparkles className="size-3.5 text-primary" />
-            <span>Suggested questions</span>
-          </div>
-          <div className="grid gap-3 md:grid-cols-3">
-            {suggestedPrompts.map((item) => (
-              <button
-                key={`${item.docId}-${item.question}`}
-                type="button"
-                onClick={() => void askSuggested(item.docId, item.question)}
-                className="group flex flex-col justify-between rounded-xl border bg-card p-4 text-left transition-all duration-150 hover:border-primary/40 hover:shadow-sm"
-              >
-                <p className="line-clamp-3 text-sm font-medium leading-snug">{item.question}</p>
-                <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span className="truncate">{item.docTitle}</span>
-                  <ArrowRight className="size-3.5 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
       ) : null}
 
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold">Recent documents</h2>
-          <Link
-            href="/documents"
-            className="text-xs text-muted-foreground transition-colors hover:text-foreground"
-          >
-            View all
-          </Link>
-        </div>
-
-        {recentDocs.length === 0 ? (
+      {isEmpty ? (
+        <div className="pt-12">
           <EmptyState
             title="No documents yet"
-            description="Upload your first PDF, DOCX, Markdown, or text file to start asking cited questions."
-            actionLabel="Upload document"
-            onAction={() => fileInputRef.current?.click()}
+            actionLabel="Upload"
+            onAction={() => setActiveDialog({ type: "upload", folderId: null })}
           />
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {recentDocs.map((doc) => {
-              const version = doc.currentVersion ?? doc.latestVersion;
-              return (
-                <Card
-                  key={doc.id}
-                  className="group rounded-xl transition-all duration-150 hover:border-muted-foreground/30 hover:shadow-sm"
+        </div>
+      ) : (
+        <>
+          {recentDocs.length > 0 ? (
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[13px] font-medium text-foreground">Recent</h2>
+                <Link
+                  href="/documents"
+                  className="text-xs text-indigo-600 transition-colors duration-[120ms] hover:underline dark:text-indigo-400"
                 >
-                  <CardContent className="flex items-start justify-between gap-2 p-4">
-                    <Link href={`/documents/${doc.id}`} className="flex min-w-0 flex-1 gap-3">
-                      <FileIcon type={mimeToFileType(version?.mimeType)} />
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <p className="truncate text-sm font-medium">{doc.title}</p>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                          <StatusBadge
-                            status={version?.status ?? "QUEUED"}
-                            stage={version?.stage ?? null}
-                          />
-                          <span>{formatRelativeDate(doc.updatedAt)}</span>
-                        </div>
-                      </div>
-                    </Link>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button
-                          type="button"
-                          aria-label={`Actions for ${doc.title}`}
-                          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:opacity-100 data-[state=open]:opacity-100"
-                        >
-                          <MoreHorizontal className="size-4" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          disabled={!doc.currentVersion}
-                          onClick={() => void startChat({ scopeDocumentIds: [doc.id] })}
-                        >
-                          Chat with document
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            setActiveDialog({
-                              type: "rename-document",
-                              id: doc.id,
-                              currentTitle: doc.title,
-                            })
-                          }
-                        >
-                          Rename
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            setActiveDialog({
-                              type: "move-document",
-                              id: doc.id,
-                              currentTitle: doc.title,
-                              currentFolderId: doc.folderId,
-                            })
-                          }
-                        >
-                          Move to folder
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onClick={() =>
-                            setActiveDialog({
-                              type: "delete-document",
-                              id: doc.id,
-                              title: doc.title,
-                              citedMessageCount: doc.citedMessageCount,
-                            })
-                          }
-                        >
-                          Delete
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                  All documents
+                </Link>
+              </div>
+              <DocumentTable documents={recentDocs} showFolder />
+            </section>
+          ) : null}
 
-      {recentChats.length > 0 ? (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold">Recent chats</h2>
-            <Link
-              href="/chat"
-              className="text-xs text-muted-foreground transition-colors hover:text-foreground"
-            >
-              All chats
-            </Link>
-          </div>
-          <div className="grid gap-2.5 sm:grid-cols-2">
-            {recentChats.map((chat) => (
-              <Link
-                key={chat.id}
-                href={`/chat/${chat.id}`}
-                className="flex items-center gap-3 rounded-xl border bg-card p-3.5 transition-all duration-150 hover:border-muted-foreground/30 hover:shadow-sm"
-              >
-                <FileIcon type="chat" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{chat.title ?? "New chat"}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {chat.folderName
-                      ? `Folder: ${chat.folderName}`
-                      : chat.scopeDocumentIds.length > 0
-                        ? `${chat.scopeDocumentIds.length} scoped ${chat.scopeDocumentIds.length === 1 ? "document" : "documents"}`
-                        : "All documents"}{" "}
-                    · {formatRelativeDate(chat.updatedAt)}
-                  </p>
+          {recentChats.length > 0 ? (
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[13px] font-medium text-foreground">Continue chatting</h2>
+                <Link
+                  href="/chat"
+                  className="text-xs text-indigo-600 transition-colors duration-[120ms] hover:underline dark:text-indigo-400"
+                >
+                  All chats
+                </Link>
+              </div>
+              <div className="overflow-hidden rounded-lg border border-border bg-card">
+                <div className="divide-y divide-border">
+                  {recentChats.map((chat) => (
+                    <Link
+                      key={chat.id}
+                      href={`/chat/${chat.id}`}
+                      className="flex h-10 items-center justify-between gap-3 px-3 text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+                    >
+                      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <FileIcon type="chat" />
+                        <span className="truncate font-medium text-foreground">
+                          {chat.title ?? "Untitled chat"}
+                        </span>
+                      </span>
+                      <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                        {chat.folderName ??
+                          (chat.scopeDocumentIds.length > 0
+                            ? `${chat.scopeDocumentIds.length} docs`
+                            : "All")}
+                      </span>
+                      <span className="w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                        {formatRelativeDate(chat.updatedAt)}
+                      </span>
+                    </Link>
+                  ))}
                 </div>
-              </Link>
-            ))}
-          </div>
-        </section>
-      ) : null}
+              </div>
+            </section>
+          ) : null}
+
+          {suggestedPrompts.length > 0 ? (
+            <section className="space-y-2">
+              <h2 className="text-[13px] font-medium text-foreground">Suggested</h2>
+              <div className="overflow-hidden rounded-lg border border-border bg-card">
+                <div className="divide-y divide-border">
+                  {suggestedPrompts.map((item) => (
+                    <button
+                      key={`${item.docId}-${item.question}`}
+                      type="button"
+                      onClick={() => void askSuggested(item.docId, item.question)}
+                      className="group flex w-full items-center justify-between gap-4 px-3 py-2.5 text-left text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-foreground">
+                        {item.question}
+                      </span>
+                      <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                        {formatDisplayName(item.docTitle)}
+                      </span>
+                      <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-[120ms] group-hover:translate-x-0.5 group-hover:text-foreground" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

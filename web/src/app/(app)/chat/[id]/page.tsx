@@ -208,8 +208,8 @@ export default function ChatDetailPage() {
   if (loading) {
     return (
       <div className="mx-auto max-w-3xl space-y-4 py-8">
-        <Skeleton className="ml-auto h-10 w-64 rounded-2xl" />
-        <Skeleton className="h-28 w-full rounded-xl" />
+        <Skeleton className="ml-auto h-10 w-64 rounded-lg" />
+        <Skeleton className="h-28 w-full rounded-lg" />
       </div>
     );
   }

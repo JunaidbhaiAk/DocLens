@@ -16,13 +16,6 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { usePageHeader, useWorkspace } from "@/components/workspace/WorkspaceProvider";
@@ -57,7 +50,7 @@ export default function SettingsPage() {
       router.push("/login");
       router.refresh();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Unable to delete account right now.");
+      setError(err instanceof ApiError ? err.message : "Unable to delete account.");
     } finally {
       setDeleting(false);
     }
@@ -71,65 +64,47 @@ export default function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-muted-foreground">
-          Manage your appearance and private workspace account.
-        </p>
-      </div>
+      <h1 className="text-lg font-semibold tracking-tight">Settings</h1>
 
-      <Card className="rounded-xl">
-        <CardHeader>
-          <CardTitle className="text-base">Account</CardTitle>
-          <CardDescription>Signed-in identity for this private workspace.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-muted-foreground">Email</span>
-            <span className="font-medium">{user?.email ?? "Unknown"}</span>
-          </div>
-        </CardContent>
-      </Card>
+      <section className="rounded-lg border border-border bg-card p-5 space-y-3">
+        <h2 className="text-[13px] font-medium text-foreground">Account</h2>
+        <div className="flex items-center justify-between text-[13px]">
+          <span className="text-muted-foreground">Email</span>
+          <span className="font-medium text-foreground">{user?.email ?? "Unknown"}</span>
+        </div>
+      </section>
 
-      <Card className="rounded-xl">
-        <CardHeader>
-          <CardTitle className="text-base">Appearance</CardTitle>
-          <CardDescription>Choose how DocLens looks on this device.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-3 gap-2">
-            {themeOptions.map(({ id, label, Icon }) => {
-              const active = mounted && theme === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setTheme(id)}
-                  className={cn(
-                    "flex flex-col items-center gap-2 rounded-xl border p-3.5 text-xs font-medium transition-all",
-                    active
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "hover:border-muted-foreground/30 hover:bg-muted/40",
-                  )}
-                >
-                  <Icon className="size-4" />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </CardContent>
-      </Card>
+      <section className="rounded-lg border border-border bg-card p-5 space-y-3">
+        <h2 className="text-[13px] font-medium text-foreground">Theme</h2>
+        <div className="grid grid-cols-3 gap-2">
+          {themeOptions.map(({ id, label, Icon }) => {
+            const active = mounted && theme === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTheme(id)}
+                className={cn(
+                  "flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-[13px] font-medium transition-colors duration-[120ms]",
+                  active
+                    ? "border-foreground bg-zinc-100 text-foreground dark:bg-zinc-800"
+                    : "border-border text-muted-foreground hover:bg-zinc-100 hover:text-foreground dark:hover:bg-zinc-800/60",
+                )}
+              >
+                <Icon className="size-3.5" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
-      <Card className="rounded-xl border-destructive/40">
-        <CardHeader>
-          <CardTitle className="text-base text-destructive">Danger zone</CardTitle>
-          <CardDescription>
-            Permanently delete your account, folders, uploaded files, versions, chunks, and chat
-            history.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+      <section className="rounded-lg border border-destructive/40 bg-card p-5 space-y-3">
+        <h2 className="text-[13px] font-medium text-destructive">Danger zone</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-muted-foreground">
+            Permanently remove account, folders, documents, and chats.
+          </p>
           <AlertDialog open={dialogOpen} onOpenChange={setDialogOpen}>
             <AlertDialogTrigger asChild>
               <Button variant="destructive" size="sm">
@@ -141,18 +116,17 @@ export default function SettingsPage() {
               <AlertDialogHeader>
                 <AlertDialogTitle>Delete account permanently?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  This immediately removes all folders, documents, files, vectors, and chat
-                  messages. Enter your current password to confirm.
+                  Enter your current password to confirm.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <form onSubmit={handleDeleteAccount} className="space-y-4">
                 {error ? (
-                  <p role="alert" className="text-sm text-destructive">
+                  <p role="alert" className="text-[13px] text-destructive">
                     {error}
                   </p>
                 ) : null}
                 <div className="space-y-1.5">
-                  <Label htmlFor="delete-account-password">Current password</Label>
+                  <Label htmlFor="delete-account-password">Password</Label>
                   <Input
                     id="delete-account-password"
                     type="password"
@@ -171,15 +145,15 @@ export default function SettingsPage() {
                   >
                     Cancel
                   </AlertDialogCancel>
-                  <Button type="submit" variant="destructive" disabled={deleting}>
+                  <Button type="submit" variant="destructive" size="sm" disabled={deleting}>
                     {deleting ? "Deleting…" : "Confirm delete"}
                   </Button>
                 </AlertDialogFooter>
               </form>
             </AlertDialogContent>
           </AlertDialog>
-        </CardContent>
-      </Card>
+        </div>
+      </section>
     </div>
   );
 }

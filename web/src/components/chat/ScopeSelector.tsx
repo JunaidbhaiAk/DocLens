@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -15,6 +14,7 @@ import {
 import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
 import { flattenFolderTree } from "@/components/workspace/folderHelpers";
 import { useWorkspace } from "@/components/workspace/WorkspaceProvider";
+import { formatDisplayName } from "@/lib/format";
 import type { DocumentListDto } from "@/lib/types";
 
 interface ScopeSelectorProps {
@@ -67,10 +67,10 @@ export function ScopeSelector({
   }
 
   const label = folderName
-    ? `Folder: ${folderName}`
+    ? folderName
     : selectedIds.length === 0
       ? "All documents"
-      : `${selectedIds.length} ${selectedIds.length === 1 ? "document" : "documents"}`;
+      : `${selectedIds.length} ${selectedIds.length === 1 ? "doc" : "docs"}`;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -81,10 +81,10 @@ export function ScopeSelector({
           size="sm"
           disabled={disabled}
           onClick={openDialog}
-          className="h-8 gap-1.5 rounded-full px-3 text-xs font-medium"
+          className="h-8 gap-1.5 px-2.5 text-xs font-medium"
         >
           {folderId ? (
-            <FileIcon type="folder" size="sm" />
+            <FileIcon type="folder" />
           ) : (
             <Globe className="size-3.5 text-muted-foreground" />
           )}
@@ -94,19 +94,14 @@ export function ScopeSelector({
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Search scope</DialogTitle>
-          <DialogDescription>
-            Ask across your whole workspace, a specific folder subtree, or chosen documents.
-          </DialogDescription>
+          <DialogTitle>Scope</DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4 py-2">
+        <div className="space-y-4 py-1">
           {flatFolders.length > 0 ? (
             <div className="space-y-1.5">
-              <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                Folders
-              </p>
-              <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border p-1.5">
+              <p className="text-xs font-medium text-muted-foreground">Folders</p>
+              <div className="max-h-36 space-y-0.5 overflow-y-auto rounded-lg border border-border p-1">
                 {flatFolders.map((f) => (
                   <button
                     key={f.id}
@@ -115,13 +110,13 @@ export function ScopeSelector({
                       setDraftFolderId(f.id);
                       setDraftDocIds([]);
                     }}
-                    className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors ${
+                    className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors duration-[120ms] ${
                       draftFolderId === f.id
-                        ? "bg-primary/10 font-medium text-primary"
-                        : "hover:bg-accent"
+                        ? "bg-indigo-50 font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400"
+                        : "hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
                     }`}
                   >
-                    <FileIcon type="folder" size="sm" />
+                    <FileIcon type="folder" />
                     <span className="truncate">{f.name}</span>
                   </button>
                 ))}
@@ -130,31 +125,28 @@ export function ScopeSelector({
           ) : null}
 
           <div className="space-y-1.5">
-            <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              Documents
-            </p>
-            <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border p-1.5">
+            <p className="text-xs font-medium text-muted-foreground">Documents</p>
+            <div className="max-h-48 space-y-0.5 overflow-y-auto rounded-lg border border-border p-1">
               {readyDocs.length === 0 ? (
-                <p className="px-2 py-2 text-sm text-muted-foreground">No ready documents yet.</p>
+                <p className="px-2 py-2 text-xs text-muted-foreground">No ready documents</p>
               ) : (
                 readyDocs.map((doc) => {
                   const checked = draftDocIds.includes(doc.id);
                   return (
                     <label
                       key={doc.id}
-                      className="flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm hover:bg-accent"
+                      className="flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
                     >
                       <input
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleDoc(doc.id)}
-                        className="h-4 w-4 rounded accent-primary"
+                        className="size-3.5 rounded accent-zinc-900 dark:accent-zinc-100"
                       />
                       <FileIcon
                         type={mimeToFileType((doc.currentVersion ?? doc.latestVersion)?.mimeType)}
-                        size="sm"
                       />
-                      <span className="truncate font-medium">{doc.title}</span>
+                      <span className="truncate font-medium">{formatDisplayName(doc.title)}</span>
                     </label>
                   );
                 })
@@ -167,6 +159,7 @@ export function ScopeSelector({
           <Button
             type="button"
             variant="outline"
+            size="sm"
             disabled={saving}
             onClick={() => void saveScope({ scopeDocumentIds: [], folderId: null })}
           >
@@ -174,6 +167,7 @@ export function ScopeSelector({
           </Button>
           <Button
             type="button"
+            size="sm"
             disabled={saving}
             onClick={() =>
               void saveScope({
@@ -182,7 +176,7 @@ export function ScopeSelector({
               })
             }
           >
-            {saving ? "Saving…" : "Apply scope"}
+            {saving ? "Saving…" : "Apply"}
           </Button>
         </DialogFooter>
       </DialogContent>

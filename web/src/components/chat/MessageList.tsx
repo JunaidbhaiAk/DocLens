@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowRight, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowRight, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AssistantMessage } from "@/components/chat/AssistantMessage";
 import { Button } from "@/components/ui/button";
@@ -55,31 +55,27 @@ export function MessageList({
 
   if (messages.length === 0 && streamingText === null) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center px-4 py-12 text-center">
-        <div className="mx-auto max-w-2xl space-y-6">
-          <div className="space-y-2">
-            <div className="mx-auto flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <Sparkles className="size-5" />
-            </div>
-            <h2 className="text-xl font-semibold tracking-tight">Ask your documents</h2>
-            <p className="text-sm text-muted-foreground">
-              Every answer cites exact passages and page numbers from the documents in scope.
-            </p>
-          </div>
+      <div className="flex flex-1 flex-col items-center justify-center px-4 py-12">
+        <div className="w-full max-w-xl space-y-5">
+          <h2 className="text-center text-base font-medium text-foreground">
+            Ask about documents in scope
+          </h2>
 
           {suggestedQuestions.length > 0 ? (
-            <div className="grid gap-2.5 text-left sm:grid-cols-2">
-              {suggestedQuestions.slice(0, 4).map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  onClick={() => onPickQuestion(q)}
-                  className="group flex items-center justify-between gap-2 rounded-xl border bg-card px-4 py-3 text-left text-xs font-medium transition-all hover:border-primary/40 hover:shadow-sm"
-                >
-                  <span className="line-clamp-2">{q}</span>
-                  <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-                </button>
-              ))}
+            <div className="overflow-hidden rounded-lg border border-border bg-card">
+              <div className="divide-y divide-border">
+                {suggestedQuestions.slice(0, 4).map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => onPickQuestion(q)}
+                    className="group flex w-full items-center justify-between gap-4 px-3.5 py-2.5 text-left text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+                  >
+                    <span className="truncate text-foreground">{q}</span>
+                    <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-[120ms] group-hover:translate-x-0.5 group-hover:text-foreground" />
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
         </div>
@@ -99,7 +95,7 @@ export function MessageList({
             if (msg.role === "USER") {
               return (
                 <div key={msg.id} className="flex justify-end">
-                  <div className="max-w-[80%] rounded-2xl bg-primary px-4 py-2.5 text-sm leading-relaxed text-primary-foreground whitespace-pre-wrap">
+                  <div className="max-w-[80%] rounded-lg bg-primary px-3.5 py-2 text-sm leading-relaxed text-primary-foreground whitespace-pre-wrap">
                     {msg.content}
                   </div>
                 </div>
@@ -127,24 +123,22 @@ export function MessageList({
           })}
 
           {streamingText !== null ? (
-            <div className="flex gap-3">
-              <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Sparkles className="size-3.5 animate-pulse" />
-              </div>
-              <div className="min-w-0 flex-1 space-y-2 text-sm leading-relaxed">
-                {streamStatus ? (
-                  <p className="text-xs font-medium text-muted-foreground">{streamStatus}</p>
-                ) : null}
-                {streamingText.length > 0 ? (
-                  <div className="whitespace-pre-wrap">
-                    {streamingText}
-                    <span
-                      aria-hidden="true"
-                      className="animate-caret ml-0.5 inline-block h-4 w-1.5 align-middle bg-primary"
-                    />
-                  </div>
-                ) : null}
-              </div>
+            <div className="space-y-2 text-sm leading-relaxed">
+              {streamStatus ? (
+                <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Loader2 className="size-3 animate-spin" />
+                  <span>{streamStatus}</span>
+                </p>
+              ) : null}
+              {streamingText.length > 0 ? (
+                <div className="whitespace-pre-wrap">
+                  {streamingText}
+                  <span
+                    aria-hidden="true"
+                    className="animate-caret ml-0.5 inline-block h-4 w-1 align-middle bg-foreground"
+                  />
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -157,12 +151,12 @@ export function MessageList({
           <Button
             type="button"
             size="sm"
-            variant="secondary"
+            variant="outline"
             onClick={jumpToBottom}
-            className="pointer-events-auto rounded-full shadow-md"
+            className="pointer-events-auto h-7 rounded-full bg-background px-3 text-xs shadow-sm"
           >
-            <ArrowDown className="size-3.5" />
-            Jump to bottom
+            <ArrowDown className="size-3" />
+            Bottom
           </Button>
         </div>
       ) : null}

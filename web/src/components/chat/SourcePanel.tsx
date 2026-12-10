@@ -2,17 +2,19 @@
 
 import { ExternalLink } from "lucide-react";
 import Link from "next/link";
-import { Badge } from "@/components/ui/badge";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { Button } from "@/components/ui/button";
 import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Sheet,
   SheetContent,
-  SheetDescription,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { formatDisplayName } from "@/lib/format";
 import type { CitationDto } from "@/lib/types";
 
 interface SourcePanelProps {
@@ -22,80 +24,87 @@ interface SourcePanelProps {
 }
 
 export function SourcePanel({ citation, onClose, onOpenPdf }: SourcePanelProps) {
+  const rawTitle = citation?.documentTitle ?? "Document";
+  const displayTitle = formatDisplayName(rawTitle);
+
   return (
     <Sheet open={citation !== null} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="right" className="flex w-full flex-col sm:max-w-md">
-        <SheetHeader className="border-b pb-4">
-          <SheetTitle className="flex items-center gap-2 text-base">
-            <span>Source [{citation?.marker}]</span>
+      <SheetContent side="right" className="flex w-full flex-col p-0 sm:max-w-lg">
+        <SheetHeader className="border-b border-border px-6 py-4">
+          <SheetTitle className="text-[13px] font-medium text-muted-foreground">
+            Source [{citation?.marker}]
           </SheetTitle>
-          <SheetDescription>
-            Cited passage and document location for this reference.
-          </SheetDescription>
         </SheetHeader>
 
         {!citation ? null : citation.sourceDeleted ? (
-          <div className="mt-4 space-y-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
-            <Badge variant="destructive">Source deleted</Badge>
-            <p className="text-muted-foreground">
-              The source document or version for citation [{citation.marker}] was deleted.
-            </p>
+          <div className="p-6">
+            <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-[13px] text-destructive">
+              Source deleted. Reference [{citation.marker}] is no longer available.
+            </div>
           </div>
         ) : (
-          <ScrollArea className="min-h-0 flex-1 pr-2">
-            <div className="space-y-4 py-4">
-              <div className="flex items-start gap-3">
-                <FileIcon type={mimeToFileType(citation.mimeType)} size="lg" />
-                <div className="min-w-0 space-y-1">
-                  <p className="text-sm font-semibold leading-snug">
-                    {citation.documentTitle ?? "Document"}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {citation.versionNumber !== null ? (
-                      <Badge variant="secondary">v{citation.versionNumber}</Badge>
-                    ) : null}
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="space-y-5 p-6">
+              <div className="flex items-start gap-2.5">
+                <span className="mt-0.5">
+                  <FileIcon type={mimeToFileType(citation.mimeType)} />
+                </span>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <p className="truncate text-sm font-medium text-foreground">{displayTitle}</p>
+                    </TooltipTrigger>
+                    <TooltipContent>{rawTitle}</TooltipContent>
+                  </Tooltip>
+                  <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums text-muted-foreground">
+                    {citation.versionNumber !== null ? <span>v{citation.versionNumber}</span> : null}
                     {citation.pageStart !== null ? (
-                      <Badge variant="outline">
+                      <span>
                         Page {citation.pageStart}
                         {citation.pageEnd !== null && citation.pageEnd !== citation.pageStart
                           ? `–${citation.pageEnd}`
                           : ""}
-                      </Badge>
+                      </span>
                     ) : null}
                     {citation.sourceSuperseded ? (
-                      <Badge variant="outline">superseded</Badge>
+                      <span className="text-amber-600 dark:text-amber-400">Superseded</span>
                     ) : null}
                   </div>
                   {citation.sectionPath ? (
-                    <p className="text-xs text-muted-foreground">{citation.sectionPath}</p>
+                    <p className="text-xs leading-snug text-muted-foreground">
+                      {citation.sectionPath}
+                    </p>
                   ) : null}
                 </div>
               </div>
 
               {citation.quote ? (
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                    Verbatim passage
-                  </p>
-                  <blockquote className="rounded-xl border bg-muted/40 p-3.5 text-xs leading-relaxed whitespace-pre-wrap text-foreground/90">
+                <div className="rounded-lg border border-border bg-muted/30 p-4 text-sm leading-relaxed text-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_table]:w-full [&_table]:border-collapse [&_table]:text-xs [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1.5 [&_th]:border [&_th]:border-border [&_th]:bg-muted/60 [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_ul]:list-disc [&_ul]:pl-5">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
                     {citation.quote}
-                  </blockquote>
+                  </ReactMarkdown>
                 </div>
               ) : null}
 
-              <div className="pt-2">
+              <div>
                 {citation.documentId &&
                 citation.versionId &&
                 citation.mimeType === "application/pdf" ? (
-                  <Button type="button" className="w-full" onClick={() => onOpenPdf(citation)}>
-                    <ExternalLink className="size-4" />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => onOpenPdf(citation)}
+                  >
+                    <ExternalLink className="size-3.5" />
                     Open at page {citation.pageStart ?? 1}
                   </Button>
                 ) : citation.documentId ? (
-                  <Button asChild variant="outline" className="w-full">
+                  <Button asChild variant="outline" size="sm" className="w-full">
                     <Link href={`/documents/${citation.documentId}`}>
-                      <ExternalLink className="size-4" />
-                      Open document details
+                      <ExternalLink className="size-3.5" />
+                      Open document
                     </Link>
                   </Button>
                 ) : null}
