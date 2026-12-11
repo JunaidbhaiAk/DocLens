@@ -139,7 +139,7 @@ cd api
 npm run typecheck && npm test
 ```
 
-Current suite: **11 test files, 34 tests passing** (`health`, `auth`, `upload`, `chunker`, `ingestion`, `citations`, `chat`, `isolation`, `versioning`, `deletion`, `edgeCases`).
+Current suite: **13 test files, 41 tests passing** (`health`, `auth`, `upload`, `chunker`, `ingestion`, `citations`, `chat`, `folders`, `limits`, `isolation`, `versioning`, `deletion`, `edgeCases`).
 
 Web typecheck:
 
@@ -156,7 +156,7 @@ With `docker compose up --build` running and `GEMINI_API_KEY` set in `.env`:
 ./api/node_modules/.bin/tsx eval/run-eval.ts
 ```
 
-Observed results from [eval/results.md](eval/results.md) (25 questions across PDF tables, multi-page PDFs, DOCX tables, Markdown, cross-document queries, 5 unanswerable queries, 1 prompt injection, and a live v1→v2 swap):
+Observed results from [eval/results.md](eval/results.md) (25 questions across PDF tables, multi-page PDFs, DOCX tables, Markdown, cross-document queries, 5 unanswerable queries, 1 prompt injection, and a live v1→v2 swap; `eval/questions.json` also includes a 26th cited-calculation check added afterward):
 
 | Metric | Score | Count |
 | --- | --- | --- |
