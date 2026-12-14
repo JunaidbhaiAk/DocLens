@@ -159,6 +159,14 @@ export default function ChatIndexPage() {
                   <span className="truncate font-medium text-foreground">
                     {conv.title ?? "Untitled chat"}
                   </span>
+                  {conv.hasOutdatedAnswers ? (
+                    <span
+                      role="img"
+                      aria-label="Has outdated answers"
+                      title="Has outdated answers"
+                      className="size-2 shrink-0 rounded-full bg-warn"
+                    />
+                  ) : null}
                 </Link>
 
                 <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">

@@ -1,10 +1,12 @@
 "use client";
 
-import { MoreHorizontal } from "lucide-react";
+import { GitCompareArrows, MoreHorizontal } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 import { StatusBadge } from "@/components/documents/StatusBadge";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
@@ -85,6 +87,14 @@ export function VersionList({
                     <span className="text-xs tabular-nums text-muted-foreground">
                       {new Date(ver.createdAt).toLocaleString()}
                     </span>
+                    {ver.changeSummary ? (
+                      <Button asChild variant="outline" size="xs">
+                        <Link href={`/documents/${documentId}/versions/${ver.id}/changes`}>
+                          <GitCompareArrows className="size-3" />
+                          What changed
+                        </Link>
+                      </Button>
+                    ) : null}
                     <a
                       href={`/api/documents/${documentId}/versions/${ver.id}/file`}
                       target="_blank"

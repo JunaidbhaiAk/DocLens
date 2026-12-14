@@ -18,6 +18,14 @@ export interface DocumentOverviewDto {
   suggestedQuestions: string[];
 }
 
+export interface VersionChangeMetaDto {
+  id: string;
+  status: "READY" | "UNAVAILABLE";
+  totalChanges: number;
+  mostlyChanged: boolean;
+  createdAt: string;
+}
+
 export interface VersionSummaryDto {
   id: string;
   versionNumber: number;
@@ -29,6 +37,53 @@ export interface VersionSummaryDto {
   errorCode: string | null;
   errorMessage: string | null;
   createdAt: string;
+  changeSummary: VersionChangeMetaDto | null;
+}
+
+export type VersionChangeKind = "NUMBERS" | "CHANGED" | "ADDED" | "REMOVED";
+
+export interface VersionChangeItemDto {
+  id: string;
+  kind: VersionChangeKind;
+  title: string;
+  sectionPath: string | null;
+  oldQuote: string | null;
+  newQuote: string | null;
+  oldPage: number | null;
+  newPage: number | null;
+  numberLabel: string | null;
+  numberOld: string | null;
+  numberNew: string | null;
+}
+
+export interface AffectedAnswerDto {
+  messageId: string;
+  conversationId: string;
+  chatTitle: string | null;
+  question: string;
+  askedAt: string;
+  snippet: string;
+}
+
+export interface VersionChangesResponseDto {
+  summary: {
+    id: string;
+    documentId: string;
+    documentTitle: string;
+    fromVersionId: string;
+    fromVersionNumber: number;
+    toVersionId: string;
+    toVersionNumber: number;
+    status: "READY" | "UNAVAILABLE";
+    totalChanges: number;
+    mostlyChanged: boolean;
+    changes: VersionChangeItemDto[];
+    createdAt: string;
+  };
+  answersAffected: {
+    changed: AffectedAnswerDto[];
+    unchanged: AffectedAnswerDto[];
+  };
 }
 
 export interface DocumentListDto {
@@ -63,6 +118,7 @@ export interface ConversationDto {
   folderId: string | null;
   folderName: string | null;
   scopeDocumentIds: string[];
+  hasOutdatedAnswers?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -153,6 +209,16 @@ export interface VerificationSummary {
   items: FlaggedNumberItem[];
 }
 
+export interface OutdatedInfoDto {
+  strength: "changed" | "unchanged";
+  oldVersionNumber: number;
+  newVersionNumber: number;
+  outdatedDocTitles: string[];
+  totalCitedDocs: number;
+  reaskedVersionNumber: number | null;
+  reaskMessageId: string | null;
+}
+
 export interface MessageDto {
   id: string;
   role: "USER" | "ASSISTANT";
@@ -160,6 +226,8 @@ export interface MessageDto {
   status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
   notice: string | null;
   verification: VerificationSummary | null;
+  reaskedFromMessageId: string | null;
+  outdatedInfo: OutdatedInfoDto | null;
   createdAt: string;
   citations: CitationDto[];
 }
@@ -174,6 +242,8 @@ export interface SseFinalPayload {
   content: string;
   status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
   verification?: VerificationSummary | null;
+  reaskedFromMessageId?: string | null;
+  outdatedInfo?: OutdatedInfoDto | null;
   citations: CitationDto[];
   notice?: string;
 }

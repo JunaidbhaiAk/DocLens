@@ -16,6 +16,8 @@ import { Children, cloneElement, isValidElement, useMemo, useState, type ReactNo
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CitationChip } from "@/components/chat/CitationChip";
+import { AnswerComparePanel, OutdatedBanner } from "@/components/chat/AnswerCompare";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -24,11 +26,14 @@ import type { CitationDto, FlaggedNumberItem, MessageDto, VerificationSummary } 
 
 interface AssistantMessageProps {
   message: MessageDto;
+  earlierMessage?: MessageDto | null;
   activeCitationId: string | null;
   onSelectCitation: (citation: CitationDto) => void;
   inlinePreviewCitation?: CitationDto | null;
   onCloseInlinePreview?: () => void;
   onOpenPdf?: (citation: CitationDto) => void;
+  onReask?: () => void;
+  reasking?: boolean;
   onRetry?: () => void;
 }
 
@@ -288,15 +293,19 @@ function MobileInlinePreview({
 
 export function AssistantMessage({
   message,
+  earlierMessage = null,
   activeCitationId,
   onSelectCitation,
   inlinePreviewCitation = null,
   onCloseInlinePreview,
   onOpenPdf,
+  onReask,
+  reasking = false,
   onRetry,
 }: AssistantMessageProps) {
   const [copied, setCopied] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
 
   const citationByMarker = useMemo(() => {
     const map = new Map<number, CitationDto>();
@@ -389,9 +398,48 @@ export function AssistantMessage({
     verification && (verification.unverifiedCount > 0 || verification.badCalculations > 0),
   );
   const badgeText = verification ? formatVerificationLabel(verification) : "";
+  const reaskedVersions = message.citations
+    .map((c) => c.versionNumber)
+    .filter((v): v is number => v !== null);
+  const reaskedVersion =
+    reaskedVersions.length > 0
+      ? Math.max(...reaskedVersions)
+      : (earlierMessage?.outdatedInfo?.newVersionNumber ?? null);
+  const earlierVersion = earlierMessage?.outdatedInfo?.oldVersionNumber ?? null;
 
   return (
     <div className="min-w-0 space-y-2.5">
+      {message.outdatedInfo ? (
+        <OutdatedBanner info={message.outdatedInfo} busy={reasking} onReask={onReask} />
+      ) : null}
+
+      {message.reaskedFromMessageId ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Badge variant="verified">
+            {reaskedVersion ? `Re-asked on version ${reaskedVersion}` : "Re-asked on latest"}
+          </Badge>
+          {earlierMessage ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => setCompareOpen((v) => !v)}
+            >
+              {compareOpen ? "Hide comparison" : "Compare with earlier answer"}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {compareOpen && earlierMessage ? (
+        <AnswerComparePanel
+          earlier={earlierMessage}
+          newer={message}
+          olderVersion={earlierVersion}
+          newerVersion={reaskedVersion}
+        />
+      ) : null}
+
       {message.notice ? (
         <p className="rounded-[10px] border border-border bg-muted/60 px-3 py-1.5 text-xs text-muted-foreground">
           {message.notice}

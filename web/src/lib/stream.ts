@@ -45,11 +45,15 @@ export async function streamChatQuestion(
   question: string,
   handlers: StreamHandlers,
   signal?: AbortSignal,
+  reaskMessageId?: string,
 ): Promise<boolean> {
   const res = await fetch(`/api/conversations/${conversationId}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({
+      question,
+      ...(reaskMessageId ? { reaskMessageId } : {}),
+    }),
     credentials: "include",
     signal,
   });

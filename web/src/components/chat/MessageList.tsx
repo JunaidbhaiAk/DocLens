@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowDown, ArrowRight, Loader2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AssistantMessage } from "@/components/chat/AssistantMessage";
 import { Button } from "@/components/ui/button";
 import type { CitationDto, MessageDto } from "@/lib/types";
@@ -16,9 +16,15 @@ interface MessageListProps {
   onSelectCitation: (citation: CitationDto) => void;
   onCloseInlinePreview?: () => void;
   onOpenPdf?: (citation: CitationDto) => void;
+  onReask?: (reaskMessageId: string, question: string) => void;
   suggestedQuestions: string[];
   onPickQuestion: (question: string) => void;
   onRetryQuestion?: (question: string) => void;
+}
+
+interface RenderTurn {
+  userMsg: MessageDto | null;
+  assistantMsg: MessageDto | null;
 }
 
 export function MessageList({
@@ -31,6 +37,7 @@ export function MessageList({
   onSelectCitation,
   onCloseInlinePreview,
   onOpenPdf,
+  onReask,
   suggestedQuestions,
   onPickQuestion,
   onRetryQuestion,
@@ -54,6 +61,72 @@ export function MessageList({
       bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
   }, [messages.length, streamingText, streamStatus]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const hash = window.location.hash;
+    if (hash.startsWith("#msg-")) {
+      const el = document.getElementById(hash.slice(1));
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+  }, [messages.length]);
+
+  const messagesById = useMemo(() => {
+    const map = new Map<string, MessageDto>();
+    for (const m of messages) {
+      map.set(m.id, m);
+    }
+    return map;
+  }, [messages]);
+
+  // Pair USER + ASSISTANT turns and pull re-asked turns directly below their original answer (FR6.2)
+  const orderedTurns = useMemo(() => {
+    const rawTurns: RenderTurn[] = [];
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i]!;
+      if (m.role === "USER") {
+        const next = messages[i + 1];
+        if (next && next.role === "ASSISTANT") {
+          rawTurns.push({ userMsg: m, assistantMsg: next });
+          i += 1;
+        } else {
+          rawTurns.push({ userMsg: m, assistantMsg: null });
+        }
+      } else {
+        rawTurns.push({ userMsg: null, assistantMsg: m });
+      }
+    }
+
+    const reaskChildrenByParent = new Map<string, RenderTurn[]>();
+    const mainTurns: RenderTurn[] = [];
+    for (const turn of rawTurns) {
+      const parentId = turn.assistantMsg?.reaskedFromMessageId;
+      if (parentId && messagesById.has(parentId)) {
+        const list = reaskChildrenByParent.get(parentId) ?? [];
+        list.push(turn);
+        reaskChildrenByParent.set(parentId, list);
+      } else {
+        mainTurns.push(turn);
+      }
+    }
+
+    const flattened: Array<RenderTurn & { isReask?: boolean }> = [];
+    const appendWithChildren = (turn: RenderTurn, isReask = false) => {
+      flattened.push({ ...turn, isReask });
+      if (turn.assistantMsg) {
+        const children = reaskChildrenByParent.get(turn.assistantMsg.id) ?? [];
+        for (const child of children) {
+          appendWithChildren(child, true);
+        }
+      }
+    };
+    for (const turn of mainTurns) {
+      appendWithChildren(turn);
+    }
+    return flattened;
+  }, [messages, messagesById]);
 
   const jumpToBottom = () => {
     nearBottomRef.current = true;
@@ -99,38 +172,49 @@ export function MessageList({
         className="flex-1 overflow-y-auto px-4 py-6"
       >
         <div className="mx-auto max-w-[660px] space-y-6">
-          {messages.map((msg, idx) => {
-            if (msg.role === "USER") {
-              return (
-                <div key={msg.id} className="pt-2 first:pt-0">
-                  <p className="font-sans text-[15px] font-semibold leading-snug text-foreground whitespace-pre-wrap">
-                    {msg.content}
-                  </p>
-                </div>
-              );
-            }
-
-            const prevUserMsg = [...messages.slice(0, idx)]
-              .reverse()
-              .find((m) => m.role === "USER");
+          {orderedTurns.map((turn, idx) => {
+            const u = turn.userMsg;
+            const a = turn.assistantMsg;
+            const key = a?.id ?? u?.id ?? `turn-${idx}`;
+            const earlierMsg = a?.reaskedFromMessageId
+              ? (messagesById.get(a.reaskedFromMessageId) ?? null)
+              : null;
 
             return (
-              <div key={msg.id}>
-                <AssistantMessage
-                  message={msg}
-                  activeCitationId={activeCitationId}
-                  onSelectCitation={onSelectCitation}
-                  inlinePreviewCitation={
-                    inlinePreviewMessageId === msg.id ? inlinePreviewCitation : null
-                  }
-                  onCloseInlinePreview={onCloseInlinePreview}
-                  onOpenPdf={onOpenPdf}
-                  onRetry={
-                    prevUserMsg && onRetryQuestion
-                      ? () => onRetryQuestion(prevUserMsg.content)
-                      : undefined
-                  }
-                />
+              <div
+                key={key}
+                className={turn.isReask ? "space-y-3 border-l-2 border-verified/40 pl-4" : "space-y-3"}
+              >
+                {u && !turn.isReask ? (
+                  <div className="pt-2 first:pt-0">
+                    <p className="font-sans text-[15px] font-semibold leading-snug text-foreground whitespace-pre-wrap">
+                      {u.content}
+                    </p>
+                  </div>
+                ) : null}
+
+                {a ? (
+                  <div id={`msg-${a.id}`}>
+                    <AssistantMessage
+                      message={a}
+                      earlierMessage={earlierMsg}
+                      activeCitationId={activeCitationId}
+                      onSelectCitation={onSelectCitation}
+                      inlinePreviewCitation={
+                        inlinePreviewMessageId === a.id ? inlinePreviewCitation : null
+                      }
+                      onCloseInlinePreview={onCloseInlinePreview}
+                      onOpenPdf={onOpenPdf}
+                      reasking={streamingText !== null}
+                      onReask={
+                        u && onReask ? () => onReask(a.id, u.content) : undefined
+                      }
+                      onRetry={
+                        u && onRetryQuestion ? () => onRetryQuestion(u.content) : undefined
+                      }
+                    />
+                  </div>
+                ) : null}
               </div>
             );
           })}
