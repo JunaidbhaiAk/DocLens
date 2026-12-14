@@ -85,30 +85,36 @@ export default function HomePage() {
     >
       {dragging ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs">
-          <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-indigo-600 bg-card px-10 py-8 shadow-sm">
-            <Upload className="size-5 text-indigo-600 dark:text-indigo-400" />
-            <p className="text-[13px] font-medium">Drop files to upload</p>
+          <div className="flex flex-col items-center gap-2 rounded-[14px] border border-dashed border-brand bg-highlight/40 px-10 py-8 shadow-sheet">
+            <Upload className="size-5 text-brand-strong" />
+            <p className="text-[13px] font-semibold text-foreground">Drop files to upload</p>
           </div>
         </div>
       ) : null}
 
+      <div className="space-y-1">
+        <h1 className="text-[18px] font-semibold tracking-tight text-foreground">Home</h1>
+        <p className="text-sm text-muted-foreground">Ask a question or add documents.</p>
+      </div>
+
       {isEmpty ? (
-        <div className="pt-12">
+        <div className="pt-8">
           <EmptyState
             title="No documents yet"
-            actionLabel="Upload"
+            description="Upload a PDF, DOCX, Markdown, or text file to start asking verified questions."
+            actionLabel="Upload document"
             onAction={() => setActiveDialog({ type: "upload", folderId: null })}
           />
         </div>
       ) : (
         <>
           {recentDocs.length > 0 ? (
-            <section className="space-y-2">
+            <section className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <h2 className="text-[13px] font-medium text-foreground">Recent</h2>
+                <h2 className="text-[12.5px] font-semibold text-muted-foreground">Recent</h2>
                 <Link
                   href="/documents"
-                  className="text-xs text-indigo-600 transition-colors duration-[120ms] hover:underline dark:text-indigo-400"
+                  className="text-xs font-medium text-brand-strong transition-colors duration-[120ms] hover:underline"
                 >
                   All documents
                 </Link>
@@ -118,23 +124,25 @@ export default function HomePage() {
           ) : null}
 
           {recentChats.length > 0 ? (
-            <section className="space-y-2">
+            <section className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <h2 className="text-[13px] font-medium text-foreground">Continue chatting</h2>
+                <h2 className="text-[12.5px] font-semibold text-muted-foreground">
+                  Continue chatting
+                </h2>
                 <Link
                   href="/chat"
-                  className="text-xs text-indigo-600 transition-colors duration-[120ms] hover:underline dark:text-indigo-400"
+                  className="text-xs font-medium text-brand-strong transition-colors duration-[120ms] hover:underline"
                 >
                   All chats
                 </Link>
               </div>
-              <div className="overflow-hidden rounded-lg border border-border bg-card">
+              <div className="overflow-hidden rounded-[14px] border border-border bg-card">
                 <div className="divide-y divide-border">
                   {recentChats.map((chat) => (
                     <Link
                       key={chat.id}
                       href={`/chat/${chat.id}`}
-                      className="flex h-10 items-center justify-between gap-3 px-3 text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+                      className="flex h-11 items-center justify-between gap-3 px-3.5 text-[13px] transition-colors duration-[120ms] hover:bg-accent"
                     >
                       <span className="flex min-w-0 flex-1 items-center gap-2.5">
                         <FileIcon type="chat" />
@@ -159,27 +167,21 @@ export default function HomePage() {
           ) : null}
 
           {suggestedPrompts.length > 0 ? (
-            <section className="space-y-2">
-              <h2 className="text-[13px] font-medium text-foreground">Suggested</h2>
-              <div className="overflow-hidden rounded-lg border border-border bg-card">
-                <div className="divide-y divide-border">
-                  {suggestedPrompts.map((item) => (
-                    <button
-                      key={`${item.docId}-${item.question}`}
-                      type="button"
-                      onClick={() => void askSuggested(item.docId, item.question)}
-                      className="group flex w-full items-center justify-between gap-4 px-3 py-2.5 text-left text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
-                    >
-                      <span className="min-w-0 flex-1 truncate text-foreground">
-                        {item.question}
-                      </span>
-                      <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
-                        {formatDisplayName(item.docTitle)}
-                      </span>
-                      <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-[120ms] group-hover:translate-x-0.5 group-hover:text-foreground" />
-                    </button>
-                  ))}
-                </div>
+            <section className="space-y-2.5">
+              <h2 className="text-[12.5px] font-semibold text-muted-foreground">Suggested</h2>
+              <div className="flex flex-wrap gap-2">
+                {suggestedPrompts.map((item) => (
+                  <button
+                    key={`${item.docId}-${item.question}`}
+                    type="button"
+                    title={formatDisplayName(item.docTitle)}
+                    onClick={() => void askSuggested(item.docId, item.question)}
+                    className="group inline-flex max-w-full items-center gap-2 rounded-full bg-highlight px-3.5 py-1.5 text-left text-[13px] font-medium text-foreground transition-all duration-[120ms] hover:shadow-[inset_0_-2px_0_var(--brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span className="truncate">{item.question}</span>
+                    <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-[120ms] group-hover:translate-x-0.5 group-hover:text-foreground" />
+                  </button>
+                ))}
               </div>
             </section>
           ) : null}

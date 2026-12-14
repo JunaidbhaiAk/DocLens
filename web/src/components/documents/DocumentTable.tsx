@@ -36,7 +36,14 @@ export function DocumentTable({ documents, showFolder = false }: DocumentTablePr
   }, [tree]);
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-card">
+    <div className="overflow-hidden rounded-[14px] border border-border bg-card">
+      <div className="hidden items-center gap-3 border-b border-border bg-muted/40 px-3.5 py-2 text-[12.5px] font-semibold text-muted-foreground sm:flex">
+        <span className="min-w-0 flex-1">Name</span>
+        <span className="w-10 shrink-0">Type</span>
+        <span className="w-14 shrink-0 text-right">Pages</span>
+        <span className="hidden w-14 shrink-0 text-right md:block">Updated</span>
+        <span className="w-7 shrink-0" />
+      </div>
       <div className="divide-y divide-border">
         {documents.map((doc) => {
           const displayVersion = doc.pendingVersion ?? doc.currentVersion ?? doc.latestVersion;
@@ -49,7 +56,7 @@ export function DocumentTable({ documents, showFolder = false }: DocumentTablePr
           return (
             <div
               key={doc.id}
-              className="group flex h-11 items-center gap-3 px-3 text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+              className="group flex h-11 items-center gap-3 px-3.5 text-[13px] transition-colors duration-[120ms] hover:bg-accent"
             >
               <Link
                 href={`/documents/${doc.id}`}
@@ -64,6 +71,7 @@ export function DocumentTable({ documents, showFolder = false }: DocumentTablePr
                 </Tooltip>
                 <StatusBadge
                   status={displayVersion?.status ?? "QUEUED"}
+                  stage={displayVersion?.stage ?? null}
                   errorMessage={displayVersion?.errorMessage ?? null}
                 />
                 {folderName ? (

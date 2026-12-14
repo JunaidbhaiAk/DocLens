@@ -12,16 +12,18 @@ export default function DocumentsPage() {
   const { allDocuments, loading, setActiveDialog } = useWorkspace();
 
   const headerActions = useMemo(
-    () => (
-      <Button
-        size="sm"
-        onClick={() => setActiveDialog({ type: "upload", folderId: null })}
-      >
-        <Upload className="size-3.5" />
-        Upload
-      </Button>
-    ),
-    [setActiveDialog],
+    () =>
+      allDocuments.length > 0 ? (
+        <Button
+          variant="brand"
+          size="sm"
+          onClick={() => setActiveDialog({ type: "upload", folderId: null })}
+        >
+          <Upload className="size-3.5" />
+          Upload
+        </Button>
+      ) : null,
+    [allDocuments.length, setActiveDialog],
   );
 
   usePageHeader(

@@ -1,12 +1,18 @@
 "use client";
 
+import { MoreHorizontal } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { StatusBadge } from "@/components/documents/StatusBadge";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ApiError, apiDelete } from "@/lib/api";
 import type { DocumentVersionDetailDto } from "@/lib/types";
 
@@ -45,50 +51,68 @@ export function VersionList({
 
   return (
     <>
-      <Card>
+      <Card className="rounded-[14px] shadow-none">
         <CardHeader>
-          <CardTitle className="text-base">Versions</CardTitle>
+          <CardTitle className="text-[15px] font-semibold">Versions</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="divide-y">
+          <div className="divide-y divide-border">
             {versions.map((ver) => {
+              const isCurrent = ver.id === currentVersionId;
               const canDelete =
-                ver.id !== currentVersionId &&
-                (ver.status === "SUPERSEDED" || ver.status === "FAILED");
+                !isCurrent && (ver.status === "SUPERSEDED" || ver.status === "FAILED");
 
               return (
-                <div key={ver.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span className="font-medium">v{ver.versionNumber}</span>
-                    <StatusBadge version={ver} />
-                    {ver.id === currentVersionId ? <Badge variant="outline">Current</Badge> : null}
+                <div
+                  key={ver.id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+                >
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="font-semibold tabular-nums">v{ver.versionNumber}</span>
+                    {isCurrent ? (
+                      <Badge variant="verified">Live</Badge>
+                    ) : (
+                      <StatusBadge version={ver} hideReady />
+                    )}
                     {ver.pageCount !== null ? (
-                      <span className="text-xs text-muted-foreground">{ver.pageCount} pages</span>
+                      <span className="text-xs tabular-nums text-muted-foreground">
+                        {ver.pageCount} pages
+                      </span>
                     ) : null}
                   </div>
 
                   <div className="flex items-center gap-3">
-                    <span className="text-xs text-muted-foreground">
+                    <span className="text-xs tabular-nums text-muted-foreground">
                       {new Date(ver.createdAt).toLocaleString()}
                     </span>
                     <a
                       href={`/api/documents/${documentId}/versions/${ver.id}/file`}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-xs font-medium underline underline-offset-4 hover:text-foreground"
+                      className="text-xs font-medium text-brand-strong underline-offset-4 hover:underline"
                     >
                       File
                     </a>
                     {canDelete ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => setDeleteTarget(ver)}
-                      >
-                        Delete
-                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label={`Actions for version v${ver.versionNumber}`}
+                            className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <MoreHorizontal className="size-4" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={() => setDeleteTarget(ver)}
+                          >
+                            Delete version
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     ) : null}
                   </div>
                 </div>

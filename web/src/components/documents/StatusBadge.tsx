@@ -1,4 +1,6 @@
-import { Loader2 } from "lucide-react";
+import { AlertCircle, Check, Clock, Loader2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { VersionSummaryDto } from "@/lib/types";
 
 interface StatusBadgeProps {
@@ -6,34 +8,70 @@ interface StatusBadgeProps {
   status?: string;
   stage?: string | null;
   errorMessage?: string | null;
+  hideReady?: boolean;
 }
 
-export function StatusBadge({ version, status, errorMessage }: StatusBadgeProps) {
+export function StatusBadge({
+  version,
+  status,
+  stage,
+  errorMessage,
+  hideReady = false,
+}: StatusBadgeProps) {
   const effectiveStatus = version?.status ?? status;
+  const effectiveStage = version?.stage ?? stage ?? null;
   const effectiveError = version?.errorMessage ?? errorMessage ?? null;
 
-  if (!effectiveStatus || effectiveStatus === "READY") {
+  if (!effectiveStatus) {
     return null;
   }
 
-  if (effectiveStatus === "QUEUED" || effectiveStatus === "PROCESSING") {
+  if (effectiveStatus === "READY") {
+    if (hideReady) return null;
+    return (
+      <Badge variant="verified">
+        <Check className="size-3" />
+        Ready
+      </Badge>
+    );
+  }
+
+  if (effectiveStatus === "QUEUED") {
     return (
       <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Loader2 className="size-3 animate-spin" />
-        <span>Processing</span>
+        <Clock className="size-3 shrink-0" />
+        <span>Queued</span>
+      </span>
+    );
+  }
+
+  if (effectiveStatus === "PROCESSING") {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Loader2 className="size-3 shrink-0 animate-spin" />
+        <span>{effectiveStage ? `Processing (${effectiveStage.toLowerCase()})` : "Processing"}</span>
       </span>
     );
   }
 
   if (effectiveStatus === "FAILED") {
     return (
-      <span
-        title={effectiveError ?? "Processing failed"}
-        className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium text-red-600 bg-red-500/10 dark:text-red-400"
-      >
-        Failed
-      </span>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
+            <AlertCircle className="size-3 shrink-0" />
+            <span>Failed</span>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="top" className="max-w-xs text-xs">
+          {effectiveError ?? "Processing failed"}
+        </TooltipContent>
+      </Tooltip>
     );
+  }
+
+  if (effectiveStatus === "SUPERSEDED") {
+    return <Badge variant="warn">Superseded</Badge>;
   }
 
   return (

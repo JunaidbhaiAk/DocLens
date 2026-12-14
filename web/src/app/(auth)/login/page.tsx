@@ -97,7 +97,7 @@ export default function LoginPage() {
           </div>
         </div>
 
-        <Button type="submit" className="w-full" disabled={submitting}>
+        <Button type="submit" variant="brand" className="w-full" disabled={submitting}>
           {submitting ? "Signing in…" : "Sign in"}
         </Button>
       </form>

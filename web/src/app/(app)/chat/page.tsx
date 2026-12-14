@@ -82,9 +82,9 @@ export default function ChatIndexPage() {
             setFolderId(next.folderId);
           }}
         />
-        <Button size="sm" disabled={creating} onClick={() => void handleNewChat()}>
+        <Button variant="brand" size="sm" disabled={creating} onClick={() => void handleNewChat()}>
           <MessageSquarePlus className="size-3.5" />
-          New chat
+          New question
         </Button>
       </div>
     ),
@@ -138,17 +138,18 @@ export default function ChatIndexPage() {
         </div>
       ) : conversations.length === 0 ? (
         <EmptyState
-          title="No chats yet"
-          actionLabel="New chat"
+          title="Ask your first question"
+          actionLabel="New question"
+          actionVariant="outline"
           onAction={() => void handleNewChat()}
         />
       ) : (
-        <div className="overflow-hidden rounded-lg border border-border bg-card">
+        <div className="overflow-hidden rounded-[14px] border border-border bg-card">
           <div className="divide-y divide-border">
             {conversations.map((conv) => (
               <div
                 key={conv.id}
-                className="group flex h-11 items-center gap-3 px-3 text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+                className="group flex h-11 items-center gap-3 px-3.5 text-[13px] transition-colors duration-[120ms] hover:bg-accent"
               >
                 <Link
                   href={`/chat/${conv.id}`}

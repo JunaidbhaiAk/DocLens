@@ -141,9 +141,14 @@ export default function DocumentDetailPage() {
           <Upload className="size-3.5" />
           {uploading ? "Uploading…" : "New version"}
         </Button>
-        <Button size="sm" disabled={asking} onClick={() => void handleAskQuestion()}>
+        <Button
+          variant="brand"
+          size="sm"
+          disabled={asking}
+          onClick={() => void handleAskQuestion()}
+        >
           <MessageSquarePlus className="size-3.5" />
-          Chat
+          Ask about this document
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -244,17 +249,24 @@ export default function DocumentDetailPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3">
-          <FileIcon type={mimeToFileType(currentVersion?.mimeType)} />
+          <FileIcon
+            type={mimeToFileType(currentVersion?.mimeType)}
+            tile
+            className="size-10 [&_svg]:size-5"
+          />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <h1 className="truncate text-lg font-semibold tracking-tight">{displayTitle}</h1>
+                  <h1 className="truncate text-[20px] font-semibold tracking-tight">
+                    {displayTitle}
+                  </h1>
                 </TooltipTrigger>
                 <TooltipContent>{doc.title}</TooltipContent>
               </Tooltip>
               <StatusBadge
                 status={latestVersion?.status ?? "QUEUED"}
+                stage={latestVersion?.stage ?? null}
                 errorMessage={latestVersion?.errorMessage ?? null}
               />
             </div>
@@ -303,17 +315,18 @@ export default function DocumentDetailPage() {
           {doc.conversations.length === 0 ? (
             <EmptyState
               title="No chats yet"
-              actionLabel="Chat"
+              actionLabel="Ask about this document"
+              actionVariant="outline"
               onAction={() => void handleAskQuestion()}
             />
           ) : (
-            <div className="overflow-hidden rounded-lg border border-border bg-card">
+            <div className="overflow-hidden rounded-[14px] border border-border bg-card">
               <div className="divide-y divide-border">
                 {doc.conversations.map((conv) => (
                   <Link
                     key={conv.id}
                     href={`/chat/${conv.id}`}
-                    className="flex h-10 items-center justify-between gap-3 px-3 text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+                    className="flex h-11 items-center justify-between gap-3 px-3.5 text-[13px] transition-colors duration-[120ms] hover:bg-accent"
                   >
                     <span className="flex min-w-0 flex-1 items-center gap-2.5">
                       <FileIcon type="chat" />
@@ -344,11 +357,11 @@ export default function DocumentDetailPage() {
 
         <TabsContent value="preview">
           {currentVersion && isPdf ? (
-            <div className="rounded-lg border border-border bg-card p-4">
+            <div className="rounded-[14px] border border-border bg-card p-4">
               <PdfViewer documentId={doc.id} versionId={currentVersion.id} initialPage={1} />
             </div>
           ) : currentVersion && isTextPreviewable ? (
-            <div className="space-y-3 rounded-lg border border-border bg-card p-5">
+            <div className="space-y-4 rounded-[6px] border border-border bg-sheet p-6 shadow-sheet">
               <div className="flex items-center justify-between border-b border-border pb-3">
                 <span className="text-xs font-medium text-muted-foreground">
                   v{currentVersion.versionNumber} · {formatFileExtension(currentVersion.mimeType)}

@@ -72,9 +72,9 @@ export default function FolderDetailPage() {
           <Upload className="size-3.5" />
           Upload
         </Button>
-        <Button size="sm" onClick={() => void startChat({ folderId: folder.id })}>
+        <Button variant="brand" size="sm" onClick={() => void startChat({ folderId: folder.id })}>
           <MessageSquarePlus className="size-3.5" />
-          Ask folder
+          Ask about this folder
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -197,9 +197,11 @@ export default function FolderDetailPage() {
     >
       {dragging ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs">
-          <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-indigo-600 bg-card px-10 py-8 shadow-sm">
-            <Upload className="size-5 text-indigo-600 dark:text-indigo-400" />
-            <p className="text-[13px] font-medium">Drop files into {folder.name}</p>
+          <div className="flex flex-col items-center gap-2 rounded-[14px] border border-dashed border-brand bg-highlight/40 px-10 py-8 shadow-sheet">
+            <Upload className="size-5 text-brand-strong" />
+            <p className="text-[13px] font-semibold text-foreground">
+              Drop files into {folder.name}
+            </p>
           </div>
         </div>
       ) : null}
@@ -231,19 +233,20 @@ export default function FolderDetailPage() {
         <EmptyState
           title="Empty folder"
           actionLabel="Upload"
+          actionVariant="outline"
           onAction={() => fileInputRef.current?.click()}
         />
       ) : (
         <div className="space-y-6">
           {folder.subfolders.length > 0 ? (
             <section className="space-y-2">
-              <h2 className="text-xs font-medium text-muted-foreground">Subfolders</h2>
-              <div className="overflow-hidden rounded-lg border border-border bg-card">
+              <h2 className="text-[12.5px] font-semibold text-muted-foreground">Subfolders</h2>
+              <div className="overflow-hidden rounded-[14px] border border-border bg-card">
                 <div className="divide-y divide-border">
                   {folder.subfolders.map((sub) => (
                     <div
                       key={sub.id}
-                      className="group flex h-11 items-center gap-3 px-3 text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+                      className="group flex h-11 items-center gap-3 px-3.5 text-[13px] transition-colors duration-[120ms] hover:bg-accent"
                     >
                       <Link
                         href={`/folders/${sub.id}`}
@@ -329,14 +332,14 @@ export default function FolderDetailPage() {
 
       {folder.conversations.length > 0 ? (
         <section className="space-y-2">
-          <h2 className="text-xs font-medium text-muted-foreground">Chats</h2>
-          <div className="overflow-hidden rounded-lg border border-border bg-card">
+          <h2 className="text-[12.5px] font-semibold text-muted-foreground">Chats</h2>
+          <div className="overflow-hidden rounded-[14px] border border-border bg-card">
             <div className="divide-y divide-border">
               {folder.conversations.map((conv) => (
                 <Link
                   key={conv.id}
                   href={`/chat/${conv.id}`}
-                  className="flex h-10 items-center justify-between gap-3 px-3 text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+                  className="flex h-11 items-center justify-between gap-3 px-3.5 text-[13px] transition-colors duration-[120ms] hover:bg-accent"
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-2.5">
                     <FileIcon type="chat" />
