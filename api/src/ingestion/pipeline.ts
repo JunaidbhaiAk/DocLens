@@ -177,7 +177,11 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
       userId: version.userId,
       newChunks: chunks,
     });
+    if (preparedDiff) {
+      await buildAndSaveVersionChangeSummary(preparedDiff).catch(() => undefined);
+    }
 
+    await ensureVersionAlive(versionId);
     await prisma.$transaction(async (tx) => {
       const fresh = await tx.documentVersion.findUnique({
         where: { id: versionId },
@@ -219,10 +223,6 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
         await tx.chunk.deleteMany({ where: { versionId: oldVersionId } });
       }
     });
-
-    if (preparedDiff) {
-      await buildAndSaveVersionChangeSummary(preparedDiff).catch(() => undefined);
-    }
 
     logger.info(
       { versionId, documentId, chunkCount: chunks.length, durationMs: Date.now() - startedAt },

@@ -138,14 +138,16 @@ export function computeVersionDiff(
       const newU = newUnits[nIdx]!;
       if (oldU.kind !== newU.kind) continue;
 
-      let score = jaccardSimilarity(oldU.words, newU.words);
-      if (oldU.rowKey && newU.rowKey && oldU.rowKey === newU.rowKey) {
+      const baseScore = jaccardSimilarity(oldU.words, newU.words);
+      const sameRowKey = Boolean(oldU.rowKey && newU.rowKey && oldU.rowKey === newU.rowKey);
+      let score = baseScore;
+      if (sameRowKey) {
         score += 0.6;
       }
       if (oldU.sectionPath && newU.sectionPath && oldU.sectionPath === newU.sectionPath) {
         score += 0.15;
       }
-      if (score >= 0.42) {
+      if ((sameRowKey || baseScore >= 0.2) && score >= 0.35) {
         pairScores.push({ oIdx, nIdx, score });
       }
     }

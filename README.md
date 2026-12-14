@@ -87,8 +87,8 @@ flowchart LR
 
 ### 4. Versions & Deletion (`api/src/documents/`)
 
-- Uploading a new version checks for active `QUEUED`/`PROCESSING` versions (`409 VERSION_PROCESSING`) and identical `sha256` hashes (`409 DUPLICATE_VERSION`).
-- While v2 processes, retrieval continues serving v1. Once v2 finishes, a single `prisma.$transaction` updates `Document.currentVersionId`, marks v2 `READY`, marks v1 `SUPERSEDED`, and deletes all v1 chunks. If v2 fails, v1 remains live.
+- **Version swap & What Changed (`F1`):** Uploading a new version checks for active `QUEUED`/`PROCESSING` versions (`409 VERSION_PROCESSING`) and identical `sha256` hashes (`409 DUPLICATE_VERSION`).
+- While v2 processes, retrieval continues serving v1. Right before v2 goes live, ingestion compares v1 and v2 chunks, verifies numeric/wording quotes in pure TypeScript, and labels changes in one fast Gemini JSON call (`NUMBERS` first, never blocking v2 activation if AI is unavailable). Once v2 finishes, a single `prisma.$transaction` updates `Document.currentVersionId`, marks v2 `READY`, marks v1 `SUPERSEDED`, deletes all v1 chunks, and saves `VersionChangeSummary`. Older chat answers citing superseded versions show outdated banners (`Passage changed` / `Passage unchanged`), an orange dot in chat history, `Re-ask on version n`, and side-by-side comparison.
 - Deleting a document (or an old `SUPERSEDED`/`FAILED` version) runs inside one `prisma.$transaction`: any assistant answers that cited it are updated to `_This answer was removed because a source document was deleted._` (`status: REDACTED`), citation snapshots are nulled with `sourceDeleted: true`, DB rows cascade, and disk files are removed after commit.
 
 ---
@@ -139,7 +139,7 @@ cd api
 npm run typecheck && npm test
 ```
 
-Current suite: **14 test files, 48 tests passing** (`health`, `auth`, `upload`, `chunker`, `ingestion`, `citations`, `chat`, `folders`, `limits`, `isolation`, `versioning`, `deletion`, `edgeCases`, `f2Verification`).
+Current suite: **15 test files, 50 tests passing** (`health`, `auth`, `upload`, `chunker`, `ingestion`, `citations`, `chat`, `folders`, `limits`, `isolation`, `versioning`, `deletion`, `edgeCases`, `f2Verification`, `f1WhatChanged`).
 
 Web typecheck:
 
@@ -183,7 +183,7 @@ Observed results from [eval/results.md](eval/results.md) (25 questions across PD
 2. Upload a PDF with tables (e.g. `eval/docs/benefits-handbook.pdf`); watch status transition to `Ready`.
 3. Open the document detail view to inspect the generated overview and suggested questions.
 4. Ask a table question in `/chat` (e.g., annual leave days); click the `[1]` citation chip and open the PDF at the cited page.
-5. Upload `eval/docs/v2/benefits-handbook.pdf` as v2; ask the same question again and show the updated v2 answer and citation.
+5. Upload `eval/docs/v2/benefits-handbook.pdf` as v2; open `What changed` to see numeric diffs (`15 days → 20 days`, `$1,200 → $1,500`, `$75 → $90`) and affected chat answers, then click `Re-ask on version 2` + `Compare` in chat to verify side-by-side changes.
 6. Ask an unanswerable question and show `"I couldn't find this in your documents."`
 7. Delete the document and show the citing chat answer is redacted.
 8. Close with: _"DocLens refuses rather than guesses. An answer is only shown if every claim cites a passage from the current version, checked on the server."_
