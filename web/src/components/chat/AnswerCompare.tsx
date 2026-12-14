@@ -1,8 +1,7 @@
 "use client";
 
-import { AlertTriangle, Check, GitCompareArrows, RotateCw } from "lucide-react";
+import { AlertTriangle, Check, RotateCw } from "lucide-react";
 import type { ReactNode } from "react";
-import { Button } from "@/components/ui/button";
 import { formatDisplayName } from "@/lib/format";
 import type { MessageDto, OutdatedInfoDto } from "@/lib/types";
 
@@ -37,39 +36,30 @@ export function OutdatedBanner({
 
   const isWarn = info.strength === "changed";
 
+  // A plain sentence with an inline action, like an "edited" note in a messaging app.
   return (
-    <div
-      className={
-        isWarn
-          ? "flex flex-wrap items-center justify-between gap-2.5 rounded-[10px] border border-warn/40 bg-warn-soft/70 px-3.5 py-2.5 text-xs text-foreground"
-          : "flex flex-wrap items-center justify-between gap-2.5 rounded-[10px] border border-border bg-card px-3.5 py-2.5 text-xs text-muted-foreground"
-      }
-    >
-      <span className="flex min-w-0 flex-1 items-center gap-2">
-        {isWarn ? (
-          <AlertTriangle className="size-3.5 shrink-0 text-warn" aria-hidden="true" />
-        ) : null}
-        <span>{copy}</span>
-      </span>
+    <p role="note" className={`text-xs leading-relaxed ${isWarn ? "text-warn" : "text-muted-foreground"}`}>
+      {isWarn ? (
+        <AlertTriangle className="mr-1 inline size-3.5 -translate-y-px" aria-hidden="true" />
+      ) : null}
+      {copy}
       {onReask ? (
-        <Button
+        <button
           type="button"
-          size="xs"
-          variant={isWarn ? "outline" : "ghost"}
           disabled={busy}
           onClick={onReask}
-          className="shrink-0"
+          className="ml-2 inline-flex items-center gap-1 font-medium text-brand-strong hover:underline disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <RotateCw className={`size-3 ${busy ? "animate-spin" : ""}`} />
+          {busy ? <RotateCw className="size-3 animate-spin" aria-hidden="true" /> : null}
           Re-ask on version {info.newVersionNumber}
-        </Button>
+        </button>
       ) : null}
-    </div>
+    </p>
   );
 }
 
 function stripCitations(text: string): string {
-  return text.replace(/\[\d+\]/g, "").replace(/\s+/g, " ").trim();
+  return text.replace(/\s*\[\d+\]/g, "").replace(/\s+/g, " ").trim();
 }
 
 function extractNumericSet(text: string): Set<string> {
@@ -78,7 +68,11 @@ function extractNumericSet(text: string): Set<string> {
   return new Set(matches.map((m) => m.replace(/,/g, "")));
 }
 
-function highlightChangedNumbers(text: string, otherNumbers: Set<string>): ReactNode {
+function highlightChangedNumbers(
+  text: string,
+  otherNumbers: Set<string>,
+  markClass: string,
+): ReactNode {
   const clean = stripCitations(text);
   const tokenRegex = /(\d(?:[\d.,]*\d)?)/g;
   const parts: ReactNode[] = [];
@@ -94,10 +88,7 @@ function highlightChangedNumbers(text: string, otherNumbers: Set<string>): React
     const normalized = raw.replace(/,/g, "");
     if (!otherNumbers.has(normalized)) {
       parts.push(
-        <mark
-          key={`diff-${keyIdx++}`}
-          className="rounded-[3px] bg-highlight px-1 py-0.5 font-sans font-semibold text-foreground"
-        >
+        <mark key={`diff-${keyIdx++}`} className={markClass}>
           {raw}
         </mark>,
       );
@@ -127,30 +118,29 @@ export function AnswerComparePanel({
   const oldNums = extractNumericSet(earlier.content);
   const newNums = extractNumericSet(newer.content);
 
+  // Before/now lines like an edit history: old numbers struck through, new ones marked.
   return (
-    <div className="space-y-3 rounded-[14px] border border-border bg-muted/40 p-3.5">
-      <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-        <GitCompareArrows className="size-3.5" aria-hidden="true" />
-        <span>Comparison</span>
-      </div>
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <div className="space-y-1.5 rounded-[10px] border border-border bg-card p-3">
-          <p className="text-xs font-semibold text-muted-foreground">
-            Earlier answer{olderVersion ? ` (v${olderVersion})` : ""}
-          </p>
-          <p className="font-serif text-sm leading-relaxed text-foreground">
-            {highlightChangedNumbers(earlier.content, newNums)}
-          </p>
-        </div>
-        <div className="space-y-1.5 rounded-[10px] border border-border border-l-[3px] border-l-brand bg-sheet p-3">
-          <p className="text-xs font-semibold text-muted-foreground">
-            New answer{newerVersion ? ` (v${newerVersion})` : ""}
-          </p>
-          <p className="font-serif text-sm leading-relaxed text-foreground">
-            {highlightChangedNumbers(newer.content, oldNums)}
-          </p>
-        </div>
-      </div>
-    </div>
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 border-l-2 border-border py-0.5 pl-3 text-sm">
+      <dt className="pt-0.5 text-xs text-muted-foreground">
+        Before{olderVersion ? ` (v${olderVersion})` : ""}
+      </dt>
+      <dd className="font-serif leading-relaxed text-muted-foreground">
+        {highlightChangedNumbers(
+          earlier.content,
+          newNums,
+          "bg-transparent text-muted-foreground line-through decoration-warn",
+        )}
+      </dd>
+      <dt className="pt-0.5 text-xs text-muted-foreground">
+        Now{newerVersion ? ` (v${newerVersion})` : ""}
+      </dt>
+      <dd className="font-serif leading-relaxed text-foreground">
+        {highlightChangedNumbers(
+          newer.content,
+          oldNums,
+          "rounded-[2px] bg-highlight px-0.5 font-semibold text-foreground",
+        )}
+      </dd>
+    </dl>
   );
 }

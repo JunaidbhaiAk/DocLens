@@ -171,7 +171,7 @@ export function MessageList({
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto px-4 py-6"
       >
-        <div className="mx-auto max-w-[660px] space-y-6">
+        <div className="mx-auto max-w-[700px]">
           {orderedTurns.map((turn, idx) => {
             const u = turn.userMsg;
             const a = turn.assistantMsg;
@@ -180,14 +180,17 @@ export function MessageList({
               ? (messagesById.get(a.reaskedFromMessageId) ?? null)
               : null;
 
+            // Spacing alone separates turns (each starts with the question bubble); an updated
+            // answer sits directly under the one it replaces.
             return (
               <div
                 key={key}
-                className={turn.isReask ? "space-y-3 border-l-2 border-verified/40 pl-4" : "space-y-3"}
+                className={turn.isReask ? "mt-6 space-y-2" : "mt-10 space-y-4 first:mt-0"}
               >
                 {u && !turn.isReask ? (
-                  <div className="pt-2 first:pt-0">
-                    <p className="font-sans text-[15px] font-semibold leading-snug text-foreground whitespace-pre-wrap">
+                  <div className="flex justify-end">
+                    <p className="max-w-[85%] whitespace-pre-wrap rounded-[16px] rounded-br-[6px] border border-border bg-secondary px-4 py-2.5 font-sans text-[15px] leading-relaxed text-foreground">
+                      <span className="sr-only">You asked: </span>
                       {u.content}
                     </p>
                   </div>
@@ -220,7 +223,7 @@ export function MessageList({
           })}
 
           {streamingText !== null ? (
-            <div className="space-y-2">
+            <div className="mt-4 space-y-2">
               {streamStatus ? (
                 <p className="inline-flex items-center gap-1.5 font-sans text-xs text-muted-foreground">
                   <Loader2 className="size-3 animate-spin" />

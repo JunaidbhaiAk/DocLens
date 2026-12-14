@@ -47,7 +47,7 @@ export function ChatInput({ streaming, onSend, onStop, scopeSlot }: ChatInputPro
     <div className="bg-background px-4 pb-4 pt-2">
       <form
         onSubmit={handleSubmit}
-        className="mx-auto flex max-w-[660px] flex-col gap-2 rounded-[14px] border border-border bg-card p-2.5 shadow-sheet transition-colors focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20"
+        className="mx-auto flex max-w-[700px] flex-col gap-2 rounded-[14px] border border-border bg-card p-2.5 shadow-sheet transition-colors focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20"
       >
         <Label htmlFor="chat-question-input" className="sr-only">
           Ask a question
