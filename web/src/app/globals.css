@@ -181,18 +181,22 @@
   mix-blend-mode: multiply;
 }
 
+/* Plain peach is ~1.2:1 on a white page and gets lost in busy PDFs, so the PDF highlight is a
+   deeper peach plus a brand underline (~3.9:1, meets WCAG 1.4.11 for non-text indicators). */
 .react-pdf__Page__textContent span.doclens-pdf-highlight {
-  background: color-mix(in srgb, var(--highlight) 85%, transparent);
+  background: color-mix(in srgb, var(--brand) 18%, var(--highlight));
+  box-shadow: inset 0 -2px 0 var(--brand);
   border-radius: 3px;
   animation: highlight-swipe 400ms ease-out both;
 }
 
 .react-pdf__Page__textContent span.doclens-pdf-highlight-start {
-  box-shadow: inset 3px 0 0 var(--brand);
+  box-shadow: inset 3px 0 0 var(--brand), inset 0 -2px 0 var(--brand);
 }
 
+/* The PDF page stays white in dark mode, so use the light-mode mix instead of the translucent token. */
 .dark .react-pdf__Page__textContent span.doclens-pdf-highlight {
-  background: rgba(255, 229, 191, 0.85);
+  background: color-mix(in srgb, #F62440 18%, #FFE5BF);
 }
 
 @media (prefers-reduced-motion: reduce) {
