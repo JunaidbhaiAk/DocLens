@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { collectOwnedSubtreeIds } from "../folders/folders.helpers.js";
 import { prisma } from "../lib/prisma.js";
 import type { VerificationSummary } from "./numberCheck.js";
+import type { OutdatedInfoDto } from "./outdatedAnswers.js";
 
 export const NO_DOCS_MESSAGE = "Upload a document first, or wait for it to finish processing.";
 export const EMPTY_FOLDER_MESSAGE =
@@ -35,6 +36,8 @@ export interface MessageDto {
   status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
   notice: string | null;
   verification: VerificationSummary | null;
+  reaskedFromMessageId: string | null;
+  outdatedInfo: OutdatedInfoDto | null;
   createdAt: Date;
   citations: CitationDto[];
 }
@@ -53,7 +56,14 @@ export const citationSelect = {
   quote: true,
   supportingText: true,
   sourceDeleted: true,
-  document: { select: { currentVersionId: true } },
+  document: {
+    select: {
+      id: true,
+      title: true,
+      currentVersionId: true,
+      currentVersion: { select: { versionNumber: true } },
+    },
+  },
   version: { select: { mimeType: true } },
 } satisfies Prisma.MessageCitationSelect;
 
@@ -173,6 +183,7 @@ export async function saveAssistantReply(params: {
   status: "COMPLETE" | "NOT_FOUND" | "ERROR";
   notice: string | null;
   verification?: VerificationSummary | null;
+  reaskedFromMessageId?: string | null;
   citations?: Array<{
     marker: number;
     documentId: string;
@@ -198,6 +209,7 @@ export async function saveAssistantReply(params: {
       verification: params.verification
         ? (params.verification as unknown as Prisma.InputJsonValue)
         : Prisma.DbNull,
+      reaskedFromMessageId: params.reaskedFromMessageId ?? null,
       citations: params.citations?.length
         ? {
             create: params.citations.map((c) => ({
@@ -222,6 +234,7 @@ export async function saveAssistantReply(params: {
       status: true,
       notice: true,
       verification: true,
+      reaskedFromMessageId: true,
       citations: {
         orderBy: { marker: "asc" },
         select: citationSelect,
@@ -234,6 +247,8 @@ export async function saveAssistantReply(params: {
     content: created.content,
     status: created.status,
     verification: (created.verification as VerificationSummary | null) ?? null,
+    reaskedFromMessageId: created.reaskedFromMessageId,
+    outdatedInfo: null as OutdatedInfoDto | null,
     citations: created.citations.map(toCitationDto),
     ...(created.notice ? { notice: created.notice } : {}),
   };

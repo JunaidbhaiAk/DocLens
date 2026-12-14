@@ -1,3 +1,4 @@
+import { getOutdatedConversationIds } from "../chat/outdatedAnswers.js";
 import { deleteDocumentsInTx } from "../documents/documentDeletion.js";
 import { type DocumentListDto, documentSelect, toDocumentListDtos } from "../documents/documentDtos.js";
 import { AppError } from "../lib/errors.js";
@@ -31,6 +32,7 @@ export interface WorkspaceConversationSummary {
   title: string | null;
   folderId: string | null;
   scopeDocumentIds: string[];
+  hasOutdatedAnswers: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -128,14 +130,23 @@ export async function getWorkspaceTree(userId: string): Promise<WorkspaceTreeDto
     }),
   ]);
 
-  const docs = await toDocumentListDtos(docRows);
+  const [docs, outdatedConvIds] = await Promise.all([
+    toDocumentListDtos(docRows),
+    getOutdatedConversationIds(
+      userId,
+      conversations.map((c) => c.id),
+    ),
+  ]);
   const { tree, rootDocuments } = buildFolderTree(folderRecords, docs);
 
   return {
     folders: tree,
     rootDocuments,
     recentDocuments: docs.slice(0, 8),
-    conversations,
+    conversations: conversations.map((conv) => ({
+      ...conv,
+      hasOutdatedAnswers: outdatedConvIds.has(conv.id),
+    })),
   };
 }
 

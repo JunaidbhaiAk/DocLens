@@ -23,6 +23,9 @@ vi.mock("../src/lib/llm.js", () => ({
   transcribePage: vi.fn(async () => "text"),
   rewriteQuery: vi.fn(async (_h: unknown, q: string) => q),
   streamAnswer: mockStreamAnswer,
+  summarizeVersionChanges: vi.fn(async (diffs: Array<{ id: string; fallbackTitle: string }>) =>
+    diffs.map((d) => ({ id: d.id, title: d.fallbackTitle })),
+  ),
 }));
 
 import { app } from "../src/app.js";

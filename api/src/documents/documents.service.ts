@@ -236,6 +236,15 @@ export async function getDocumentDetail(userId: string, documentId: string) {
           errorMessage: true,
           readyAt: true,
           createdAt: true,
+          changeSummaryTo: {
+            select: {
+              id: true,
+              status: true,
+              totalChanges: true,
+              mostlyChanged: true,
+              createdAt: true,
+            },
+          },
         },
       },
     },
@@ -274,8 +283,29 @@ export async function getDocumentDetail(userId: string, documentId: string) {
     conversations,
     citedMessageCount: docCitedMap.get(doc.id) ?? 0,
     versions: doc.versions.map((v) => ({
-      ...v,
+      id: v.id,
+      versionNumber: v.versionNumber,
+      status: v.status,
+      stage: v.stage,
+      mimeType: v.mimeType,
+      sizeBytes: v.sizeBytes,
+      pageCount: v.pageCount,
+      parseStats: v.parseStats,
+      overview: v.overview,
+      errorCode: v.errorCode,
+      errorMessage: v.errorMessage,
+      readyAt: v.readyAt,
+      createdAt: v.createdAt,
       citedMessageCount: versionCitedMap.get(v.id) ?? 0,
+      changeSummary: v.changeSummaryTo
+        ? {
+            id: v.changeSummaryTo.id,
+            status: v.changeSummaryTo.status === "UNAVAILABLE" ? "UNAVAILABLE" : "READY",
+            totalChanges: v.changeSummaryTo.totalChanges,
+            mostlyChanged: v.changeSummaryTo.mostlyChanged,
+            createdAt: v.changeSummaryTo.createdAt,
+          }
+        : null,
     })),
   };
 }
