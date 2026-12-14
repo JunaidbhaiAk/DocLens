@@ -173,6 +173,7 @@ model Message {
   content        String
   status         MessageStatus     @default(COMPLETE)
   notice         String?
+  verification   Json?
   createdAt      DateTime          @default(now())
   conversation   Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -193,9 +194,10 @@ model MessageCitation {
   versionNumber Int?
   pageStart     Int?
   pageEnd       Int?
-  sectionPath   String?
-  quote         String?
-  sourceDeleted Boolean          @default(false)
+  sectionPath    String?
+  quote          String?
+  supportingText String?
+  sourceDeleted  Boolean          @default(false)
   message       Message          @relation(fields: [messageId], references: [id], onDelete: Cascade)
   document      Document?        @relation(fields: [documentId], references: [id], onDelete: SetNull)
   version       DocumentVersion? @relation(fields: [versionId], references: [id], onDelete: SetNull)

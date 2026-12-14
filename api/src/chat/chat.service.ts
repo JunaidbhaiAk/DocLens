@@ -13,6 +13,7 @@ import {
   toCitationDto,
   type MessageDto,
 } from "./chatHelpers.js";
+import type { VerificationSummary } from "./numberCheck.js";
 import { NOT_FOUND_MESSAGE, validateCitations, type CitationSourceInput } from "./citations.js";
 import { formatSourcesBlock } from "./prompts.js";
 import { retrieveChunks } from "./retrieval.js";
@@ -146,6 +147,7 @@ export async function listMessages(
       content: true,
       status: true,
       notice: true,
+      verification: true,
       createdAt: true,
       citations: {
         orderBy: { marker: "asc" },
@@ -160,6 +162,7 @@ export async function listMessages(
     content: m.content,
     status: m.status,
     notice: m.notice,
+    verification: (m.verification as VerificationSummary | null) ?? null,
     createdAt: m.createdAt,
     citations: m.citations.map(toCitationDto),
   }));
@@ -314,6 +317,7 @@ export async function answerQuestionStream(
         content: validated.content,
         status: validated.status,
         notice: scope.notice,
+        verification: validated.verification,
         citations: validated.markers,
       }),
     );

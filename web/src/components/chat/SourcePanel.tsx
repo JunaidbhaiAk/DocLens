@@ -23,9 +23,16 @@ interface SourcePanelProps {
   onOpenPdf: (citation: CitationDto) => void;
 }
 
+const markdownBodyClasses =
+  "text-sm leading-relaxed text-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_table]:w-full [&_table]:border-collapse [&_table]:text-xs [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1.5 [&_th]:border [&_th]:border-border [&_th]:bg-muted/60 [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_ul]:list-disc [&_ul]:pl-5";
+
 export function SourcePanel({ citation, onClose, onOpenPdf }: SourcePanelProps) {
   const rawTitle = citation?.documentTitle ?? "Document";
   const displayTitle = formatDisplayName(rawTitle);
+  const supportingText = citation?.supportingText ?? null;
+  const showContextQuote = Boolean(
+    citation?.quote && (!supportingText || citation.quote.trim() !== supportingText.trim()),
+  );
 
   return (
     <Sheet open={citation !== null} onOpenChange={(open) => !open && onClose()}>
@@ -78,11 +85,29 @@ export function SourcePanel({ citation, onClose, onOpenPdf }: SourcePanelProps) 
                 </div>
               </div>
 
-              {citation.quote ? (
-                <div className="rounded-lg border border-border bg-muted/30 p-4 text-sm leading-relaxed text-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_table]:w-full [&_table]:border-collapse [&_table]:text-xs [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1.5 [&_th]:border [&_th]:border-border [&_th]:bg-muted/60 [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_ul]:list-disc [&_ul]:pl-5">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
-                    {citation.quote}
-                  </ReactMarkdown>
+              {supportingText ? (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-muted-foreground">Supporting text</p>
+                  <div
+                    className={`rounded-lg border border-amber-400/50 bg-amber-50/70 p-4 dark:border-amber-600/40 dark:bg-amber-950/30 ${markdownBodyClasses}`}
+                  >
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
+                      {supportingText}
+                    </ReactMarkdown>
+                  </div>
+                </div>
+              ) : null}
+
+              {showContextQuote && citation.quote ? (
+                <div className="space-y-1.5">
+                  {supportingText ? (
+                    <p className="text-xs font-medium text-muted-foreground">Surrounding passage</p>
+                  ) : null}
+                  <div className={`rounded-lg border border-border bg-muted/30 p-4 ${markdownBodyClasses}`}>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
+                      {citation.quote}
+                    </ReactMarkdown>
+                  </div>
                 </div>
               ) : null}
 

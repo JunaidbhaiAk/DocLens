@@ -129,6 +129,17 @@
   animation: blink-caret 1s steps(1, end) infinite;
 }
 
+.react-pdf__Page__textContent span.doclens-pdf-highlight {
+  background-color: rgba(250, 204, 21, 0.45);
+  border-radius: 2px;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.35);
+}
+
+.dark .react-pdf__Page__textContent span.doclens-pdf-highlight {
+  background-color: rgba(251, 191, 36, 0.38);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.45);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -1,6 +1,7 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { collectOwnedSubtreeIds } from "../folders/folders.helpers.js";
 import { prisma } from "../lib/prisma.js";
+import type { VerificationSummary } from "./numberCheck.js";
 
 export const NO_DOCS_MESSAGE = "Upload a document first, or wait for it to finish processing.";
 export const EMPTY_FOLDER_MESSAGE =
@@ -21,6 +22,7 @@ export interface CitationDto {
   pageEnd: number | null;
   sectionPath: string | null;
   quote: string | null;
+  supportingText: string | null;
   sourceDeleted: boolean;
   sourceSuperseded: boolean;
   mimeType: string | null;
@@ -32,6 +34,7 @@ export interface MessageDto {
   content: string;
   status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
   notice: string | null;
+  verification: VerificationSummary | null;
   createdAt: Date;
   citations: CitationDto[];
 }
@@ -48,6 +51,7 @@ export const citationSelect = {
   pageEnd: true,
   sectionPath: true,
   quote: true,
+  supportingText: true,
   sourceDeleted: true,
   document: { select: { currentVersionId: true } },
   version: { select: { mimeType: true } },
@@ -74,6 +78,7 @@ export function toCitationDto(row: CitationRow): CitationDto {
     pageEnd: row.pageEnd,
     sectionPath: row.sectionPath,
     quote: row.quote,
+    supportingText: row.supportingText,
     sourceDeleted: row.sourceDeleted,
     sourceSuperseded,
     mimeType: row.version?.mimeType ?? null,
@@ -167,6 +172,7 @@ export async function saveAssistantReply(params: {
   content: string;
   status: "COMPLETE" | "NOT_FOUND" | "ERROR";
   notice: string | null;
+  verification?: VerificationSummary | null;
   citations?: Array<{
     marker: number;
     documentId: string;
@@ -178,6 +184,7 @@ export async function saveAssistantReply(params: {
     pageEnd: number | null;
     sectionPath: string | null;
     quote: string;
+    supportingText: string | null;
   }>;
 }) {
   const created = await prisma.message.create({
@@ -188,6 +195,9 @@ export async function saveAssistantReply(params: {
       content: params.content,
       status: params.status,
       notice: params.notice,
+      verification: params.verification
+        ? (params.verification as unknown as Prisma.InputJsonValue)
+        : Prisma.DbNull,
       citations: params.citations?.length
         ? {
             create: params.citations.map((c) => ({
@@ -201,6 +211,7 @@ export async function saveAssistantReply(params: {
               pageEnd: c.pageEnd,
               sectionPath: c.sectionPath,
               quote: c.quote,
+              supportingText: c.supportingText,
             })),
           }
         : undefined,
@@ -210,6 +221,7 @@ export async function saveAssistantReply(params: {
       content: true,
       status: true,
       notice: true,
+      verification: true,
       citations: {
         orderBy: { marker: "asc" },
         select: citationSelect,
@@ -221,6 +233,7 @@ export async function saveAssistantReply(params: {
     messageId: created.id,
     content: created.content,
     status: created.status,
+    verification: (created.verification as VerificationSummary | null) ?? null,
     citations: created.citations.map(toCitationDto),
     ...(created.notice ? { notice: created.notice } : {}),
   };

@@ -118,7 +118,7 @@ Full decision log lives in [docs/decisions.md](docs/decisions.md). Key trade-off
 
 ## Known Risks
 
-1. The model can cite a real passage and still misread a detail — inline quotes and the one-click PDF page viewer let users verify directly.
+1. The model can cite a real passage and still misread a detail — deterministic number/calculation verification badges, supporting-text extraction, and exact PDF page-layer highlighting let users verify every figure directly.
 2. Complex tables (merged cells, charts, multi-page tables) and LLM transcription of numbers can still contain errors.
 3. Prompt injection defense (`<sources>`/`<question>` isolation, `skipHtml`, stripped links/images, server citation checks) reduces risk but does not eliminate all semantic manipulation.
 4. Document text is sent to Google Gemini APIs under provider retention terms; deleting a document in DocLens cannot delete provider-side logs.
@@ -139,7 +139,7 @@ cd api
 npm run typecheck && npm test
 ```
 
-Current suite: **13 test files, 41 tests passing** (`health`, `auth`, `upload`, `chunker`, `ingestion`, `citations`, `chat`, `folders`, `limits`, `isolation`, `versioning`, `deletion`, `edgeCases`).
+Current suite: **14 test files, 48 tests passing** (`health`, `auth`, `upload`, `chunker`, `ingestion`, `citations`, `chat`, `folders`, `limits`, `isolation`, `versioning`, `deletion`, `edgeCases`, `f2Verification`).
 
 Web typecheck:
 

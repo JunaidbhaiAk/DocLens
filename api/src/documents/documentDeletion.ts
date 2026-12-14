@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { removeFileIfExists } from "../lib/storage.js";
@@ -57,6 +57,7 @@ async function redactCitationsInTx(
     data: {
       content: REDACTED_MESSAGE,
       status: "REDACTED",
+      verification: Prisma.DbNull,
     },
   });
 
@@ -64,6 +65,7 @@ async function redactCitationsInTx(
     where: { id: { in: matching.map((c) => c.id) } },
     data: {
       quote: null,
+      supportingText: null,
       documentTitle: null,
       versionNumber: null,
       pageStart: null,

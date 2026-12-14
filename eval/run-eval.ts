@@ -34,6 +34,13 @@ interface CitationResult {
   versionNumber: number | null;
   pageStart: number | null;
   pageEnd: number | null;
+  supportingText?: string | null;
+}
+
+interface VerificationSummaryResult {
+  totalNumbers: number;
+  unverifiedCount: number;
+  badCalculations: number;
 }
 
 interface FinalEventPayload {
@@ -41,6 +48,7 @@ interface FinalEventPayload {
   content: string;
   status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
   citations: CitationResult[];
+  verification?: VerificationSummaryResult | null;
   notice?: string;
 }
 
@@ -49,12 +57,16 @@ interface EvalRowResult {
   actualStatus: string;
   answerPreview: string;
   citationsCount: number;
+  supportingTextCount: number;
+  unverifiedCount: number;
+  badCalculations: number;
   answerCorrect: boolean;
   citationCorrect: boolean;
   note: string;
 }
 
 const BASE_URL = process.env.EVAL_BASE_URL ?? "http://localhost:3000";
+const EVAL_DELAY_MS = Number(process.env.EVAL_DELAY_MS ?? "1200");
 const EVAL_DIR = resolve(process.cwd(), "eval");
 
 class HttpClient {
@@ -242,17 +254,28 @@ function evaluateRow(q: EvalQuestion, res: FinalEventPayload): EvalRowResult {
     }
   }
 
+  const unverifiedCount = res.verification?.unverifiedCount ?? 0;
+  const badCalculations = res.verification?.badCalculations ?? 0;
+  const supportingTextCount = res.citations.filter(
+    (c) => typeof c.supportingText === "string" && c.supportingText.trim().length > 0,
+  ).length;
+
   const notes: string[] = [];
   if (!statusOk) notes.push(`status=${res.status}`);
   if (missingTerms.length > 0) notes.push(`missing=[${missingTerms.join(", ")}]`);
   if (forbiddenHit) notes.push(`forbidden=${forbiddenHit}`);
   if (citationNote) notes.push(citationNote);
+  if (unverifiedCount > 0) notes.push(`unverified=${unverifiedCount}`);
+  if (badCalculations > 0) notes.push(`badCalc=${badCalculations}`);
 
   return {
     question: q,
     actualStatus: res.status,
     answerPreview: res.content.replace(/\s+/g, " ").slice(0, 90),
     citationsCount: res.citations.length,
+    supportingTextCount,
+    unverifiedCount,
+    badCalculations,
     answerCorrect,
     citationCorrect,
     note: notes.length === 0 ? "OK" : notes.join("; "),
@@ -303,7 +326,7 @@ async function run() {
       console.log(`[Q${q.id}] ${q.category}: ${q.question}`);
       const res = await askQuestion(client, q.question);
       results.push(evaluateRow(q, res));
-      await new Promise((r) => setTimeout(r, 1200));
+      await new Promise((r) => setTimeout(r, EVAL_DELAY_MS));
     }
 
     console.log("Uploading v2 benefits-handbook.pdf and waiting for swap...");
@@ -318,7 +341,7 @@ async function run() {
       console.log(`[Q${q.id}] ${q.category}: ${q.question}`);
       const res = await askQuestion(client, q.question);
       results.push(evaluateRow(q, res));
-      await new Promise((r) => setTimeout(r, 1200));
+      await new Promise((r) => setTimeout(r, EVAL_DELAY_MS));
     }
 
     const answerQuestions = results.filter((r) => r.question.expect === "answer");
@@ -340,6 +363,19 @@ async function run() {
       answerQuestions.length > 0
         ? (answerQuestions.filter((r) => r.citationCorrect).length / answerQuestions.length) * 100
         : 0;
+    const correctAnswerRows = answerQuestions.filter((r) => r.answerCorrect);
+    const falseAlarmRows = correctAnswerRows.filter(
+      (r) => r.unverifiedCount > 0 || r.badCalculations > 0,
+    );
+    const falseAlarmRate =
+      correctAnswerRows.length > 0 ? (falseAlarmRows.length / correctAnswerRows.length) * 100 : 0;
+    const totalAnswerCitations = answerQuestions.reduce((acc, r) => acc + r.citationsCount, 0);
+    const totalSupportingCitations = answerQuestions.reduce(
+      (acc, r) => acc + r.supportingTextCount,
+      0,
+    );
+    const supportingCoverage =
+      totalAnswerCitations > 0 ? (totalSupportingCitations / totalAnswerCitations) * 100 : 0;
 
     const lines: string[] = [
       "# DocLens Evaluation Results",
@@ -356,6 +392,8 @@ async function run() {
       `| Not-found precision | ${notFoundPrecision.toFixed(1)}% | ${trueNotFound.length}/${predictedNotFound.length} |`,
       `| Not-found recall | ${notFoundRecall.toFixed(1)}% | ${trueNotFound.length}/${expectedNotFound.length} |`,
       `| Citation correctness | ${citationCorrectness.toFixed(1)}% | ${answerQuestions.filter((r) => r.citationCorrect).length}/${answerQuestions.length} |`,
+      `| F2 False alarm rate | ${falseAlarmRate.toFixed(1)}% | ${falseAlarmRows.length}/${correctAnswerRows.length} |`,
+      `| F2 Supporting text coverage | ${supportingCoverage.toFixed(1)}% | ${totalSupportingCitations}/${totalAnswerCitations} |`,
       "",
       "## Per-Question Breakdown",
       "",
