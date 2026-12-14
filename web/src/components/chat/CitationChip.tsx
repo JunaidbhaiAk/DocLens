@@ -31,10 +31,10 @@ export function CitationChip({ marker, citation, active, onSelect }: CitationChi
           type="button"
           onClick={() => onSelect(citation)}
           className={cn(
-            "mx-0.5 inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[11px] font-medium transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "mx-0.5 inline-flex items-center rounded-[4px] px-1.5 py-0.5 font-sans text-xs font-semibold leading-none transition-all duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
             active
-              ? "bg-indigo-600 text-white dark:bg-indigo-500"
-              : "bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900/60",
+              ? "bg-brand-strong text-white"
+              : "bg-highlight text-foreground hover:shadow-[inset_0_-2px_0_var(--brand)]",
           )}
         >
           [{marker}]

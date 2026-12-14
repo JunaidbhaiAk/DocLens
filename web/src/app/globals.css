@@ -183,6 +183,7 @@
   background: var(--highlight);
   box-shadow: inset 3px 0 0 var(--brand);
   border-radius: 3px;
+  animation: highlight-swipe 400ms ease-out both;
 }
 
 .dark .react-pdf__Page__textContent span.doclens-pdf-highlight {

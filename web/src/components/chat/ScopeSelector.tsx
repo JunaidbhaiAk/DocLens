@@ -110,10 +110,10 @@ export function ScopeSelector({
                       setDraftFolderId(f.id);
                       setDraftDocIds([]);
                     }}
-                    className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors duration-[120ms] ${
+                    className={`flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[13px] transition-colors duration-[120ms] ${
                       draftFolderId === f.id
-                        ? "bg-indigo-50 font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400"
-                        : "hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+                        ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
+                        : "hover:bg-accent"
                     }`}
                   >
                     <FileIcon type="folder" />
@@ -135,13 +135,13 @@ export function ScopeSelector({
                   return (
                     <label
                       key={doc.id}
-                      className="flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+                      className="flex cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-[13px] hover:bg-accent"
                     >
                       <input
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleDoc(doc.id)}
-                        className="size-3.5 rounded accent-zinc-900 dark:accent-zinc-100"
+                        className="size-3.5 rounded accent-[var(--brand-strong)]"
                       />
                       <FileIcon
                         type={mimeToFileType((doc.currentVersion ?? doc.latestVersion)?.mimeType)}

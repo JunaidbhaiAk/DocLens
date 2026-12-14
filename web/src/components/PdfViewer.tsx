@@ -2,6 +2,7 @@
 
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
+import { Check, ChevronLeft, ChevronRight, Info } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ interface PdfViewerProps {
   initialPage?: number;
   pageEnd?: number | null;
   highlightText?: string | null;
+  compact?: boolean;
 }
 
 export default function PdfViewer({
@@ -36,17 +38,41 @@ export default function PdfViewer({
   initialPage = 1,
   pageEnd = null,
   highlightText = null,
+  compact = false,
 }: PdfViewerProps) {
   const [numPages, setNumPages] = useState<number>(0);
   const [pageNumber, setPageNumber] = useState<number>(Math.max(1, initialPage));
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [highlightStatus, setHighlightStatus] = useState<string | null>(null);
+  const [highlightState, setHighlightState] = useState<{
+    found: boolean;
+    message: string;
+  } | null>(null);
+  const [measuredWidth, setMeasuredWidth] = useState<number>(compact ? 380 : 640);
   const pageContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setPageNumber(Math.max(1, initialPage));
-    setHighlightStatus(null);
+    setHighlightState(null);
   }, [initialPage, pageEnd, highlightText, documentId, versionId]);
+
+  useEffect(() => {
+    if (!compact) {
+      setMeasuredWidth(640);
+      return;
+    }
+    const el = pageContainerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+
+    const update = () => {
+      const next = Math.max(260, Math.min(440, Math.floor(el.clientWidth - 16)));
+      setMeasuredWidth(next);
+    };
+    update();
+
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [compact]);
 
   const fileSource = useMemo(
     () => ({
@@ -62,15 +88,19 @@ export default function PdfViewer({
 
     if (!highlightText) {
       clearTextLayerHighlights(container);
-      setHighlightStatus(null);
+      setHighlightState(null);
       return;
     }
 
     const found = applyTextLayerHighlight(container, highlightText);
-    setHighlightStatus(
+    setHighlightState(
       found
-        ? `Highlighted on page ${pageNumber}`
-        : "Couldn't highlight the exact text on this page. The supporting text is shown in the source panel.",
+        ? { found: true, message: `Highlighted on page ${pageNumber}` }
+        : {
+            found: false,
+            message:
+              "Couldn't highlight the exact text on this page. The supporting text is shown in the source panel.",
+          },
     );
   }, [highlightText, pageNumber]);
 
@@ -105,26 +135,28 @@ export default function PdfViewer({
   };
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-[13px]">
-        <div className="flex items-center gap-2">
+    <div className="flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-border bg-card px-2.5 py-1.5 text-[13px]">
+        <div className="flex items-center gap-1.5">
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size={compact ? "icon-xs" : "icon-sm"}
+            aria-label="Previous page"
             disabled={pageNumber <= 1}
             onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
           >
-            Previous
+            <ChevronLeft className="size-3.5" />
           </Button>
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size={compact ? "icon-xs" : "icon-sm"}
+            aria-label="Next page"
             disabled={numPages === 0 || pageNumber >= numPages}
             onClick={() => setPageNumber((p) => Math.min(numPages, p + 1))}
           >
-            Next
+            <ChevronRight className="size-3.5" />
           </Button>
         </div>
         <span className="text-xs tabular-nums text-muted-foreground">
@@ -132,19 +164,26 @@ export default function PdfViewer({
         </span>
       </div>
 
-      {highlightStatus ? (
+      {highlightState ? (
         <p
           role="status"
-          className="rounded-md border border-border bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground"
+          className={`flex items-start gap-1.5 text-xs ${
+            highlightState.found ? "font-medium text-verified" : "text-muted-foreground"
+          }`}
         >
-          {highlightStatus}
+          {highlightState.found ? (
+            <Check className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span>{highlightState.message}</span>
         </p>
       ) : null}
 
       {loadError ? (
         <p
           role="alert"
-          className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive"
+          className="rounded-[10px] border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive"
         >
           {loadError}
         </p>
@@ -152,24 +191,28 @@ export default function PdfViewer({
 
       <div
         ref={pageContainerRef}
-        className="flex justify-center overflow-auto rounded-md border border-border bg-muted/20 p-4"
+        className={`flex justify-center overflow-auto rounded-[10px] border border-border bg-muted/40 ${
+          compact ? "p-2" : "p-4"
+        }`}
       >
-        <Document
-          file={fileSource}
-          onLoadSuccess={(pdf) => void handleLoadSuccess(pdf)}
-          onLoadError={() => {
-            setLoadError("Unable to load PDF preview.");
-          }}
-          loading={<p className="py-8 text-[13px] text-muted-foreground">Loading document…</p>}
-        >
-          <Page
-            pageNumber={pageNumber}
-            width={640}
-            onRenderTextLayerSuccess={() => {
-              requestAnimationFrame(() => runHighlight());
+        <div className="overflow-hidden rounded-[6px] bg-sheet shadow-sheet">
+          <Document
+            file={fileSource}
+            onLoadSuccess={(pdf) => void handleLoadSuccess(pdf)}
+            onLoadError={() => {
+              setLoadError("Unable to load PDF preview.");
             }}
-          />
-        </Document>
+            loading={<p className="px-6 py-8 text-[13px] text-muted-foreground">Loading document…</p>}
+          >
+            <Page
+              pageNumber={pageNumber}
+              width={measuredWidth}
+              onRenderTextLayerSuccess={() => {
+                requestAnimationFrame(() => runHighlight());
+              }}
+            />
+          </Document>
+        </div>
       </div>
     </div>
   );

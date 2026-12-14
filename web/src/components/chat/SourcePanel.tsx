@@ -1,9 +1,11 @@
 "use client";
 
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, FileText } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { CitationChip } from "@/components/chat/CitationChip";
 import { Button } from "@/components/ui/button";
 import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -17,6 +19,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { formatDisplayName } from "@/lib/format";
 import type { CitationDto } from "@/lib/types";
 
+const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
+
 interface SourcePanelProps {
   citation: CitationDto | null;
   onClose: () => void;
@@ -24,116 +28,200 @@ interface SourcePanelProps {
 }
 
 const markdownBodyClasses =
-  "text-sm leading-relaxed text-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_table]:w-full [&_table]:border-collapse [&_table]:text-xs [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1.5 [&_th]:border [&_th]:border-border [&_th]:bg-muted/60 [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_ul]:list-disc [&_ul]:pl-5";
+  "font-serif text-sm leading-relaxed text-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_table]:w-full [&_table]:border-collapse [&_table]:font-sans [&_table]:text-xs [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1.5 [&_th]:border [&_th]:border-border [&_th]:bg-muted/60 [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_ul]:list-disc [&_ul]:pl-5";
 
-export function SourcePanel({ citation, onClose, onOpenPdf }: SourcePanelProps) {
-  const rawTitle = citation?.documentTitle ?? "Document";
+export function SourceDetail({
+  citation,
+  showInlinePdf = false,
+  onOpenPdf,
+}: {
+  citation: CitationDto;
+  showInlinePdf?: boolean;
+  onOpenPdf: (citation: CitationDto) => void;
+}) {
+  const rawTitle = citation.documentTitle ?? "Document";
   const displayTitle = formatDisplayName(rawTitle);
-  const supportingText = citation?.supportingText ?? null;
+  const supportingText = citation.supportingText ?? null;
   const showContextQuote = Boolean(
-    citation?.quote && (!supportingText || citation.quote.trim() !== supportingText.trim()),
+    citation.quote && (!supportingText || citation.quote.trim() !== supportingText.trim()),
+  );
+  const isPdf = Boolean(
+    citation.documentId && citation.versionId && citation.mimeType === "application/pdf",
   );
 
+  if (citation.sourceDeleted) {
+    return (
+      <div className="rounded-[10px] border border-destructive/30 bg-destructive/10 p-4 text-[13px] text-destructive">
+        Source deleted. Reference [{citation.marker}] is no longer available.
+      </div>
+    );
+  }
+
+  const pageLabel =
+    citation.pageStart !== null
+      ? `Page ${citation.pageStart}${
+          citation.pageEnd !== null && citation.pageEnd !== citation.pageStart
+            ? `–${citation.pageEnd}`
+            : ""
+        }`
+      : null;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-start gap-2.5">
+        <span className="mt-0.5">
+          <FileIcon type={mimeToFileType(citation.mimeType)} tile />
+        </span>
+        <div className="min-w-0 flex-1 space-y-1">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <p className="truncate text-sm font-semibold text-foreground">{displayTitle}</p>
+            </TooltipTrigger>
+            <TooltipContent>{rawTitle}</TooltipContent>
+          </Tooltip>
+          <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums text-muted-foreground">
+            {pageLabel ? <span>{pageLabel}</span> : null}
+            {pageLabel && citation.versionNumber !== null ? <span>·</span> : null}
+            {citation.versionNumber !== null ? <span>version {citation.versionNumber}</span> : null}
+            {citation.sourceSuperseded ? (
+              <span className="font-medium text-warn">Superseded</span>
+            ) : null}
+          </div>
+          {citation.sectionPath ? (
+            <p className="text-xs leading-snug text-muted-foreground">{citation.sectionPath}</p>
+          ) : null}
+        </div>
+      </div>
+
+      {showInlinePdf && isPdf && citation.documentId && citation.versionId ? (
+        <PdfViewer
+          documentId={citation.documentId}
+          versionId={citation.versionId}
+          initialPage={citation.pageStart ?? 1}
+          pageEnd={citation.pageEnd}
+          highlightText={citation.supportingText}
+          compact
+        />
+      ) : null}
+
+      {supportingText ? (
+        <div className="space-y-1.5">
+          <p className="text-[12.5px] font-semibold text-muted-foreground">Supporting text</p>
+          <div
+            className={`rounded-[10px] border border-border border-l-[3px] border-l-brand bg-sheet p-4 ${markdownBodyClasses}`}
+          >
+            <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
+              {supportingText}
+            </ReactMarkdown>
+          </div>
+        </div>
+      ) : null}
+
+      {showContextQuote && citation.quote && (!showInlinePdf || !isPdf) ? (
+        <div className="space-y-1.5">
+          {supportingText ? (
+            <p className="text-[12.5px] font-semibold text-muted-foreground">Surrounding passage</p>
+          ) : null}
+          <div className={`rounded-[10px] border border-border bg-card p-4 ${markdownBodyClasses}`}>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
+              {citation.quote}
+            </ReactMarkdown>
+          </div>
+        </div>
+      ) : null}
+
+      <div>
+        {isPdf ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="w-full"
+            onClick={() => onOpenPdf(citation)}
+          >
+            <ExternalLink className="size-3.5" />
+            {showInlinePdf ? "Open full document" : `Open at page ${citation.pageStart ?? 1}`}
+          </Button>
+        ) : citation.documentId ? (
+          <Button asChild variant="outline" size="sm" className="w-full">
+            <Link href={`/documents/${citation.documentId}`}>
+              <ExternalLink className="size-3.5" />
+              Open full document
+            </Link>
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function DesktopProofPane({
+  allCitations,
+  activeCitation,
+  onSelectCitation,
+  onOpenPdf,
+}: {
+  allCitations: CitationDto[];
+  activeCitation: CitationDto | null;
+  onSelectCitation: (citation: CitationDto) => void;
+  onOpenPdf: (citation: CitationDto) => void;
+}) {
+  return (
+    <aside
+      aria-label="Source proof pane"
+      className="hidden h-full w-[420px] shrink-0 flex-col border-l border-border bg-sidebar xl:flex 2xl:w-[460px]"
+    >
+      <div className="border-b border-border px-4 py-3">
+        <p className="text-[12.5px] font-semibold text-muted-foreground">Sources in this chat</p>
+        {allCitations.length > 0 ? (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {allCitations.map((cit) => (
+              <CitationChip
+                key={cit.id}
+                marker={cit.marker}
+                citation={cit}
+                active={activeCitation?.id === cit.id}
+                onSelect={onSelectCitation}
+              />
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {activeCitation ? (
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="p-4">
+            <SourceDetail citation={activeCitation} showInlinePdf onOpenPdf={onOpenPdf} />
+          </div>
+        </ScrollArea>
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
+          <div className="flex size-10 items-center justify-center rounded-full bg-highlight text-foreground">
+            <FileText className="size-5" />
+          </div>
+          <p className="text-[13px] text-muted-foreground">
+            Click a citation to see where the answer came from.
+          </p>
+        </div>
+      )}
+    </aside>
+  );
+}
+
+export function SourcePanel({ citation, onClose, onOpenPdf }: SourcePanelProps) {
   return (
     <Sheet open={citation !== null} onOpenChange={(open) => !open && onClose()}>
       <SheetContent side="right" className="flex w-full flex-col p-0 sm:max-w-lg">
         <SheetHeader className="border-b border-border px-6 py-4">
-          <SheetTitle className="text-[13px] font-medium text-muted-foreground">
+          <SheetTitle className="text-[13px] font-semibold text-muted-foreground">
             Source [{citation?.marker}]
           </SheetTitle>
         </SheetHeader>
 
-        {!citation ? null : citation.sourceDeleted ? (
-          <div className="p-6">
-            <div className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-[13px] text-destructive">
-              Source deleted. Reference [{citation.marker}] is no longer available.
-            </div>
-          </div>
-        ) : (
+        {!citation ? null : (
           <ScrollArea className="min-h-0 flex-1">
-            <div className="space-y-5 p-6">
-              <div className="flex items-start gap-2.5">
-                <span className="mt-0.5">
-                  <FileIcon type={mimeToFileType(citation.mimeType)} />
-                </span>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <p className="truncate text-sm font-medium text-foreground">{displayTitle}</p>
-                    </TooltipTrigger>
-                    <TooltipContent>{rawTitle}</TooltipContent>
-                  </Tooltip>
-                  <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums text-muted-foreground">
-                    {citation.versionNumber !== null ? <span>v{citation.versionNumber}</span> : null}
-                    {citation.pageStart !== null ? (
-                      <span>
-                        Page {citation.pageStart}
-                        {citation.pageEnd !== null && citation.pageEnd !== citation.pageStart
-                          ? `–${citation.pageEnd}`
-                          : ""}
-                      </span>
-                    ) : null}
-                    {citation.sourceSuperseded ? (
-                      <span className="text-amber-600 dark:text-amber-400">Superseded</span>
-                    ) : null}
-                  </div>
-                  {citation.sectionPath ? (
-                    <p className="text-xs leading-snug text-muted-foreground">
-                      {citation.sectionPath}
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-
-              {supportingText ? (
-                <div className="space-y-1.5">
-                  <p className="text-xs font-medium text-muted-foreground">Supporting text</p>
-                  <div
-                    className={`rounded-lg border border-amber-400/50 bg-amber-50/70 p-4 dark:border-amber-600/40 dark:bg-amber-950/30 ${markdownBodyClasses}`}
-                  >
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
-                      {supportingText}
-                    </ReactMarkdown>
-                  </div>
-                </div>
-              ) : null}
-
-              {showContextQuote && citation.quote ? (
-                <div className="space-y-1.5">
-                  {supportingText ? (
-                    <p className="text-xs font-medium text-muted-foreground">Surrounding passage</p>
-                  ) : null}
-                  <div className={`rounded-lg border border-border bg-muted/30 p-4 ${markdownBodyClasses}`}>
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
-                      {citation.quote}
-                    </ReactMarkdown>
-                  </div>
-                </div>
-              ) : null}
-
-              <div>
-                {citation.documentId &&
-                citation.versionId &&
-                citation.mimeType === "application/pdf" ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="w-full"
-                    onClick={() => onOpenPdf(citation)}
-                  >
-                    <ExternalLink className="size-3.5" />
-                    Open at page {citation.pageStart ?? 1}
-                  </Button>
-                ) : citation.documentId ? (
-                  <Button asChild variant="outline" size="sm" className="w-full">
-                    <Link href={`/documents/${citation.documentId}`}>
-                      <ExternalLink className="size-3.5" />
-                      Open document
-                    </Link>
-                  </Button>
-                ) : null}
-              </div>
+            <div className="p-6">
+              <SourceDetail citation={citation} onOpenPdf={onOpenPdf} />
             </div>
           </ScrollArea>
         )}

@@ -1,18 +1,34 @@
 "use client";
 
-import { AlertCircle, AlertTriangle, Check, ChevronDown, Copy, RotateCcw } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  Copy,
+  ExternalLink,
+  Info,
+  RotateCcw,
+  X,
+} from "lucide-react";
+import Link from "next/link";
 import { Children, cloneElement, isValidElement, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CitationChip } from "@/components/chat/CitationChip";
 import { Button } from "@/components/ui/button";
+import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { formatDisplayName } from "@/lib/format";
 import type { CitationDto, FlaggedNumberItem, MessageDto, VerificationSummary } from "@/lib/types";
 
 interface AssistantMessageProps {
   message: MessageDto;
   activeCitationId: string | null;
   onSelectCitation: (citation: CitationDto) => void;
+  inlinePreviewCitation?: CitationDto | null;
+  onCloseInlinePreview?: () => void;
+  onOpenPdf?: (citation: CitationDto) => void;
   onRetry?: () => void;
 }
 
@@ -92,7 +108,7 @@ function markInlineNumbers(
           <TooltipTrigger asChild>
             <span
               tabIndex={0}
-              className="cursor-help underline decoration-amber-500 decoration-dotted decoration-2 underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="cursor-help underline decoration-warn decoration-wavy decoration-2 underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {token}
             </span>
@@ -159,10 +175,124 @@ function injectCitationsAndFlags(
   });
 }
 
+function MobileInlinePreview({
+  citation,
+  onClose,
+  onOpenPdf,
+}: {
+  citation: CitationDto;
+  onClose?: () => void;
+  onOpenPdf?: (citation: CitationDto) => void;
+}) {
+  const [quoteCopied, setQuoteCopied] = useState(false);
+  const title = formatDisplayName(citation.documentTitle ?? "Document");
+  const excerpt = citation.supportingText ?? citation.quote ?? "";
+  const exactFound = Boolean(citation.supportingText);
+
+  async function handleCopyQuote() {
+    if (!excerpt) return;
+    try {
+      await navigator.clipboard.writeText(excerpt);
+      setQuoteCopied(true);
+      window.setTimeout(() => setQuoteCopied(false), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  }
+
+  return (
+    <div className="space-y-2.5 rounded-[12px] border border-border bg-sidebar p-3.5 md:hidden">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <FileIcon type={mimeToFileType(citation.mimeType)} />
+          <div className="min-w-0">
+            <p className="truncate text-[13px] font-semibold text-foreground">{title}</p>
+            <p className="text-xs tabular-nums text-muted-foreground">
+              [{citation.marker}]
+              {citation.versionNumber !== null ? ` · v${citation.versionNumber}` : ""}
+              {citation.pageStart !== null ? ` · Page ${citation.pageStart}` : ""}
+            </p>
+          </div>
+        </div>
+        {onClose ? (
+          <button
+            type="button"
+            aria-label="Close source preview"
+            onClick={onClose}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X className="size-4" />
+          </button>
+        ) : null}
+      </div>
+
+      {citation.sourceDeleted ? (
+        <div className="rounded-[10px] border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+          Source deleted. Reference [{citation.marker}] is no longer available.
+        </div>
+      ) : (
+        <>
+          <div className="flex items-center gap-1.5 text-xs">
+            {exactFound ? (
+              <span className="inline-flex items-center gap-1 font-medium text-verified">
+                <Check className="size-3.5 shrink-0" />
+                Exact line found
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                <Info className="size-3.5 shrink-0" />
+                Couldn&apos;t highlight exact line
+              </span>
+            )}
+          </div>
+
+          {excerpt ? (
+            <div className="rounded-[8px] border border-border border-l-[3px] border-l-brand bg-sheet p-3 font-serif text-sm leading-relaxed text-foreground">
+              <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
+                {excerpt}
+              </ReactMarkdown>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-2">
+            {citation.documentId && citation.versionId && citation.mimeType === "application/pdf" ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onOpenPdf?.(citation)}
+              >
+                <ExternalLink className="size-3.5" />
+                Open full page
+              </Button>
+            ) : citation.documentId ? (
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/documents/${citation.documentId}`}>
+                  <ExternalLink className="size-3.5" />
+                  Open document
+                </Link>
+              </Button>
+            ) : null}
+            {excerpt ? (
+              <Button type="button" variant="ghost" size="sm" onClick={() => void handleCopyQuote()}>
+                {quoteCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                {quoteCopied ? "Copied" : "Copy quote"}
+              </Button>
+            ) : null}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function AssistantMessage({
   message,
   activeCitationId,
   onSelectCitation,
+  inlinePreviewCitation = null,
+  onCloseInlinePreview,
+  onOpenPdf,
   onRetry,
 }: AssistantMessageProps) {
   const [copied, setCopied] = useState(false);
@@ -216,7 +346,7 @@ export function AssistantMessage({
 
   if (message.status === "REDACTED") {
     return (
-      <div className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-[13px] italic text-muted-foreground">
+      <div className="rounded-[10px] border border-border bg-muted/60 px-4 py-3 text-[13px] italic text-muted-foreground">
         {message.content}
       </div>
     );
@@ -226,7 +356,7 @@ export function AssistantMessage({
     return (
       <div
         role="alert"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-[13px] text-destructive"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-destructive/30 bg-destructive/10 px-4 py-3 text-[13px] text-destructive"
       >
         <span className="flex items-center gap-2">
           <AlertCircle className="size-4 shrink-0" />
@@ -244,8 +374,11 @@ export function AssistantMessage({
 
   if (message.status === "NOT_FOUND") {
     return (
-      <div className="space-y-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm">
-        <p className="leading-relaxed text-foreground">{message.content}</p>
+      <div className="space-y-1.5 rounded-[10px] border border-border border-l-[3px] border-l-highlight bg-card px-4 py-3">
+        <p className="font-serif text-[17px] leading-[1.7] text-foreground">{message.content}</p>
+        <p className="text-xs text-muted-foreground">
+          Try widening the scope or checking another folder.
+        </p>
       </div>
     );
   }
@@ -258,14 +391,14 @@ export function AssistantMessage({
   const badgeText = verification ? formatVerificationLabel(verification) : "";
 
   return (
-    <div className="min-w-0 space-y-2.5 text-sm">
+    <div className="min-w-0 space-y-2.5">
       {message.notice ? (
-        <p className="rounded-md border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+        <p className="rounded-[10px] border border-border bg-muted/60 px-3 py-1.5 text-xs text-muted-foreground">
           {message.notice}
         </p>
       ) : null}
 
-      <div className="space-y-2.5 leading-relaxed text-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:bg-muted/50 [&_pre]:p-3 [&_table]:w-full [&_table]:border-collapse [&_table]:text-[13px] [&_td]:border [&_td]:border-border [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-border [&_th]:bg-muted/50 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_ul]:list-disc [&_ul]:pl-5">
+      <div className="space-y-3 font-serif text-[17px] leading-[1.7] text-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-[10px] [&_pre]:border [&_pre]:bg-muted/50 [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_table]:w-full [&_table]:border-collapse [&_table]:font-sans [&_table]:text-[13px] [&_td]:border [&_td]:border-border [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-border [&_th]:bg-muted/60 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_ul]:list-disc [&_ul]:pl-5">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           skipHtml
@@ -277,7 +410,7 @@ export function AssistantMessage({
             td: ({ children }) => <td>{wrap(children)}</td>,
             th: ({ children }) => <th>{wrap(children)}</th>,
             blockquote: ({ children }) => (
-              <blockquote className="border-l-2 pl-3 text-muted-foreground">
+              <blockquote className="border-l-2 border-border pl-3 text-muted-foreground">
                 {wrap(children)}
               </blockquote>
             ),
@@ -287,8 +420,8 @@ export function AssistantMessage({
         </ReactMarkdown>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs tabular-nums text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 font-sans text-xs tabular-nums text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2">
           {message.citations.length > 0 ? (
             <span>
               {message.citations.length}{" "}
@@ -298,7 +431,7 @@ export function AssistantMessage({
           ) : null}
 
           {hasVerification && !hasFlags ? (
-            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-600/20 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:border-emerald-500/30 dark:text-emerald-300">
+            <span className="inline-flex items-center gap-1 rounded-full bg-verified-soft px-2.5 py-0.5 text-xs font-medium text-verified">
               <Check className="size-3 shrink-0" aria-hidden="true" />
               <span>{badgeText}</span>
             </span>
@@ -309,7 +442,7 @@ export function AssistantMessage({
               type="button"
               aria-expanded={detailsOpen}
               onClick={() => setDetailsOpen((o) => !o)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-800 transition-colors duration-[120ms] hover:bg-amber-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-amber-400/40 dark:text-amber-300"
+              className="inline-flex items-center gap-1.5 rounded-full bg-warn-soft px-2.5 py-0.5 text-xs font-medium text-warn transition-colors duration-[120ms] hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
               <span>{badgeText}</span>
@@ -324,7 +457,7 @@ export function AssistantMessage({
         <button
           type="button"
           onClick={() => void handleCopy()}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors duration-[120ms] hover:bg-zinc-100 hover:text-foreground dark:hover:bg-zinc-800/60"
+          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors duration-[120ms] hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
           <span>{copied ? "Copied" : "Copy"}</span>
@@ -332,8 +465,8 @@ export function AssistantMessage({
       </div>
 
       {detailsOpen && verification && verification.items.length > 0 ? (
-        <div className="overflow-hidden rounded-lg border border-amber-500/30 bg-amber-500/5">
-          <div className="divide-y divide-amber-500/20">
+        <div className="overflow-hidden rounded-[10px] border border-warn/30 bg-warn-soft/50 font-sans">
+          <div className="divide-y divide-warn/20">
             {verification.items.map((item, idx) => {
               const firstMarker = item.citationMarkers[0];
               const targetCit =
@@ -345,7 +478,7 @@ export function AssistantMessage({
                 >
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono font-medium text-amber-900 dark:text-amber-200">
+                      <span className="rounded bg-warn-soft px-1.5 py-0.5 font-mono font-medium text-warn">
                         {item.raw}
                       </span>
                       <span className="font-medium text-foreground">{item.reason}</span>
@@ -356,7 +489,7 @@ export function AssistantMessage({
                     <button
                       type="button"
                       onClick={() => onSelectCitation(targetCit)}
-                      className="shrink-0 font-medium text-indigo-600 transition-colors duration-[120ms] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-indigo-400"
+                      className="shrink-0 font-medium text-brand-strong transition-colors duration-[120ms] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       Source [{targetCit.marker}]
                     </button>
@@ -366,6 +499,14 @@ export function AssistantMessage({
             })}
           </div>
         </div>
+      ) : null}
+
+      {inlinePreviewCitation ? (
+        <MobileInlinePreview
+          citation={inlinePreviewCitation}
+          onClose={onCloseInlinePreview}
+          onOpenPdf={onOpenPdf}
+        />
       ) : null}
     </div>
   );
