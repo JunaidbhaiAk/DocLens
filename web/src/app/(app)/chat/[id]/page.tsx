@@ -44,6 +44,8 @@ export default function ChatDetailPage() {
     documentId: string;
     versionId: string;
     page: number;
+    pageEnd: number | null;
+    highlightText: string | null;
     title: string;
   } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -88,6 +90,7 @@ export default function ChatDetailPage() {
         content: question,
         status: "COMPLETE",
         notice: null,
+        verification: null,
         createdAt: new Date().toISOString(),
         citations: [],
       };
@@ -111,6 +114,7 @@ export default function ChatDetailPage() {
                 content: payload.content,
                 status: payload.status,
                 notice: payload.notice ?? null,
+                verification: payload.verification ?? null,
                 createdAt: new Date().toISOString(),
                 citations: payload.citations,
               };
@@ -249,6 +253,8 @@ export default function ChatDetailPage() {
               documentId: citation.documentId,
               versionId: citation.versionId,
               page: citation.pageStart ?? 1,
+              pageEnd: citation.pageEnd,
+              highlightText: citation.supportingText,
               title: citation.documentTitle ?? "Document",
             });
           }
@@ -266,6 +272,8 @@ export default function ChatDetailPage() {
                 documentId={pdfModal.documentId}
                 versionId={pdfModal.versionId}
                 initialPage={pdfModal.page}
+                pageEnd={pdfModal.pageEnd}
+                highlightText={pdfModal.highlightText}
               />
             </div>
           ) : null}

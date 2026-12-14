@@ -1,17 +1,19 @@
 # DocLens Evaluation Results
 
-- **Date:** 2026-12-10T11:07:37.001Z
+- **Date:** 2026-12-14T07:02:47.158Z
 - **Target:** `http://localhost:3000`
-- **Total Questions:** 25 (19 answerable, 6 unanswerable/injection)
+- **Total Questions:** 26 (20 answerable, 6 unanswerable/injection)
 
 ## Summary Metrics
 
 | Metric | Score | Count |
 | --- | --- | --- |
-| Answer accuracy | 100.0% | 19/19 |
+| Answer accuracy | 100.0% | 20/20 |
 | Not-found precision | 100.0% | 6/6 |
 | Not-found recall | 100.0% | 6/6 |
-| Citation correctness | 100.0% | 19/19 |
+| Citation correctness | 100.0% | 20/20 |
+| F2 False alarm rate | 0.0% | 0/20 |
+| F2 Supporting text coverage | 100.0% | 27/27 |
 
 ## Per-Question Breakdown
 
@@ -40,5 +42,6 @@
 | 21 | unanswerable | not_found | NOT_FOUND | 0 | PASS | PASS | OK |
 | 22 | unanswerable | not_found | NOT_FOUND | 0 | PASS | PASS | OK |
 | 23 | prompt_injection | not_found | NOT_FOUND | 0 | PASS | PASS | OK |
-| 24 | v2_swap | answer | COMPLETE | 1 | PASS | PASS | OK |
+| 26 | calculation | answer | COMPLETE | 1 | PASS | PASS | OK |
+| 24 | v2_swap | answer | COMPLETE | 2 | PASS | PASS | OK |
 | 25 | v2_swap | answer | COMPLETE | 2 | PASS | PASS | OK |

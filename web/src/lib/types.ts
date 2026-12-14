@@ -131,9 +131,26 @@ export interface CitationDto {
   pageEnd: number | null;
   sectionPath: string | null;
   quote: string | null;
+  supportingText: string | null;
   sourceDeleted: boolean;
   sourceSuperseded: boolean;
   mimeType: string | null;
+}
+
+export interface FlaggedNumberItem {
+  kind: "not_found" | "bad_calculation";
+  raw: string;
+  excerpt: string;
+  reason: string;
+  citationMarkers: number[];
+  unambiguous: boolean;
+}
+
+export interface VerificationSummary {
+  totalNumbers: number;
+  unverifiedCount: number;
+  badCalculations: number;
+  items: FlaggedNumberItem[];
 }
 
 export interface MessageDto {
@@ -142,6 +159,7 @@ export interface MessageDto {
   content: string;
   status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
   notice: string | null;
+  verification: VerificationSummary | null;
   createdAt: string;
   citations: CitationDto[];
 }
@@ -155,6 +173,7 @@ export interface SseFinalPayload {
   messageId: string;
   content: string;
   status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
+  verification?: VerificationSummary | null;
   citations: CitationDto[];
   notice?: string;
 }
