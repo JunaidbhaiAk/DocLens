@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { ChatInput } from "@/components/chat/ChatInput";
 import { MessageList } from "@/components/chat/MessageList";
 import { ScopeSelector } from "@/components/chat/ScopeSelector";
-import { SourcePanel } from "@/components/chat/SourcePanel";
+import { DesktopProofPane, SourcePanel } from "@/components/chat/SourcePanel";
 import {
   Dialog,
   DialogContent,
@@ -22,10 +22,34 @@ import {
   useWorkspace,
 } from "@/components/workspace/WorkspaceProvider";
 import { ApiError, apiGet, apiPatch } from "@/lib/api";
+import { formatDisplayName } from "@/lib/format";
 import { streamChatQuestion } from "@/lib/stream";
 import type { CitationDto, ConversationDto, MessageDto } from "@/lib/types";
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
+
+type ViewportMode = "mobile" | "tablet" | "desktop";
+
+function useViewportMode(): ViewportMode {
+  const [mode, setMode] = useState<ViewportMode>("desktop");
+
+  useEffect(() => {
+    const update = () => {
+      if (window.innerWidth >= 1280) {
+        setMode("desktop");
+      } else if (window.innerWidth >= 768) {
+        setMode("tablet");
+      } else {
+        setMode("mobile");
+      }
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+
+  return mode;
+}
 
 export default function ChatDetailPage() {
   const params = useParams<{ id: string }>();
@@ -34,6 +58,7 @@ export default function ChatDetailPage() {
   const initialQuery = searchParams.get("q");
   const autoSentRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const viewportMode = useViewportMode();
 
   const { tree, allDocuments, refreshTree } = useWorkspace();
   const [messages, setMessages] = useState<MessageDto[]>([]);
@@ -119,6 +144,9 @@ export default function ChatDetailPage() {
                 citations: payload.citations,
               };
               setMessages((prev) => [...prev, finalMessage]);
+              if (payload.citations[0]) {
+                setSelectedCitation(payload.citations[0]);
+              }
               void refreshTree();
             },
             onError: (msg) => {
@@ -170,6 +198,70 @@ export default function ChatDetailPage() {
     [params.id, refreshTree],
   );
 
+  const orderedCitationEntries = useMemo(() => {
+    const entries: Array<{ messageId: string; citation: CitationDto }> = [];
+    for (const msg of messages) {
+      if (msg.role === "ASSISTANT") {
+        for (const cit of msg.citations) {
+          entries.push({ messageId: msg.id, citation: cit });
+        }
+      }
+    }
+    return entries;
+  }, [messages]);
+
+  const allCitations = useMemo(
+    () => orderedCitationEntries.map((entry) => entry.citation),
+    [orderedCitationEntries],
+  );
+
+  const latestCitation = useMemo(() => {
+    const latestMsg = [...messages]
+      .reverse()
+      .find((m) => m.role === "ASSISTANT" && m.citations.length > 0);
+    return latestMsg?.citations[0] ?? null;
+  }, [messages]);
+
+  const desktopActiveCitation = selectedCitation ?? latestCitation;
+
+  const selectedMessageId = useMemo(() => {
+    if (!selectedCitation) return null;
+    return (
+      orderedCitationEntries.find((entry) => entry.citation.id === selectedCitation.id)?.messageId ??
+      null
+    );
+  }, [orderedCitationEntries, selectedCitation]);
+
+  useEffect(() => {
+    if (orderedCitationEntries.length === 0 || pdfModal !== null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key !== "[" && event.key !== "]") return;
+      event.preventDefault();
+      const currentId = desktopActiveCitation?.id ?? null;
+      const curIdx = currentId
+        ? orderedCitationEntries.findIndex((e) => e.citation.id === currentId)
+        : -1;
+      const delta = event.key === "[" ? -1 : 1;
+      const nextIdx =
+        curIdx === -1
+          ? 0
+          : (curIdx + delta + orderedCitationEntries.length) % orderedCitationEntries.length;
+      const next = orderedCitationEntries[nextIdx]?.citation;
+      if (next) {
+        setSelectedCitation(next);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [desktopActiveCitation?.id, orderedCitationEntries, pdfModal]);
+
   const breadcrumbs = useMemo<BreadcrumbItem[]>(
     () => [
       { label: "Home", href: "/home" },
@@ -181,17 +273,18 @@ export default function ChatDetailPage() {
 
   const headerActions = useMemo(
     () =>
-      activeConversation ? (
-        <ScopeSelector
-          documents={allDocuments}
-          selectedIds={activeConversation.scopeDocumentIds}
-          folderId={activeConversation.folderId}
-          folderName={activeConversation.folderName}
-          disabled={streamingText !== null}
-          onChangeScope={handleChangeScope}
-        />
+      orderedCitationEntries.length > 1 ? (
+        <span className="hidden items-center gap-1.5 text-xs text-muted-foreground xl:inline-flex">
+          <kbd className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[11px]">
+            [
+          </kbd>
+          <kbd className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[11px]">
+            ]
+          </kbd>
+          <span>sources</span>
+        </span>
       ) : null,
-    [activeConversation, allDocuments, handleChangeScope, streamingText],
+    [orderedCitationEntries.length],
   );
 
   usePageHeader(breadcrumbs, headerActions);
@@ -209,62 +302,106 @@ export default function ChatDetailPage() {
       .slice(0, 4);
   }, [activeConversation?.folderId, activeConversation?.scopeDocumentIds, allDocuments]);
 
+  const handleSelectCitation = useCallback(
+    (citation: CitationDto) => {
+      if (viewportMode === "mobile" && selectedCitation?.id === citation.id) {
+        setSelectedCitation(null);
+        return;
+      }
+      setSelectedCitation(citation);
+    },
+    [selectedCitation?.id, viewportMode],
+  );
+
+  const openPdfDialog = useCallback((citation: CitationDto) => {
+    if (citation.documentId && citation.versionId) {
+      setPdfModal({
+        documentId: citation.documentId,
+        versionId: citation.versionId,
+        page: citation.pageStart ?? 1,
+        pageEnd: citation.pageEnd,
+        highlightText: citation.supportingText,
+        title: formatDisplayName(citation.documentTitle ?? "Document"),
+      });
+    }
+  }, []);
+
   if (loading) {
     return (
-      <div className="mx-auto max-w-3xl space-y-4 py-8">
-        <Skeleton className="ml-auto h-10 w-64 rounded-lg" />
-        <Skeleton className="h-28 w-full rounded-lg" />
+      <div className="mx-auto max-w-[660px] space-y-4 py-8">
+        <Skeleton className="h-6 w-64" />
+        <Skeleton className="h-28 w-full rounded-[14px]" />
       </div>
     );
   }
 
   return (
-    <div className="-mx-4 -my-6 flex h-[calc(100vh-3.5rem)] flex-col lg:-mx-8">
-      {error ? (
-        <div className="mx-auto w-full max-w-3xl px-4 pt-3">
-          <ErrorBanner message={error} onRetry={() => void loadMessages()} />
-        </div>
-      ) : null}
+    <div className="-mx-4 -my-6 flex h-[calc(100vh-3.5rem)] overflow-hidden lg:-mx-8">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {error ? (
+          <div className="mx-auto w-full max-w-[660px] px-4 pt-3">
+            <ErrorBanner message={error} onRetry={() => void loadMessages()} />
+          </div>
+        ) : null}
 
-      <MessageList
-        messages={messages}
-        streamingText={streamingText}
-        streamStatus={streamStatus}
-        activeCitationId={selectedCitation?.id ?? null}
-        onSelectCitation={(c) => setSelectedCitation(c)}
-        suggestedQuestions={suggestedQuestions}
-        onPickQuestion={(q) => void sendQuestion(q)}
-        onRetryQuestion={(q) => void sendQuestion(q)}
-      />
+        <MessageList
+          messages={messages}
+          streamingText={streamingText}
+          streamStatus={streamStatus}
+          activeCitationId={
+            viewportMode === "desktop"
+              ? (desktopActiveCitation?.id ?? null)
+              : (selectedCitation?.id ?? null)
+          }
+          inlinePreviewCitation={viewportMode === "mobile" ? selectedCitation : null}
+          inlinePreviewMessageId={viewportMode === "mobile" ? selectedMessageId : null}
+          onSelectCitation={handleSelectCitation}
+          onCloseInlinePreview={() => setSelectedCitation(null)}
+          onOpenPdf={openPdfDialog}
+          suggestedQuestions={suggestedQuestions}
+          onPickQuestion={(q) => void sendQuestion(q)}
+          onRetryQuestion={(q) => void sendQuestion(q)}
+        />
 
-      <ChatInput
-        streaming={streamingText !== null}
-        onSend={sendQuestion}
-        onStop={handleStop}
+        <ChatInput
+          streaming={streamingText !== null}
+          onSend={sendQuestion}
+          onStop={handleStop}
+          scopeSlot={
+            activeConversation ? (
+              <ScopeSelector
+                documents={allDocuments}
+                selectedIds={activeConversation.scopeDocumentIds}
+                folderId={activeConversation.folderId}
+                folderName={activeConversation.folderName}
+                disabled={streamingText !== null}
+                onChangeScope={handleChangeScope}
+              />
+            ) : null
+          }
+        />
+      </div>
+
+      <DesktopProofPane
+        allCitations={allCitations}
+        activeCitation={desktopActiveCitation}
+        onSelectCitation={handleSelectCitation}
+        onOpenPdf={openPdfDialog}
       />
 
       <SourcePanel
-        citation={selectedCitation}
+        citation={viewportMode === "tablet" ? selectedCitation : null}
         onClose={() => setSelectedCitation(null)}
         onOpenPdf={(citation) => {
-          if (citation.documentId && citation.versionId) {
-            setSelectedCitation(null);
-            setPdfModal({
-              documentId: citation.documentId,
-              versionId: citation.versionId,
-              page: citation.pageStart ?? 1,
-              pageEnd: citation.pageEnd,
-              highlightText: citation.supportingText,
-              title: citation.documentTitle ?? "Document",
-            });
-          }
+          setSelectedCitation(null);
+          openPdfDialog(citation);
         }}
       />
 
       <Dialog open={pdfModal !== null} onOpenChange={(open) => !open && setPdfModal(null)}>
         <DialogContent className="max-w-4xl">
           <DialogHeader>
-            <DialogTitle>{pdfModal?.title ?? "Document Preview"}</DialogTitle>
+            <DialogTitle>{pdfModal?.title ?? "Document preview"}</DialogTitle>
           </DialogHeader>
           {pdfModal ? (
             <div className="max-h-[75vh] overflow-y-auto">

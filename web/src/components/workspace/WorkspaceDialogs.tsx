@@ -224,9 +224,9 @@ export function WorkspaceDialogs() {
                 type="button"
                 onClick={() => setSelectedParentId(null)}
                 className={cn(
-                  "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors",
+                  "flex w-full items-center gap-2 rounded-[10px] px-2.5 py-2 text-left text-sm transition-colors",
                   selectedParentId === null
-                    ? "bg-primary/10 font-medium text-primary"
+                    ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
                     : "hover:bg-accent",
                 )}
               >
@@ -246,10 +246,10 @@ export function WorkspaceDialogs() {
                     onClick={() => setSelectedParentId(folder.id)}
                     style={{ paddingLeft: `${folder.depth * 14 + 10}px` }}
                     className={cn(
-                      "flex w-full items-center gap-2 rounded-md py-1.5 pr-2.5 text-left text-sm transition-colors",
+                      "flex w-full items-center gap-2 rounded-[10px] py-1.5 pr-2.5 text-left text-sm transition-colors",
                       disabled && "cursor-not-allowed opacity-40",
                       selectedParentId === folder.id
-                        ? "bg-primary/10 font-medium text-primary"
+                        ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
                         : !disabled && "hover:bg-accent",
                     )}
                   >
@@ -284,7 +284,7 @@ export function WorkspaceDialogs() {
                 value={selectedParentId ?? ""}
                 onChange={(e) => setSelectedParentId(e.target.value || null)}
                 disabled={submitting}
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className="flex h-9 w-full rounded-[10px] border border-input bg-card px-3 py-1 text-sm shadow-xs focus-visible:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/20"
               >
                 <option value="">Unfiled (root)</option>
                 {flatFolders.map((f) => (
@@ -308,10 +308,10 @@ export function WorkspaceDialogs() {
               }}
               onClick={() => fileInputRef.current?.click()}
               className={cn(
-                "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-8 text-center transition-colors duration-[120ms]",
+                "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed px-4 py-8 text-center transition-colors duration-[120ms]",
                 dragOver
-                  ? "border-indigo-500 bg-indigo-50/40 dark:bg-indigo-950/20"
-                  : "border-border hover:border-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-900",
+                  ? "border-brand bg-highlight/40"
+                  : "border-input bg-muted/40 hover:border-brand/60 hover:bg-accent/50",
               )}
             >
               <Upload className="size-5 text-muted-foreground" />

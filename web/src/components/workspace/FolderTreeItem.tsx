@@ -43,10 +43,10 @@ export function SidebarDocRow({
     <div
       style={{ paddingLeft: `${indentPx}px` }}
       className={cn(
-        "group flex h-8 items-center gap-2 rounded-md pr-1 text-[13px] transition-colors duration-[120ms]",
+        "group flex h-8 items-center gap-2 rounded-[10px] pr-1 text-[13px] transition-colors duration-[120ms]",
         active
-          ? "bg-indigo-50 font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400"
-          : "text-muted-foreground hover:bg-zinc-100 hover:text-foreground dark:hover:bg-zinc-800/60",
+          ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
+          : "text-muted-foreground hover:bg-accent hover:text-foreground",
       )}
     >
       <Tooltip>
@@ -58,6 +58,11 @@ export function SidebarDocRow({
           >
             <FileIcon type={mimeToFileType(version?.mimeType)} />
             <span className="truncate">{displayName}</span>
+            {version && version.versionNumber > 1 ? (
+              <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                v{version.versionNumber}
+              </span>
+            ) : null}
             {isPending ? (
               <Loader2 className="size-3 shrink-0 animate-spin text-muted-foreground" />
             ) : null}
@@ -147,10 +152,10 @@ export function FolderTreeItem({
       <div
         style={{ paddingLeft: `${padLeft}px` }}
         className={cn(
-          "group flex h-8 items-center gap-1 rounded-md pr-1 text-[13px] transition-colors duration-[120ms]",
+          "group flex h-8 items-center gap-1 rounded-[10px] pr-1 text-[13px] transition-colors duration-[120ms]",
           active
-            ? "bg-indigo-50 font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400"
-            : "text-muted-foreground hover:bg-zinc-100 hover:text-foreground dark:hover:bg-zinc-800/60",
+            ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
+            : "text-muted-foreground hover:bg-accent hover:text-foreground",
         )}
       >
         <CollapsibleTrigger asChild>
@@ -158,7 +163,7 @@ export function FolderTreeItem({
             type="button"
             aria-label={open ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
             className={cn(
-              "flex size-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-zinc-200/70 dark:hover:bg-zinc-700/60",
+              "flex size-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-accent",
               !hasItems && "opacity-35",
             )}
           >

@@ -44,7 +44,10 @@ export function CommandPalette() {
       title="Search"
       description="Jump to folders, documents, chats, or actions."
     >
-      <CommandInput placeholder="Search documents, folders, chats…" />
+      <CommandInput
+        placeholder="Search or jump to documents, folders, chats…"
+        className="text-[15px]"
+      />
       <CommandList>
         <CommandEmpty>No results.</CommandEmpty>
 

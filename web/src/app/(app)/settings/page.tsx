@@ -66,17 +66,17 @@ export default function SettingsPage() {
     <div className="mx-auto max-w-2xl space-y-6">
       <h1 className="text-lg font-semibold tracking-tight">Settings</h1>
 
-      <section className="rounded-lg border border-border bg-card p-5 space-y-3">
-        <h2 className="text-[13px] font-medium text-foreground">Account</h2>
+      <section className="space-y-3 rounded-[14px] border border-border bg-card p-5">
+        <h2 className="text-[12.5px] font-semibold text-muted-foreground">Account</h2>
         <div className="flex items-center justify-between text-[13px]">
           <span className="text-muted-foreground">Email</span>
           <span className="font-medium text-foreground">{user?.email ?? "Unknown"}</span>
         </div>
       </section>
 
-      <section className="rounded-lg border border-border bg-card p-5 space-y-3">
-        <h2 className="text-[13px] font-medium text-foreground">Theme</h2>
-        <div className="grid grid-cols-3 gap-2">
+      <section className="space-y-3 rounded-[14px] border border-border bg-card p-5">
+        <h2 className="text-[12.5px] font-semibold text-muted-foreground">Appearance</h2>
+        <div className="grid grid-cols-3 gap-2 rounded-[10px] bg-muted p-1">
           {themeOptions.map(({ id, label, Icon }) => {
             const active = mounted && theme === id;
             return (
@@ -85,10 +85,10 @@ export default function SettingsPage() {
                 type="button"
                 onClick={() => setTheme(id)}
                 className={cn(
-                  "flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-[13px] font-medium transition-colors duration-[120ms]",
+                  "flex items-center justify-center gap-2 rounded-[8px] px-3 py-2 text-[13px] transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   active
-                    ? "border-foreground bg-zinc-100 text-foreground dark:bg-zinc-800"
-                    : "border-border text-muted-foreground hover:bg-zinc-100 hover:text-foreground dark:hover:bg-zinc-800/60",
+                    ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
+                    : "font-medium text-muted-foreground hover:bg-accent hover:text-foreground",
                 )}
               >
                 <Icon className="size-3.5" />
@@ -99,8 +99,8 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      <section className="rounded-lg border border-destructive/40 bg-card p-5 space-y-3">
-        <h2 className="text-[13px] font-medium text-destructive">Danger zone</h2>
+      <section className="space-y-3 rounded-[14px] border border-destructive/40 bg-card p-5">
+        <h2 className="text-[12.5px] font-semibold text-destructive">Danger zone</h2>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
             Permanently remove account, folders, documents, and chats.

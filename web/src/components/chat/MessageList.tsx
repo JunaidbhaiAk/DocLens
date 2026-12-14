@@ -11,7 +11,11 @@ interface MessageListProps {
   streamingText: string | null;
   streamStatus: string | null;
   activeCitationId: string | null;
+  inlinePreviewCitation?: CitationDto | null;
+  inlinePreviewMessageId?: string | null;
   onSelectCitation: (citation: CitationDto) => void;
+  onCloseInlinePreview?: () => void;
+  onOpenPdf?: (citation: CitationDto) => void;
   suggestedQuestions: string[];
   onPickQuestion: (question: string) => void;
   onRetryQuestion?: (question: string) => void;
@@ -22,7 +26,11 @@ export function MessageList({
   streamingText,
   streamStatus,
   activeCitationId,
+  inlinePreviewCitation = null,
+  inlinePreviewMessageId = null,
   onSelectCitation,
+  onCloseInlinePreview,
+  onOpenPdf,
   suggestedQuestions,
   onPickQuestion,
   onRetryQuestion,
@@ -69,7 +77,7 @@ export function MessageList({
                     key={q}
                     type="button"
                     onClick={() => onPickQuestion(q)}
-                    className="group flex w-full items-center justify-between gap-4 px-3.5 py-2.5 text-left text-[13px] transition-colors duration-[120ms] hover:bg-zinc-100 dark:hover:bg-zinc-800/60"
+                    className="group flex w-full items-center justify-between gap-4 px-3.5 py-2.5 text-left text-[13px] transition-colors duration-[120ms] hover:bg-accent"
                   >
                     <span className="truncate text-foreground">{q}</span>
                     <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-[120ms] group-hover:translate-x-0.5 group-hover:text-foreground" />
@@ -90,14 +98,14 @@ export function MessageList({
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto px-4 py-6"
       >
-        <div className="mx-auto max-w-3xl space-y-6">
+        <div className="mx-auto max-w-[660px] space-y-6">
           {messages.map((msg, idx) => {
             if (msg.role === "USER") {
               return (
-                <div key={msg.id} className="flex justify-end">
-                  <div className="max-w-[80%] rounded-lg bg-primary px-3.5 py-2 text-sm leading-relaxed text-primary-foreground whitespace-pre-wrap">
+                <div key={msg.id} className="pt-2 first:pt-0">
+                  <p className="font-sans text-[15px] font-semibold leading-snug text-foreground whitespace-pre-wrap">
                     {msg.content}
-                  </div>
+                  </p>
                 </div>
               );
             }
@@ -112,6 +120,11 @@ export function MessageList({
                   message={msg}
                   activeCitationId={activeCitationId}
                   onSelectCitation={onSelectCitation}
+                  inlinePreviewCitation={
+                    inlinePreviewMessageId === msg.id ? inlinePreviewCitation : null
+                  }
+                  onCloseInlinePreview={onCloseInlinePreview}
+                  onOpenPdf={onOpenPdf}
                   onRetry={
                     prevUserMsg && onRetryQuestion
                       ? () => onRetryQuestion(prevUserMsg.content)
@@ -123,19 +136,19 @@ export function MessageList({
           })}
 
           {streamingText !== null ? (
-            <div className="space-y-2 text-sm leading-relaxed">
+            <div className="space-y-2">
               {streamStatus ? (
-                <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                <p className="inline-flex items-center gap-1.5 font-sans text-xs text-muted-foreground">
                   <Loader2 className="size-3 animate-spin" />
                   <span>{streamStatus}</span>
                 </p>
               ) : null}
               {streamingText.length > 0 ? (
-                <div className="whitespace-pre-wrap">
+                <div className="font-serif text-[17px] leading-[1.7] text-foreground whitespace-pre-wrap">
                   {streamingText}
                   <span
                     aria-hidden="true"
-                    className="animate-caret ml-0.5 inline-block h-4 w-1 align-middle bg-foreground"
+                    className="animate-caret ml-0.5 inline-block h-4 w-1 align-middle bg-brand"
                   />
                 </div>
               ) : null}
