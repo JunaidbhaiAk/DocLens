@@ -117,9 +117,9 @@ export function pageTextMatchesSupporting(pageRawText: string, supportingText: s
 }
 
 export function clearTextLayerHighlights(container: HTMLElement): void {
-  const prev = container.querySelectorAll(".doclens-pdf-highlight");
+  const prev = container.querySelectorAll(".doclens-pdf-highlight, .doclens-pdf-highlight-start");
   for (const el of prev) {
-    el.classList.remove("doclens-pdf-highlight");
+    el.classList.remove("doclens-pdf-highlight", "doclens-pdf-highlight-start");
   }
 }
 
@@ -191,7 +191,11 @@ export function applyTextLayerHighlight(
   const textLayer = container.querySelector(".react-pdf__Page__textContent");
   if (!textLayer) return false;
 
-  const spans = Array.from(textLayer.querySelectorAll("span"));
+  // Skip PDF.js .markedContent wrappers (display: contents) and non-leaf spans so highlights
+  // attach strictly to positioned visible leaf text runs.
+  const spans = Array.from(textLayer.querySelectorAll("span")).filter(
+    (el) => !el.classList.contains("markedContent") && el.querySelector("span") === null,
+  );
   if (spans.length === 0) return false;
 
   const phrases = stripMarkdownForSearch(supportingText);
@@ -212,7 +216,10 @@ export function applyTextLayerHighlight(
     const span = spans[idx];
     if (span) {
       span.classList.add("doclens-pdf-highlight");
-      if (!firstSpan) firstSpan = span;
+      if (!firstSpan) {
+        firstSpan = span;
+        span.classList.add("doclens-pdf-highlight-start");
+      }
     }
   }
 
