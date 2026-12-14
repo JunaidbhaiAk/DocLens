@@ -101,6 +101,11 @@ export default function PdfViewer({
       return;
     }
 
+    // Text layer might still be mounting when page changes; wait for onRenderTextLayerSuccess
+    if (!container.querySelector(".react-pdf__Page__textContent")) {
+      return;
+    }
+
     const scrollKey = `${documentId}:${versionId}:${pageNumber}:${highlightText}`;
     const shouldScroll = !compact && hasScrolledKeyRef.current !== scrollKey;
     const found = applyTextLayerHighlight(container, highlightText, { scroll: shouldScroll });
@@ -117,6 +122,11 @@ export default function PdfViewer({
           },
     );
   }, [compact, documentId, highlightText, pageNumber, versionId]);
+
+  useEffect(() => {
+    const rafId = requestAnimationFrame(() => runHighlight());
+    return () => cancelAnimationFrame(rafId);
+  }, [runHighlight]);
 
   const handleLoadSuccess = async (pdf: unknown) => {
     const doc = pdf as PdfDocumentProxyLike;

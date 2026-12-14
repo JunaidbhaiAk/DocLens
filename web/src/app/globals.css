@@ -166,12 +166,10 @@
 
 @keyframes highlight-swipe {
   from {
-    transform: scaleX(0);
-    transform-origin: left;
+    clip-path: inset(0 100% 0 0);
   }
   to {
-    transform: scaleX(1);
-    transform-origin: left;
+    clip-path: inset(0 0 0 0);
   }
 }
 
@@ -179,15 +177,19 @@
   animation: highlight-swipe 400ms ease-out both;
 }
 
+.react-pdf__Page__textContent:has(.doclens-pdf-highlight) {
+  mix-blend-mode: multiply;
+}
+
 .react-pdf__Page__textContent span.doclens-pdf-highlight {
-  background: var(--highlight);
+  background: color-mix(in srgb, var(--highlight) 65%, transparent);
   box-shadow: inset 3px 0 0 var(--brand);
   border-radius: 3px;
   animation: highlight-swipe 400ms ease-out both;
 }
 
 .dark .react-pdf__Page__textContent span.doclens-pdf-highlight {
-  background: rgba(255, 229, 191, 0.9);
+  background: rgba(255, 229, 191, 0.72);
   box-shadow: inset 3px 0 0 var(--brand);
 }
 
