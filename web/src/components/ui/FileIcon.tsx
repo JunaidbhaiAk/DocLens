@@ -8,27 +8,27 @@ export type WorkspaceFileType = "pdf" | "docx" | "md" | "txt" | "folder" | "chat
 const FILE_ICON_MAP = {
   pdf: {
     Icon: FileText,
-    colorClass: "text-red-500 dark:text-red-400",
+    colorClass: "text-brand-strong",
   },
   docx: {
     Icon: FileText,
-    colorClass: "text-blue-500 dark:text-blue-400",
+    colorClass: "text-chart-4",
   },
   md: {
     Icon: FileCode2,
-    colorClass: "text-zinc-500 dark:text-zinc-400",
+    colorClass: "text-muted-foreground",
   },
   txt: {
     Icon: FileText,
-    colorClass: "text-zinc-500 dark:text-zinc-400",
+    colorClass: "text-muted-foreground",
   },
   folder: {
     Icon: Folder,
-    colorClass: "text-zinc-500 dark:text-zinc-400",
+    colorClass: "text-warn",
   },
   chat: {
     Icon: MessageSquare,
-    colorClass: "text-zinc-500 dark:text-zinc-400",
+    colorClass: "text-foreground/70",
   },
 } as const;
 
@@ -42,10 +42,18 @@ export function mimeToFileType(mimeType?: string | null): WorkspaceFileType {
 
 interface FileIconProps {
   type: WorkspaceFileType;
+  tile?: boolean;
   className?: string;
 }
 
-export function FileIcon({ type, className }: FileIconProps) {
+export function FileIcon({ type, tile = false, className }: FileIconProps) {
   const { Icon, colorClass } = FILE_ICON_MAP[type];
-  return <Icon className={cn("size-4 shrink-0", colorClass, className)} />;
+  if (!tile) {
+    return <Icon className={cn("size-4 shrink-0", colorClass, className)} />;
+  }
+  return (
+    <span className={cn("inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-highlight/50", className)}>
+      <Icon className={cn("size-4", colorClass)} />
+    </span>
+  );
 }
