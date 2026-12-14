@@ -243,4 +243,84 @@ describe("F2 Verified Answers — Number Check, Calculation Check & Supporting T
     expect(dbRow?.citations[0]?.sourceDeleted).toBe(true);
     expect(Prisma.DbNull).toBeDefined();
   });
+
+  it("Scenario 4 bugfix: handles Rs./₹ abbreviations, bold/hyphenated math, supportingText, and deduplicates [1][1]", () => {
+    const handbookSources: VerificationSourceInput[] = [
+      {
+        markerId: 1,
+        documentTitle: "Acme-Employee-Handbook",
+        sectionPath: "Travel Expenses",
+        content:
+          "Employees have a daily meal allowance of Rs. 1,200 and a nightly hotel cap of Rs. 4,500.",
+      },
+      {
+        markerId: 2,
+        documentTitle: "Policy Addendum",
+        sectionPath: "Limits",
+        content: "Incidentals limit is ₹500.",
+      },
+    ];
+
+    const citationSources = handbookSources.map((s, idx) => ({
+      markerId: s.markerId,
+      documentId: `doc-${idx + 1}`,
+      versionId: `ver-${idx + 1}`,
+      chunkId: `chunk-${idx + 1}`,
+      documentTitle: s.documentTitle,
+      versionNumber: 1,
+      pageStart: 3,
+      pageEnd: 3,
+      sectionPath: s.sectionPath,
+      content: s.content,
+    }));
+
+    const validatedRs = validateCitations(
+      "Rs. 1,200 + Rs. 4,500 = Rs. 5,700 [1][1].",
+      citationSources,
+    );
+    expect(validatedRs.content).toBe("Rs. 1,200 + Rs. 4,500 = Rs. 5,700 [1].");
+    expect(validatedRs.verification).toEqual({
+      totalNumbers: 3,
+      unverifiedCount: 0,
+      badCalculations: 0,
+      items: [],
+    });
+    expect(validatedRs.markers[0]?.supportingText).toBe(
+      "Employees have a daily meal allowance of Rs. 1,200 and a nightly hotel cap of Rs. 4,500.",
+    );
+
+    for (const validExpr of [
+      "Rs.1,200 + Rs.4,500 = Rs.5,700 [1].",
+      "₹1,200 + ₹4,500 = ₹5,700 [1].",
+      "₹ 1,200 + ₹ 4,500 = ₹ 5,700 [1].",
+      "**Rs. 1,200** + **Rs. 4,500** = **Rs. 5,700** [1].",
+      "Rs. 1,200 per-day + Rs. 4,500 = Rs. 5,700 [1].",
+      "Total = Rs. 1,200 + Rs. 4,500 = Rs. 5,700 [1].",
+    ]) {
+      expect(verifyAnswerNumbers(validExpr, handbookSources)).toEqual({
+        totalNumbers: 3,
+        unverifiedCount: 0,
+        badCalculations: 0,
+        items: [],
+      });
+    }
+
+    const badRsMath = verifyAnswerNumbers("Rs. 1,200 + Rs. 4,500 = Rs. 6,000 [1].", handbookSources);
+    expect(badRsMath?.unverifiedCount).toBe(0);
+    expect(badRsMath?.badCalculations).toBe(1);
+    expect(badRsMath?.items[0]).toMatchObject({
+      kind: "bad_calculation",
+      raw: "6,000",
+      reason: "Calculation doesn't add up: we get 5,700",
+    });
+
+    const spacedDup = validateCitations("Daily cap is Rs. 1,200 [1] [1].", citationSources);
+    expect(spacedDup.content).toBe("Daily cap is Rs. 1,200 [1].");
+
+    const multiCluster = validateCitations(
+      "Meals Rs. 1,200 and incidentals ₹500 total [1][2][1].",
+      citationSources,
+    );
+    expect(multiCluster.content).toBe("Meals Rs. 1,200 and incidentals ₹500 total [1][2].");
+  });
 });

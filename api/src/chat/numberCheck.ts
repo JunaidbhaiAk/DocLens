@@ -35,6 +35,83 @@ interface SentenceSpan {
   end: number;
 }
 
+const NON_SENTENCE_ABBREVS = new Set([
+  "rs",
+  "re",
+  "inr",
+  "usd",
+  "eur",
+  "gbp",
+  "cr",
+  "lk",
+  "no",
+  "nos",
+  "fig",
+  "figs",
+  "sec",
+  "secs",
+  "approx",
+  "min",
+  "max",
+  "avg",
+  "est",
+  "mr",
+  "mrs",
+  "ms",
+  "dr",
+  "prof",
+  "sr",
+  "jr",
+  "st",
+  "ave",
+  "rd",
+  "vs",
+  "dept",
+  "vol",
+  "ed",
+  "pp",
+  "p",
+  "ref",
+]);
+
+function isNonBreakingDot(text: string, dotIdx: number, startIdx: number, endIdx: number): boolean {
+  const prev = dotIdx > startIdx ? text[dotIdx - 1] ?? "" : "";
+  const next = dotIdx + 1 < endIdx ? text[dotIdx + 1] ?? "" : "";
+  const prevTwo = dotIdx - 1 > startIdx ? text[dotIdx - 2] ?? "" : "";
+
+  // Decimal dot inside number (2.5)
+  if (/\d/.test(prev) && /\d/.test(next)) {
+    return true;
+  }
+
+  // Multi-dot abbreviations like "e.g.", "i.e.", "p.m.", "U.S."
+  if (/[A-Za-z]/.test(prev) && prevTwo === ".") {
+    return true;
+  }
+
+  // Known currency/title/label abbreviations followed by more content on the same line (e.g., "Rs. 1,200", "Dr. Rao")
+  if (/[A-Za-z]/.test(prev)) {
+    let wordStart = dotIdx - 1;
+    while (wordStart > startIdx && /[A-Za-z]/.test(text[wordStart - 1] ?? "")) {
+      wordStart -= 1;
+    }
+    const word = text.slice(wordStart, dotIdx).toLowerCase();
+    const restOfLine = text.slice(dotIdx + 1, endIdx).trimStart();
+    if (restOfLine.length > 0 && NON_SENTENCE_ABBREVS.has(word)) {
+      return true;
+    }
+    if (
+      restOfLine.length > 0 &&
+      (word === "etc" || word === "inc" || word === "ltd" || word === "co" || word === "corp") &&
+      /^[\da-z(₹$€£+\-*/=]/.test(restOfLine)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function splitSentencesWithOffsets(text: string): SentenceSpan[] {
   const spans: SentenceSpan[] = [];
   const lineSplit = /\n+/g;
@@ -58,11 +135,11 @@ export function splitSentencesWithOffsets(text: string): SentenceSpan[] {
       if (ch !== "." && ch !== "!" && ch !== "?") continue;
 
       const prev = i > startIdx ? text[i - 1] : "";
-      const next = i + 1 < endIdx ? text[i + 1] : "";
       const prevTwo = i - 1 >= startIdx ? text[i - 2] : "";
+      const next = i + 1 < endIdx ? text[i + 1] : "";
 
-      // Skip decimal dots (2.5) and Markdown ordered list prefixes (1. )
-      if (ch === "." && /\d/.test(prev ?? "") && /\d/.test(next ?? "")) continue;
+      // Skip decimal/abbreviation dots and Markdown ordered list prefixes (1. )
+      if (ch === "." && isNonBreakingDot(text, i, startIdx, endIdx)) continue;
       if (ch === "." && /\d/.test(prev ?? "") && (!prevTwo || /[\s\n]/.test(prevTwo))) {
         const prefix = text.slice(cursor, i).trim();
         if (/^\d+$/.test(prefix)) continue;
@@ -161,7 +238,7 @@ function evaluateCalculationClause(sentence: string): {
   expected: number;
   isCorrect: boolean;
 } | null {
-  const eqIdx = sentence.indexOf("=");
+  const eqIdx = sentence.lastIndexOf("=");
   if (eqIdx === -1) return null;
 
   const lhsRaw = sentence.slice(0, eqIdx);
@@ -171,9 +248,11 @@ function evaluateCalculationClause(sentence: string): {
   const rhsFirst = rhsNums[0];
   if (!rhsFirst) return null;
 
-  // Strip citation tags and non-math currency labels from LHS before tokenizing numbers + ops
+  // Strip citation tags and Markdown emphasis so "**1,200**" or hyphenated prose doesn't corrupt operators
   const lhsClean = lhsRaw
     .replace(/\[\d+\]/g, " ")
+    .replace(/\*\*/g, " ")
+    .replace(/(^|\s)\*([^*\n]+?)\*(?=\s|$|[.,;:!?])/g, "$1$2")
     .replace(/×/g, "*")
     .replace(/÷/g, "/");
 
@@ -193,7 +272,18 @@ function evaluateCalculationClause(sentence: string): {
       tokens.push(parsed.primary);
       expectOp = true;
     } else if (m[2] && expectOp) {
-      const op = m[2].toLowerCase() === "x" ? "*" : (m[2] as "+" | "-" | "*" | "/");
+      const idx = m.index;
+      const before = idx > 0 ? lhsClean[idx - 1] ?? "" : "";
+      const after = idx + 1 < lhsClean.length ? lhsClean[idx + 1] ?? "" : "";
+      const rawOp = m[2];
+      // Ignore hyphens inside words (per-day) and 'x' inside words (max, excl)
+      if (rawOp.toLowerCase() === "x" && (/[A-Za-z]/.test(before) || /[A-Za-z]/.test(after))) {
+        continue;
+      }
+      if (/[A-Za-z]/.test(before) && /[A-Za-z]/.test(after)) {
+        continue;
+      }
+      const op = rawOp.toLowerCase() === "x" ? "*" : (rawOp as "+" | "-" | "*" | "/");
       tokens.push(op);
       expectOp = false;
     }

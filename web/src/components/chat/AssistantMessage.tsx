@@ -20,6 +20,21 @@ function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function dedupeAdjacentCitations(text: string): string {
+  return text.replace(/(\[\d+\](?:[ \t]*\[\d+\])+)/g, (cluster) => {
+    const seen = new Set<string>();
+    const unique: string[] = [];
+    for (const match of cluster.matchAll(/\[(\d+)\]/g)) {
+      const marker = match[1];
+      if (marker && !seen.has(marker)) {
+        seen.add(marker);
+        unique.push(`[${marker}]`);
+      }
+    }
+    return unique.join("");
+  });
+}
+
 function formatVerificationLabel(v: VerificationSummary): string {
   if (v.unverifiedCount === 0 && v.badCalculations === 0) {
     return v.totalNumbers === 1
@@ -184,9 +199,14 @@ export function AssistantMessage({
       unambiguousByRaw,
     );
 
+  const displayContent = useMemo(
+    () => dedupeAdjacentCitations(message.content),
+    [message.content],
+  );
+
   async function handleCopy() {
     try {
-      await navigator.clipboard.writeText(message.content);
+      await navigator.clipboard.writeText(displayContent);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -263,7 +283,7 @@ export function AssistantMessage({
             ),
           }}
         >
-          {message.content}
+          {displayContent}
         </ReactMarkdown>
       </div>
 

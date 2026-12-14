@@ -37,17 +37,34 @@ export interface ValidatedAnswer {
   verification: VerificationSummary | null;
 }
 
+function dedupeAdjacentCitations(text: string): string {
+  return text.replace(/(\[\d+\](?:[ \t]*\[\d+\])+)/g, (cluster) => {
+    const seen = new Set<string>();
+    const unique: string[] = [];
+    for (const match of cluster.matchAll(/\[(\d+)\]/g)) {
+      const marker = match[1];
+      if (marker && !seen.has(marker)) {
+        seen.add(marker);
+        unique.push(`[${marker}]`);
+      }
+    }
+    return unique.join("");
+  });
+}
+
 function cleanStrippedSpacing(text: string): string {
-  return text
-    .split("\n")
-    .map((line) =>
-      line
-        .replace(/ {2,}/g, " ")
-        .replace(/ +([.,;:!?])/g, "$1")
-        .trimEnd(),
-    )
-    .join("\n")
-    .trim();
+  return dedupeAdjacentCitations(
+    text
+      .split("\n")
+      .map((line) =>
+        line
+          .replace(/ {2,}/g, " ")
+          .replace(/ +([.,;:!?])/g, "$1")
+          .trimEnd(),
+      )
+      .join("\n")
+      .trim(),
+  );
 }
 
 export function validateCitations(

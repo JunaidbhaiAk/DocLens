@@ -139,7 +139,7 @@ cd api
 npm run typecheck && npm test
 ```
 
-Current suite: **14 test files, 47 tests passing** (`health`, `auth`, `upload`, `chunker`, `ingestion`, `citations`, `chat`, `folders`, `limits`, `isolation`, `versioning`, `deletion`, `edgeCases`, `f2Verification`).
+Current suite: **14 test files, 48 tests passing** (`health`, `auth`, `upload`, `chunker`, `ingestion`, `citations`, `chat`, `folders`, `limits`, `isolation`, `versioning`, `deletion`, `edgeCases`, `f2Verification`).
 
 Web typecheck:
 
