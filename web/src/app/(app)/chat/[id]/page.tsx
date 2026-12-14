@@ -336,8 +336,8 @@ export default function ChatDetailPage() {
   }
 
   return (
-    <div className="-mx-4 -my-6 flex h-[calc(100vh-3.5rem)] lg:-mx-8">
-      <div className="flex min-w-0 flex-1 flex-col">
+    <div className="-mx-4 -my-6 flex h-[calc(100vh-3.5rem)] overflow-hidden lg:-mx-8">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {error ? (
           <div className="mx-auto w-full max-w-[660px] px-4 pt-3">
             <ErrorBanner message={error} onRetry={() => void loadMessages()} />

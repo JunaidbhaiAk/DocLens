@@ -8,7 +8,6 @@ import remarkGfm from "remark-gfm";
 import { CitationChip } from "@/components/chat/CitationChip";
 import { Button } from "@/components/ui/button";
 import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Sheet,
   SheetContent,
@@ -189,11 +188,11 @@ export function DesktopProofPane({
       </div>
 
       {activeCitation ? (
-        <ScrollArea className="min-h-0 flex-1">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="p-4">
             <SourceDetail citation={activeCitation} showInlinePdf onOpenPdf={onOpenPdf} />
           </div>
-        </ScrollArea>
+        </div>
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
           <div className="flex size-10 items-center justify-center rounded-full bg-highlight text-foreground">
@@ -219,11 +218,11 @@ export function SourcePanel({ citation, onClose, onOpenPdf }: SourcePanelProps) 
         </SheetHeader>
 
         {!citation ? null : (
-          <ScrollArea className="min-h-0 flex-1">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             <div className="p-6">
               <SourceDetail citation={citation} onOpenPdf={onOpenPdf} />
             </div>
-          </ScrollArea>
+          </div>
         )}
       </SheetContent>
     </Sheet>

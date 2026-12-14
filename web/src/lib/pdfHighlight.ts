@@ -77,7 +77,11 @@ export function clearTextLayerHighlights(container: HTMLElement): void {
   }
 }
 
-export function applyTextLayerHighlight(container: HTMLElement, supportingText: string): boolean {
+export function applyTextLayerHighlight(
+  container: HTMLElement,
+  supportingText: string,
+  options: { scroll?: boolean } = {},
+): boolean {
   clearTextLayerHighlights(container);
 
   const textLayer = container.querySelector(".react-pdf__Page__textContent");
@@ -142,6 +146,8 @@ export function applyTextLayerHighlight(container: HTMLElement, supportingText: 
     }
   }
 
-  firstSpan?.scrollIntoView({ block: "center", behavior: "smooth" });
+  if (options.scroll !== false) {
+    firstSpan?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
   return firstSpan !== null;
 }

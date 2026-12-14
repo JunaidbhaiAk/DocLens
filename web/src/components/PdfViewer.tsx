@@ -49,10 +49,12 @@ export default function PdfViewer({
   } | null>(null);
   const [measuredWidth, setMeasuredWidth] = useState<number>(compact ? 380 : 640);
   const pageContainerRef = useRef<HTMLDivElement | null>(null);
+  const hasScrolledKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     setPageNumber(Math.max(1, initialPage));
     setHighlightState(null);
+    hasScrolledKeyRef.current = null;
   }, [initialPage, pageEnd, highlightText, documentId, versionId]);
 
   useEffect(() => {
@@ -63,15 +65,22 @@ export default function PdfViewer({
     const el = pageContainerRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
 
+    let rafId = 0;
     const update = () => {
-      const next = Math.max(260, Math.min(440, Math.floor(el.clientWidth - 16)));
-      setMeasuredWidth(next);
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const next = Math.max(240, Math.min(440, Math.floor(el.clientWidth - 16)));
+        setMeasuredWidth((prev) => (Math.abs(prev - next) >= 8 ? next : prev));
+      });
     };
     update();
 
     const observer = new ResizeObserver(update);
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [compact]);
 
   const fileSource = useMemo(
@@ -92,7 +101,12 @@ export default function PdfViewer({
       return;
     }
 
-    const found = applyTextLayerHighlight(container, highlightText);
+    const scrollKey = `${documentId}:${versionId}:${pageNumber}:${highlightText}`;
+    const shouldScroll = !compact && hasScrolledKeyRef.current !== scrollKey;
+    const found = applyTextLayerHighlight(container, highlightText, { scroll: shouldScroll });
+    if (found && shouldScroll) {
+      hasScrolledKeyRef.current = scrollKey;
+    }
     setHighlightState(
       found
         ? { found: true, message: `Highlighted on page ${pageNumber}` }
@@ -102,7 +116,7 @@ export default function PdfViewer({
               "Couldn't highlight the exact text on this page. The supporting text is shown in the source panel.",
           },
     );
-  }, [highlightText, pageNumber]);
+  }, [compact, documentId, highlightText, pageNumber, versionId]);
 
   const handleLoadSuccess = async (pdf: unknown) => {
     const doc = pdf as PdfDocumentProxyLike;
@@ -191,8 +205,8 @@ export default function PdfViewer({
 
       <div
         ref={pageContainerRef}
-        className={`flex justify-center overflow-auto rounded-[10px] border border-border bg-muted/40 ${
-          compact ? "p-2" : "p-4"
+        className={`flex justify-center rounded-[10px] border border-border bg-muted/40 ${
+          compact ? "overflow-hidden p-2" : "overflow-auto p-4"
         }`}
       >
         <div className="overflow-hidden rounded-[6px] bg-sheet shadow-sheet">
