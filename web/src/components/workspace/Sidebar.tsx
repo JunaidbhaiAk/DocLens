@@ -6,13 +6,13 @@ import {
   FileText,
   FolderPlus,
   Home,
+  Lock,
   LogOut,
   MessageSquare,
   MessageSquarePlus,
   Monitor,
   Moon,
   PanelLeft,
-  Plus,
   Search,
   Settings,
   Sun,
@@ -38,17 +38,12 @@ import { cn } from "@/lib/utils";
 import { FolderTreeItem, SidebarDocRow } from "./FolderTreeItem";
 import { useWorkspace } from "./WorkspaceProvider";
 
-function BrandGlyph() {
+function BrandMark() {
   return (
-    <svg
-      viewBox="0 0 20 20"
-      fill="none"
+    <span
       aria-hidden="true"
-      className="size-4 shrink-0 text-foreground"
-    >
-      <rect x="2.5" y="2.5" width="15" height="15" rx="3" stroke="currentColor" strokeWidth="1.6" />
-      <circle cx="10" cy="10" r="3" stroke="currentColor" strokeWidth="1.6" />
-    </svg>
+      className="inline-block h-[18px] w-3 shrink-0 -skew-x-[14deg] rounded-[3px] bg-brand"
+    />
   );
 }
 
@@ -84,11 +79,55 @@ function SidebarContent({
       href: "/chat",
       label: "Chats",
       Icon: MessageSquare,
-      active: pathname.startsWith("/chat"),
+      active: pathname === "/chat",
     },
   ];
 
   const userInitial = (user?.email[0] ?? "U").toUpperCase();
+  const recentChats = (tree?.conversations ?? []).slice(0, 6);
+
+  const accountMenuContent = (
+    <DropdownMenuContent
+      align={collapsed ? "end" : "start"}
+      side={collapsed ? "right" : "top"}
+      className="w-56"
+    >
+      <DropdownMenuLabel className="truncate text-xs font-normal text-muted-foreground">
+        {user?.email}
+      </DropdownMenuLabel>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem asChild>
+        <Link href="/settings" onClick={onNavigate}>
+          <Settings className="size-4" />
+          <span>Settings</span>
+        </Link>
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">
+        Theme
+      </DropdownMenuLabel>
+      <DropdownMenuItem onClick={() => setTheme("light")}>
+        <Sun className="size-4" />
+        <span>Light</span>
+        {theme === "light" ? <Check className="ml-auto size-3.5" /> : null}
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => setTheme("dark")}>
+        <Moon className="size-4" />
+        <span>Dark</span>
+        {theme === "dark" ? <Check className="ml-auto size-3.5" /> : null}
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => setTheme("system")}>
+        <Monitor className="size-4" />
+        <span>System</span>
+        {theme === "system" ? <Check className="ml-auto size-3.5" /> : null}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onClick={() => void logout()}>
+        <LogOut className="size-4" />
+        <span>Sign out</span>
+      </DropdownMenuItem>
+    </DropdownMenuContent>
+  );
 
   if (collapsed) {
     return (
@@ -100,7 +139,7 @@ function SidebarContent({
                 type="button"
                 aria-label="Expand sidebar"
                 onClick={() => setSidebarCollapsed(false)}
-                className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors duration-[120ms] hover:bg-zinc-100 hover:text-foreground dark:hover:bg-zinc-800/60"
+                className="flex size-8 items-center justify-center rounded-[10px] text-muted-foreground transition-colors duration-[120ms] hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <PanelLeft className="size-4" />
               </button>
@@ -108,32 +147,34 @@ function SidebarContent({
             <TooltipContent side="right">Expand sidebar</TooltipContent>
           </Tooltip>
 
-          <DropdownMenu>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button size="icon" className="size-8" aria-label="New">
-                    <Plus className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-              </TooltipTrigger>
-              <TooltipContent side="right">New</TooltipContent>
-            </Tooltip>
-            <DropdownMenuContent side="right" align="start" className="w-44">
-              <DropdownMenuItem onClick={() => setActiveDialog({ type: "upload", folderId: null })}>
-                <Upload className="size-4" />
-                Upload
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setActiveDialog({ type: "new-folder", parentId: null })}>
-                <FolderPlus className="size-4" />
-                New folder
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void startChat({})}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="brand"
+                size="icon"
+                className="size-8"
+                aria-label="New question"
+                onClick={() => void startChat({})}
+              >
                 <MessageSquarePlus className="size-4" />
-                New chat
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="right">New question</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="Upload document"
+                onClick={() => setActiveDialog({ type: "upload", folderId: null })}
+                className="flex size-8 items-center justify-center rounded-[10px] text-muted-foreground transition-colors duration-[120ms] hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Upload className="size-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right">Upload document</TooltipContent>
+          </Tooltip>
 
           <Tooltip>
             <TooltipTrigger asChild>
@@ -141,12 +182,12 @@ function SidebarContent({
                 type="button"
                 aria-label="Search workspace"
                 onClick={() => setCommandOpen(true)}
-                className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors duration-[120ms] hover:bg-zinc-100 hover:text-foreground dark:hover:bg-zinc-800/60"
+                className="flex size-8 items-center justify-center rounded-[10px] text-muted-foreground transition-colors duration-[120ms] hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Search className="size-4" />
               </button>
             </TooltipTrigger>
-            <TooltipContent side="right">Search (⌘K)</TooltipContent>
+            <TooltipContent side="right">Search or jump to (⌘K)</TooltipContent>
           </Tooltip>
 
           <div className="my-1 h-px w-5 bg-sidebar-border" />
@@ -158,10 +199,10 @@ function SidebarContent({
                   href={href}
                   aria-label={label}
                   className={cn(
-                    "flex size-8 items-center justify-center rounded-md transition-colors duration-[120ms]",
+                    "flex size-8 items-center justify-center rounded-[10px] transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     active
-                      ? "bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400"
-                      : "text-muted-foreground hover:bg-zinc-100 hover:text-foreground dark:hover:bg-zinc-800/60",
+                      ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
                   )}
                 >
                   <Icon className="size-4" />
@@ -177,47 +218,12 @@ function SidebarContent({
             <button
               type="button"
               aria-label="Account menu"
-              className="flex size-8 items-center justify-center rounded-full bg-zinc-200 text-xs font-medium text-foreground dark:bg-zinc-800"
+              className="flex size-8 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {userInitial}
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent side="right" align="end" className="w-52">
-            <DropdownMenuLabel className="truncate font-normal text-xs text-muted-foreground">
-              {user?.email}
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem asChild>
-              <Link href="/settings">
-                <Settings className="size-4" />
-                Settings
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-              Theme
-            </DropdownMenuLabel>
-            <DropdownMenuItem onClick={() => setTheme("light")}>
-              <Sun className="size-4" />
-              Light
-              {theme === "light" ? <Check className="ml-auto size-3.5" /> : null}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setTheme("dark")}>
-              <Moon className="size-4" />
-              Dark
-              {theme === "dark" ? <Check className="ml-auto size-3.5" /> : null}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setTheme("system")}>
-              <Monitor className="size-4" />
-              System
-              {theme === "system" ? <Check className="ml-auto size-3.5" /> : null}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => void logout()}>
-              <LogOut className="size-4" />
-              Sign out
-            </DropdownMenuItem>
-          </DropdownMenuContent>
+          {accountMenuContent}
         </DropdownMenu>
       </div>
     );
@@ -225,16 +231,20 @@ function SidebarContent({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between px-3">
-        <Link href="/home" onClick={onNavigate} className="flex items-center gap-2">
-          <BrandGlyph />
-          <span className="text-[14px] font-semibold tracking-tight text-foreground">DocLens</span>
+      <div className="flex h-14 shrink-0 items-center justify-between px-3">
+        <Link
+          href="/home"
+          onClick={onNavigate}
+          className="flex items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <BrandMark />
+          <span className="text-[17px] font-bold tracking-tight text-foreground">DocLens</span>
         </Link>
         <button
           type="button"
           aria-label="Collapse sidebar"
           onClick={() => setSidebarCollapsed(true)}
-          className="hidden size-7 items-center justify-center rounded-md text-muted-foreground transition-colors duration-[120ms] hover:bg-zinc-100 hover:text-foreground dark:hover:bg-zinc-800/60 lg:flex"
+          className="hidden size-7 items-center justify-center rounded-[10px] text-muted-foreground transition-colors duration-[120ms] hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:flex"
         >
           <PanelLeft className="size-4" />
         </button>
@@ -247,55 +257,28 @@ function SidebarContent({
             onNavigate?.();
             setCommandOpen(true);
           }}
-          className="flex h-8 w-full items-center justify-between rounded-md border border-border bg-background px-2.5 text-[13px] text-muted-foreground transition-colors duration-[120ms] hover:border-zinc-300 hover:text-foreground dark:hover:border-zinc-700"
+          className="flex h-9 w-full items-center justify-between rounded-[10px] border border-input bg-card px-2.5 text-[13px] text-muted-foreground transition-colors duration-[120ms] hover:border-brand/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <span className="flex items-center gap-2">
-            <Search className="size-3.5" />
-            <span>Search</span>
+          <span className="flex items-center gap-2 truncate">
+            <Search className="size-3.5 shrink-0" />
+            <span className="truncate">Search or jump to</span>
           </span>
           <kbd className="font-mono text-[11px] text-muted-foreground">⌘K</kbd>
         </button>
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="sm" className="h-8 w-full justify-between px-3 text-[13px]">
-              <span className="flex items-center gap-1.5">
-                <Plus className="size-3.5" />
-                <span>New</span>
-              </span>
-              <ChevronDown className="size-3.5 opacity-70" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-[236px]">
-            <DropdownMenuItem
-              onClick={() => {
-                onNavigate?.();
-                setActiveDialog({ type: "upload", folderId: null });
-              }}
-            >
-              <Upload className="size-4" />
-              <span>Upload</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={() => {
-                onNavigate?.();
-                setActiveDialog({ type: "new-folder", parentId: null });
-              }}
-            >
-              <FolderPlus className="size-4" />
-              <span>New folder</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={() => {
-                onNavigate?.();
-                void startChat({});
-              }}
-            >
-              <MessageSquarePlus className="size-4" />
-              <span>New chat</span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Button
+          type="button"
+          variant="brand"
+          size="sm"
+          onClick={() => {
+            onNavigate?.();
+            void startChat({});
+          }}
+          className="h-9 w-full justify-center gap-2 text-[13px] font-semibold"
+        >
+          <MessageSquarePlus className="size-4" />
+          <span>New question</span>
+        </Button>
       </div>
 
       <nav className="space-y-0.5 px-2">
@@ -305,10 +288,10 @@ function SidebarContent({
             href={href}
             onClick={onNavigate}
             className={cn(
-              "flex h-8 items-center gap-2 rounded-md px-2.5 text-[13px] transition-colors duration-[120ms]",
+              "flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[13px] transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active
-                ? "bg-indigo-50 font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400"
-                : "text-muted-foreground hover:bg-zinc-100 hover:text-foreground dark:hover:bg-zinc-800/60",
+                ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground",
             )}
           >
             <Icon className="size-4 shrink-0" />
@@ -317,8 +300,42 @@ function SidebarContent({
         ))}
       </nav>
 
-      <div className="mt-4 flex items-center justify-between px-4 pb-1">
-        <span className="text-xs font-medium text-muted-foreground">Folders</span>
+      <div className="mt-4 flex items-center justify-between px-3.5 pb-1">
+        <span className="text-[12.5px] font-semibold text-muted-foreground">Documents</span>
+        <div className="flex items-center gap-0.5">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="New folder"
+                onClick={() => {
+                  onNavigate?.();
+                  setActiveDialog({ type: "new-folder", parentId: null });
+                }}
+                className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-[120ms] hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <FolderPlus className="size-3.5" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="top">New folder</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="Upload document"
+                onClick={() => {
+                  onNavigate?.();
+                  setActiveDialog({ type: "upload", folderId: null });
+                }}
+                className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors duration-[120ms] hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Upload className="size-3.5" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="top">Upload document</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
 
       <ScrollArea className="min-h-0 flex-1 px-2">
@@ -329,80 +346,77 @@ function SidebarContent({
             <Skeleton className="h-7 w-3/4" />
           </div>
         ) : (
-          <div className="space-y-0.5 pb-4">
-            {tree?.folders.map((folder) => (
-              <FolderTreeItem key={folder.id} folder={folder} onNavigate={onNavigate} />
-            ))}
-            {tree && tree.rootDocuments.length > 0 ? (
-              <div className="pt-2">
-                {tree.folders.length > 0 ? (
-                  <p className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">Unfiled</p>
-                ) : null}
-                {tree.rootDocuments.map((doc) => (
-                  <SidebarDocRow
-                    key={doc.id}
-                    doc={doc}
-                    indentPx={10}
-                    onNavigate={onNavigate}
-                  />
-                ))}
+          <div className="space-y-4 pb-4">
+            <div className="space-y-0.5">
+              {tree?.folders.map((folder) => (
+                <FolderTreeItem key={folder.id} folder={folder} onNavigate={onNavigate} />
+              ))}
+              {tree && tree.rootDocuments.length > 0 ? (
+                <div className={tree.folders.length > 0 ? "pt-1.5" : undefined}>
+                  {tree.rootDocuments.map((doc) => (
+                    <SidebarDocRow
+                      key={doc.id}
+                      doc={doc}
+                      indentPx={10}
+                      onNavigate={onNavigate}
+                    />
+                  ))}
+                </div>
+              ) : null}
+              {tree && tree.folders.length === 0 && tree.rootDocuments.length === 0 ? (
+                <p className="px-2.5 py-1.5 text-xs text-muted-foreground">No documents yet</p>
+              ) : null}
+            </div>
+
+            {recentChats.length > 0 ? (
+              <div className="space-y-0.5">
+                <p className="px-1.5 pb-1 text-[12.5px] font-semibold text-muted-foreground">
+                  Questions
+                </p>
+                {recentChats.map((conv) => {
+                  const active = pathname === `/chat/${conv.id}`;
+                  return (
+                    <Link
+                      key={conv.id}
+                      href={`/chat/${conv.id}`}
+                      onClick={onNavigate}
+                      className={cn(
+                        "flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[13px] transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        active
+                          ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                      )}
+                    >
+                      <MessageSquare className="size-3.5 shrink-0 opacity-75" />
+                      <span className="truncate">{conv.title ?? "Untitled question"}</span>
+                    </Link>
+                  );
+                })}
               </div>
-            ) : null}
-            {tree && tree.folders.length === 0 && tree.rootDocuments.length === 0 ? (
-              <p className="px-2.5 py-2 text-xs text-muted-foreground">Empty</p>
             ) : null}
           </div>
         )}
       </ScrollArea>
 
-      <div className="shrink-0 border-t border-sidebar-border p-2">
+      <div className="shrink-0 border-t border-sidebar-border p-2.5">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-left transition-colors duration-[120ms] hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-zinc-800/60"
+              aria-label="Account menu"
+              className="flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors duration-[120ms] hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-zinc-200 text-xs font-medium text-foreground dark:bg-zinc-800">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
                 {userInitial}
               </span>
-              <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">
-                {user?.email}
+              <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
+                <Lock className="size-3 shrink-0" />
+                <span className="truncate">Only you can see your files</span>
               </span>
               <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side="top" className="w-56">
-            <DropdownMenuItem asChild>
-              <Link href="/settings" onClick={onNavigate}>
-                <Settings className="size-4" />
-                <span>Settings</span>
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-              Theme
-            </DropdownMenuLabel>
-            <DropdownMenuItem onClick={() => setTheme("light")}>
-              <Sun className="size-4" />
-              <span>Light</span>
-              {theme === "light" ? <Check className="ml-auto size-3.5" /> : null}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setTheme("dark")}>
-              <Moon className="size-4" />
-              <span>Dark</span>
-              {theme === "dark" ? <Check className="ml-auto size-3.5" /> : null}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setTheme("system")}>
-              <Monitor className="size-4" />
-              <span>System</span>
-              {theme === "system" ? <Check className="ml-auto size-3.5" /> : null}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => void logout()}>
-              <LogOut className="size-4" />
-              <span>Sign out</span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
+          {accountMenuContent}
         </DropdownMenu>
       </div>
     </div>
@@ -417,7 +431,7 @@ export function Sidebar() {
       <aside
         className={cn(
           "hidden h-screen shrink-0 border-r border-sidebar-border bg-sidebar transition-[width] duration-[120ms] lg:sticky lg:top-0 lg:block",
-          sidebarCollapsed ? "w-[52px]" : "w-[256px]",
+          sidebarCollapsed ? "w-[52px]" : "w-[264px]",
         )}
       >
         <SidebarContent collapsed={sidebarCollapsed} />

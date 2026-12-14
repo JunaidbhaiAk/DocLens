@@ -10,7 +10,7 @@ export function AppHeader() {
   const { headerBreadcrumbs, headerActions, setMobileSidebarOpen } = useWorkspace();
 
   return (
-    <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-background/90 px-4 backdrop-blur-sm lg:px-6">
+    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border bg-background/90 px-4 backdrop-blur-sm lg:px-6">
       <div className="flex min-w-0 items-center gap-2">
         <Button
           variant="ghost"
@@ -41,7 +41,7 @@ export function AppHeader() {
                   <span
                     className={
                       isLast
-                        ? "truncate font-medium text-foreground"
+                        ? "truncate font-semibold text-foreground"
                         : "truncate text-muted-foreground"
                     }
                   >
