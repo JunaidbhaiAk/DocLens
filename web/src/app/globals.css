@@ -177,6 +177,45 @@
   animation: highlight-swipe 400ms ease-out both;
 }
 
+/* "Found by DocLens" card: a static brand-gradient edge plus one light sweep when it appears.
+   Used on a single section only, so it reads as a signature, not decoration. */
+.doclens-signature {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--card), var(--card)) padding-box,
+    linear-gradient(
+        135deg,
+        var(--brand),
+        color-mix(in srgb, var(--brand) 30%, var(--highlight)) 35%,
+        var(--border) 70%
+      )
+      border-box;
+}
+
+.doclens-signature::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 35%,
+    color-mix(in srgb, var(--highlight) 55%, transparent) 50%,
+    transparent 65%
+  );
+  transform: translateX(-100%);
+  animation: doclens-sheen 1.4s ease-out 0.2s 1 forwards;
+}
+
+@keyframes doclens-sheen {
+  to {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+
 .react-pdf__Page__textContent:has(.doclens-pdf-highlight) {
   mix-blend-mode: multiply;
 }

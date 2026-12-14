@@ -6,7 +6,6 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { toast } from "sonner";
-import { SourcePanel } from "@/components/chat/SourcePanel";
 import { DocumentOverview } from "@/components/documents/DocumentOverview";
 import { StatusBadge } from "@/components/documents/StatusBadge";
 import { TextPreview } from "@/components/documents/TextPreview";
@@ -64,7 +63,6 @@ export default function DocumentDetailPage() {
   const [uploading, setUploading] = useState(false);
   const [generatingWatchOuts, setGeneratingWatchOuts] = useState(false);
   const [dismissedBannerId, setDismissedBannerId] = useState<string | null>(null);
-  const [selectedProof, setSelectedProof] = useState<CitationDto | null>(null);
   const [pdfModal, setPdfModal] = useState<{
     documentId: string;
     versionId: string;
@@ -172,9 +170,10 @@ export default function DocumentDetailPage() {
           variant="outline"
           disabled={hasPending || uploading}
           onClick={() => fileInputRef.current?.click()}
+          aria-label="Upload new version"
         >
           <Upload className="size-3.5" />
-          {uploading ? "Uploading…" : "New version"}
+          <span className="hidden sm:inline">{uploading ? "Uploading…" : "New version"}</span>
         </Button>
         <Button
           variant="brand"
@@ -183,7 +182,7 @@ export default function DocumentDetailPage() {
           onClick={() => void handleAskQuestion()}
         >
           <MessageSquarePlus className="size-3.5" />
-          Ask about this document
+          <span>Ask<span className="hidden sm:inline"> about this document</span></span>
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -239,7 +238,7 @@ export default function DocumentDetailPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-4xl space-y-4">
+      <div className="mx-auto max-w-6xl space-y-4">
         <Skeleton className="h-8 w-64" />
         <Skeleton className="h-40 rounded-lg" />
       </div>
@@ -309,21 +308,22 @@ export default function DocumentDetailPage() {
     }
   }
 
-  function handleSelectWatchOutQuote(
+  // A watch-out clause shown like a citation, so the side panel can render its page with the
+  // clause highlighted.
+  function watchOutCitation(
     quote: string,
     page: number | null,
     sectionPath: string | null,
-  ) {
-    if (!doc || !currentVersion) return;
-    setSelectedProof({
-      id: `watch-out-${currentVersion.id}-${page ?? 0}`,
+  ): CitationDto {
+    return {
+      id: `watch-out-${currentVersion?.id ?? ""}-${page ?? 0}`,
       marker: 1,
-      documentId: doc.id,
-      versionId: currentVersion.id,
+      documentId: doc?.id ?? null,
+      versionId: currentVersion?.id ?? null,
       chunkId: null,
-      documentTitle: doc.title,
-      mimeType: currentVersion.mimeType,
-      versionNumber: currentVersion.versionNumber,
+      documentTitle: doc?.title ?? null,
+      mimeType: currentVersion?.mimeType ?? null,
+      versionNumber: currentVersion?.versionNumber ?? null,
       pageStart: page,
       pageEnd: page,
       sectionPath,
@@ -331,11 +331,23 @@ export default function DocumentDetailPage() {
       supportingText: quote,
       sourceDeleted: false,
       sourceSuperseded: false,
-    });
+    };
+  }
+
+  function openFullPdf(cit: CitationDto) {
+    if (cit.documentId && cit.versionId) {
+      setPdfModal({
+        documentId: cit.documentId,
+        versionId: cit.versionId,
+        page: cit.pageStart ?? 1,
+        highlightText: cit.supportingText,
+        title: formatDisplayName(cit.documentTitle ?? "Document"),
+      });
+    }
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto max-w-6xl space-y-6">
       <input
         ref={fileInputRef}
         type="file"
@@ -371,8 +383,7 @@ export default function DocumentDetailPage() {
             <p className="text-xs tabular-nums text-muted-foreground">
               {formatFileExtension(currentVersion?.mimeType)}
               {currentVersion ? ` · v${currentVersion.versionNumber}` : ""}
-              {currentVersion?.pageCount ? ` · ${currentVersion.pageCount} pp` : ""} ·{" "}
-              {doc.citedMessageCount} {doc.citedMessageCount === 1 ? "citation" : "citations"}
+              {currentVersion?.pageCount ? ` · ${currentVersion.pageCount} pages` : ""}
               {watchOutCount > 0 ? (
                 <>
                   {" · "}
@@ -423,20 +434,25 @@ export default function DocumentDetailPage() {
         />
       ) : null}
 
-      <Tabs defaultValue="overview" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="overview" className="text-[13px]">
-            Overview
-          </TabsTrigger>
-          <TabsTrigger value="chats" className="text-[13px] tabular-nums">
-            Chats ({doc.conversations.length})
-          </TabsTrigger>
-          <TabsTrigger value="versions" className="text-[13px] tabular-nums">
-            Versions ({doc.versions.length})
-          </TabsTrigger>
-          <TabsTrigger value="preview" className="text-[13px]">
-            Preview
-          </TabsTrigger>
+      <Tabs defaultValue="overview" className="space-y-5">
+        <TabsList variant="line" className="h-auto w-full justify-start gap-5 border-b border-border p-0">
+          {[
+            { value: "overview", label: "Overview" },
+            { value: "chats", label: "Chats", count: doc.conversations.length },
+            { value: "versions", label: "Versions", count: doc.versions.length },
+            { value: "preview", label: "Preview" },
+          ].map((tab) => (
+            <TabsTrigger
+              key={tab.value}
+              value={tab.value}
+              className="flex-none rounded-none px-0.5 pb-2.5 pt-1 text-[13.5px] after:inset-x-0!"
+            >
+              {tab.label}
+              {tab.count !== undefined ? (
+                <span className="tabular-nums text-muted-foreground">{tab.count}</span>
+              ) : null}
+            </TabsTrigger>
+          ))}
         </TabsList>
 
         <TabsContent value="overview">
@@ -444,6 +460,20 @@ export default function DocumentDetailPage() {
             overview={overview}
             asking={asking}
             onAskQuestion={(q) => void handleAskQuestion(q)}
+            onAskOwn={() => void handleAskQuestion()}
+            details={[
+              { label: "Type", value: formatFileExtension(currentVersion?.mimeType) },
+              ...(currentVersion?.pageCount
+                ? [{ label: "Pages", value: String(currentVersion.pageCount) }]
+                : []),
+              ...(currentVersion
+                ? [{ label: "Version", value: `${currentVersion.versionNumber} (live)` }]
+                : []),
+              ...(currentVersion?.readyAt
+                ? [{ label: "Updated", value: formatRelativeDate(currentVersion.readyAt) }]
+                : []),
+              { label: "Cited in", value: `${doc.citedMessageCount} ${doc.citedMessageCount === 1 ? "answer" : "answers"}` },
+            ]}
             watchOutsSlot={
               <WatchOutsSection
                 watchOuts={watchOutsData}
@@ -452,13 +482,14 @@ export default function DocumentDetailPage() {
                 asking={asking}
                 onGenerate={() => void handleGenerateWatchOuts()}
                 onAskQuestion={(q) => void handleAskQuestion(q)}
-                onSelectQuote={handleSelectWatchOutQuote}
+                toCitation={watchOutCitation}
+                onOpenPdf={openFullPdf}
               />
             }
           />
         </TabsContent>
 
-        <TabsContent value="chats" className="space-y-3">
+        <TabsContent value="chats" className="max-w-3xl space-y-3">
           {doc.conversations.length === 0 ? (
             <EmptyState
               title="No chats yet"
@@ -491,7 +522,7 @@ export default function DocumentDetailPage() {
           )}
         </TabsContent>
 
-        <TabsContent value="versions">
+        <TabsContent value="versions" className="max-w-3xl">
           <VersionList
             documentId={doc.id}
             currentVersionId={doc.currentVersionId}
@@ -550,24 +581,6 @@ export default function DocumentDetailPage() {
           ) : null}
         </TabsContent>
       </Tabs>
-
-      <SourcePanel
-        citation={selectedProof}
-        titleLabel="Watch-out source"
-        showInlinePdf
-        onClose={() => setSelectedProof(null)}
-        onOpenPdf={(cit) => {
-          if (cit.documentId && cit.versionId) {
-            setPdfModal({
-              documentId: cit.documentId,
-              versionId: cit.versionId,
-              page: cit.pageStart ?? 1,
-              highlightText: cit.supportingText,
-              title: formatDisplayName(cit.documentTitle ?? "Document"),
-            });
-          }
-        }}
-      />
 
       <Dialog open={pdfModal !== null} onOpenChange={(open) => !open && setPdfModal(null)}>
         <DialogContent className="max-w-4xl">
