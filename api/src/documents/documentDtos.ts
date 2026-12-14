@@ -20,6 +20,15 @@ export const documentSelect = {
       errorCode: true,
       errorMessage: true,
       createdAt: true,
+      changeSummaryTo: {
+        select: {
+          id: true,
+          status: true,
+          totalChanges: true,
+          mostlyChanged: true,
+          createdAt: true,
+        },
+      },
     },
   },
   versions: {
@@ -36,6 +45,15 @@ export const documentSelect = {
       errorCode: true,
       errorMessage: true,
       createdAt: true,
+      changeSummaryTo: {
+        select: {
+          id: true,
+          status: true,
+          totalChanges: true,
+          mostlyChanged: true,
+          createdAt: true,
+        },
+      },
     },
   },
   _count: {
@@ -44,6 +62,14 @@ export const documentSelect = {
 } satisfies Prisma.DocumentSelect;
 
 export type DocumentRow = Prisma.DocumentGetPayload<{ select: typeof documentSelect }>;
+
+export interface VersionChangeMetaDto {
+  id: string;
+  status: "READY" | "UNAVAILABLE";
+  totalChanges: number;
+  mostlyChanged: boolean;
+  createdAt: Date;
+}
 
 export interface VersionSummaryDto {
   id: string;
@@ -56,6 +82,7 @@ export interface VersionSummaryDto {
   errorCode: string | null;
   errorMessage: string | null;
   createdAt: Date;
+  changeSummary: VersionChangeMetaDto | null;
 }
 
 export interface DocumentListDto {
@@ -86,8 +113,36 @@ function extractSuggestedQuestions(overview: Prisma.JsonValue | null | undefined
   return [];
 }
 
+function mapChangeMeta(
+  row: { id: string; status: string; totalChanges: number; mostlyChanged: boolean; createdAt: Date } | null | undefined,
+): VersionChangeMetaDto | null {
+  if (!row) return null;
+  return {
+    id: row.id,
+    status: row.status === "UNAVAILABLE" ? "UNAVAILABLE" : "READY",
+    totalChanges: row.totalChanges,
+    mostlyChanged: row.mostlyChanged,
+    createdAt: row.createdAt,
+  };
+}
+
 export function toDocumentListDto(row: DocumentRow, citedMessageCount: number): DocumentListDto {
-  const latestVersion = row.versions[0] ?? null;
+  const latestRaw = row.versions[0] ?? null;
+  const latestVersion: VersionSummaryDto | null = latestRaw
+    ? {
+        id: latestRaw.id,
+        versionNumber: latestRaw.versionNumber,
+        status: latestRaw.status,
+        stage: latestRaw.stage,
+        mimeType: latestRaw.mimeType,
+        pageCount: latestRaw.pageCount,
+        readyAt: latestRaw.readyAt,
+        errorCode: latestRaw.errorCode,
+        errorMessage: latestRaw.errorMessage,
+        createdAt: latestRaw.createdAt,
+        changeSummary: mapChangeMeta(latestRaw.changeSummaryTo),
+      }
+    : null;
   const isPending =
     latestVersion !== null &&
     (latestVersion.status === "QUEUED" || latestVersion.status === "PROCESSING");
@@ -104,6 +159,7 @@ export function toDocumentListDto(row: DocumentRow, citedMessageCount: number): 
         errorCode: row.currentVersion.errorCode,
         errorMessage: row.currentVersion.errorMessage,
         createdAt: row.currentVersion.createdAt,
+        changeSummary: mapChangeMeta(row.currentVersion.changeSummaryTo),
       }
     : null;
 

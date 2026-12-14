@@ -337,6 +337,52 @@ async function run() {
     );
     await waitForAllReady(client, initialFiles.length, handbookDocId);
 
+    const handbookDetail = await client.json<{
+      currentVersionId: string | null;
+    }>(`/api/documents/${handbookDocId}`);
+
+    let f1SummarySection: string[] = [];
+    if (handbookDetail.currentVersionId) {
+      const f1Data = await client.json<{
+        summary: {
+          status: string;
+          totalChanges: number;
+          mostlyChanged: boolean;
+          changes: Array<{
+            kind: string;
+            title: string;
+            numberOld: string | null;
+            numberNew: string | null;
+          }>;
+        };
+        answersAffected: {
+          changed: Array<{ messageId: string }>;
+          unchanged: Array<{ messageId: string }>;
+        };
+      }>(`/api/documents/${handbookDocId}/versions/${handbookDetail.currentVersionId}/changes`);
+
+      const numberChanges = f1Data.summary.changes.filter((c) => c.kind === "NUMBERS");
+      const summaryText = JSON.stringify(f1Data.summary.changes);
+      const caught20 = summaryText.includes("20");
+      const caught1500 = summaryText.includes("1,500") || summaryText.includes("1500");
+      const caught90 = summaryText.includes("90");
+      const numbersScore = [caught20, caught1500, caught90].filter(Boolean).length;
+
+      f1SummarySection = [
+        "",
+        "## F1 What Changed (v1 → v2 Swap)",
+        "",
+        `- **Summary Status:** ${f1Data.summary.status} (${f1Data.summary.totalChanges} total change(s), ${numberChanges.length} number change(s))`,
+        `- **Expected v2 Number Changes Caught:** ${numbersScore}/3 (Annual Leave 20: ${caught20}, Stipend $1,500: ${caught1500}, Meals $90: ${caught90})`,
+        `- **Pre-swap Answers Affected:** ${f1Data.answersAffected.changed.length} passage changed, ${f1Data.answersAffected.unchanged.length} passage unchanged`,
+        "",
+        ...f1Data.summary.changes.map(
+          (c) =>
+            `- [${c.kind}] ${c.title}${c.numberOld && c.numberNew ? ` (${c.numberOld} → ${c.numberNew})` : ""}`,
+        ),
+      ];
+    }
+
     for (const q of postSwap) {
       console.log(`[Q${q.id}] ${q.category}: ${q.question}`);
       const res = await askQuestion(client, q.question);
@@ -394,6 +440,7 @@ async function run() {
       `| Citation correctness | ${citationCorrectness.toFixed(1)}% | ${answerQuestions.filter((r) => r.citationCorrect).length}/${answerQuestions.length} |`,
       `| F2 False alarm rate | ${falseAlarmRate.toFixed(1)}% | ${falseAlarmRows.length}/${correctAnswerRows.length} |`,
       `| F2 Supporting text coverage | ${supportingCoverage.toFixed(1)}% | ${totalSupportingCitations}/${totalAnswerCitations} |`,
+      ...f1SummarySection,
       "",
       "## Per-Question Breakdown",
       "",

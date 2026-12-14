@@ -70,7 +70,7 @@ chatRouter.post(
   asyncHandler(async (req, res) => {
     const userId = getAuthUserId(req);
     const { id } = conversationIdParamsSchema.parse(req.params);
-    const { question } = parseAskQuestionBody(req.body);
+    const { question, reaskMessageId } = parseAskQuestionBody(req.body);
 
     // Verify ownership before switching response into SSE mode.
     await chatService.getOwnedConversation(userId, id);
@@ -103,6 +103,7 @@ chatRouter.post(
         question,
         emit,
         abortController.signal,
+        reaskMessageId,
       );
     } finally {
       res.off("close", onClose);

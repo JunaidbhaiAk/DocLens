@@ -104,7 +104,7 @@ export default function ChatDetailPage() {
   }, [loadMessages]);
 
   const sendQuestion = useCallback(
-    async (question: string) => {
+    async (question: string, reaskMessageId?: string) => {
       setError(null);
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -116,6 +116,8 @@ export default function ChatDetailPage() {
         status: "COMPLETE",
         notice: null,
         verification: null,
+        reaskedFromMessageId: null,
+        outdatedInfo: null,
         createdAt: new Date().toISOString(),
         citations: [],
       };
@@ -140,12 +142,17 @@ export default function ChatDetailPage() {
                 status: payload.status,
                 notice: payload.notice ?? null,
                 verification: payload.verification ?? null,
+                reaskedFromMessageId: payload.reaskedFromMessageId ?? null,
+                outdatedInfo: payload.outdatedInfo ?? null,
                 createdAt: new Date().toISOString(),
                 citations: payload.citations,
               };
               setMessages((prev) => [...prev, finalMessage]);
               if (payload.citations[0]) {
                 setSelectedCitation(payload.citations[0]);
+              }
+              if (reaskMessageId) {
+                void loadMessages();
               }
               void refreshTree();
             },
@@ -157,6 +164,7 @@ export default function ChatDetailPage() {
             },
           },
           controller.signal,
+          reaskMessageId,
         );
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
@@ -328,7 +336,7 @@ export default function ChatDetailPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-[660px] space-y-4 py-8">
+      <div className="mx-auto max-w-[700px] space-y-4 py-8">
         <Skeleton className="h-6 w-64" />
         <Skeleton className="h-28 w-full rounded-[14px]" />
       </div>
@@ -339,7 +347,7 @@ export default function ChatDetailPage() {
     <div className="-mx-4 -my-6 flex h-[calc(100vh-3.5rem)] overflow-hidden lg:-mx-8">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {error ? (
-          <div className="mx-auto w-full max-w-[660px] px-4 pt-3">
+          <div className="mx-auto w-full max-w-[700px] px-4 pt-3">
             <ErrorBanner message={error} onRetry={() => void loadMessages()} />
           </div>
         ) : null}
@@ -358,6 +366,7 @@ export default function ChatDetailPage() {
           onSelectCitation={handleSelectCitation}
           onCloseInlinePreview={() => setSelectedCitation(null)}
           onOpenPdf={openPdfDialog}
+          onReask={(msgId, q) => void sendQuestion(q, msgId)}
           suggestedQuestions={suggestedQuestions}
           onPickQuestion={(q) => void sendQuestion(q)}
           onRetryQuestion={(q) => void sendQuestion(q)}

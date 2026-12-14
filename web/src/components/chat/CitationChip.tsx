@@ -27,17 +27,17 @@ export function CitationChip({ marker, citation, active, onSelect }: CitationChi
   return (
     <Tooltip>
       <TooltipTrigger asChild>
+        {/* Footnote-style superscript number, like a citation in a printed document. */}
         <button
           type="button"
           onClick={() => onSelect(citation)}
+          aria-label={`Source ${marker}: ${tooltipText}`}
           className={cn(
-            "mx-0.5 inline-flex items-center rounded-[4px] px-1.5 py-0.5 font-sans text-xs font-semibold leading-none transition-all duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-            active
-              ? "bg-brand-strong text-white"
-              : "bg-highlight text-foreground hover:shadow-[inset_0_-2px_0_var(--brand)]",
+            "relative -top-[0.5em] ml-px rounded-[3px] px-[2px] font-sans text-[0.68em] font-semibold leading-none tabular-nums transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            active ? "bg-brand-strong text-white" : "text-brand-strong hover:bg-highlight",
           )}
         >
-          [{marker}]
+          {marker}
         </button>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-xs text-xs">

@@ -16,6 +16,7 @@ import { Children, cloneElement, isValidElement, useMemo, useState, type ReactNo
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CitationChip } from "@/components/chat/CitationChip";
+import { AnswerComparePanel, OutdatedBanner } from "@/components/chat/AnswerCompare";
 import { Button } from "@/components/ui/button";
 import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -24,11 +25,14 @@ import type { CitationDto, FlaggedNumberItem, MessageDto, VerificationSummary } 
 
 interface AssistantMessageProps {
   message: MessageDto;
+  earlierMessage?: MessageDto | null;
   activeCitationId: string | null;
   onSelectCitation: (citation: CitationDto) => void;
   inlinePreviewCitation?: CitationDto | null;
   onCloseInlinePreview?: () => void;
   onOpenPdf?: (citation: CitationDto) => void;
+  onReask?: () => void;
+  reasking?: boolean;
   onRetry?: () => void;
 }
 
@@ -288,15 +292,19 @@ function MobileInlinePreview({
 
 export function AssistantMessage({
   message,
+  earlierMessage = null,
   activeCitationId,
   onSelectCitation,
   inlinePreviewCitation = null,
   onCloseInlinePreview,
   onOpenPdf,
+  onReask,
+  reasking = false,
   onRetry,
 }: AssistantMessageProps) {
   const [copied, setCopied] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
 
   const citationByMarker = useMemo(() => {
     const map = new Map<number, CitationDto>();
@@ -316,10 +324,6 @@ export function AssistantMessage({
     return map;
   }, [message.verification]);
 
-  const distinctDocCount = new Set(
-    message.citations.map((c) => c.documentId ?? c.documentTitle ?? c.id),
-  ).size;
-
   const wrap = (children: ReactNode) =>
     injectCitationsAndFlags(
       children,
@@ -329,8 +333,9 @@ export function AssistantMessage({
       unambiguousByRaw,
     );
 
+  // Footnote numbers hug the preceding word ("year¹"), so drop the space the model puts before [n].
   const displayContent = useMemo(
-    () => dedupeAdjacentCitations(message.content),
+    () => dedupeAdjacentCitations(message.content).replace(/[ \t]+(\[\d+\])/g, "$1"),
     [message.content],
   );
 
@@ -344,37 +349,31 @@ export function AssistantMessage({
     }
   }
 
+  // Quiet, text-first states: no cards or badges, just the reply and a muted hint.
   if (message.status === "REDACTED") {
-    return (
-      <div className="rounded-[10px] border border-border bg-muted/60 px-4 py-3 text-[13px] italic text-muted-foreground">
-        {message.content}
-      </div>
-    );
+    return <p className="text-[15px] italic text-muted-foreground">{message.content}</p>;
   }
 
   if (message.status === "ERROR") {
     return (
-      <div
-        role="alert"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-destructive/30 bg-destructive/10 px-4 py-3 text-[13px] text-destructive"
-      >
-        <span className="flex items-center gap-2">
-          <AlertCircle className="size-4 shrink-0" />
-          <span>{message.content}</span>
+      <p role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[15px] text-destructive">
+        <span className="inline-flex items-center gap-1.5">
+          <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+          {message.content}
         </span>
         {onRetry ? (
-          <Button type="button" size="sm" variant="outline" onClick={onRetry}>
-            <RotateCcw className="size-3.5" />
+          <button type="button" onClick={onRetry} className={textLinkClass}>
+            <RotateCcw className="size-3.5" aria-hidden="true" />
             Retry
-          </Button>
+          </button>
         ) : null}
-      </div>
+      </p>
     );
   }
 
   if (message.status === "NOT_FOUND") {
     return (
-      <div className="space-y-1.5 rounded-[10px] border border-border border-l-[3px] border-l-highlight bg-card px-4 py-3">
+      <div className="space-y-1">
         <p className="font-serif text-[17px] leading-[1.7] text-foreground">{message.content}</p>
         <p className="text-xs text-muted-foreground">
           Try widening the scope or checking another folder.
@@ -389,12 +388,24 @@ export function AssistantMessage({
     verification && (verification.unverifiedCount > 0 || verification.badCalculations > 0),
   );
   const badgeText = verification ? formatVerificationLabel(verification) : "";
+  const reaskedVersions = message.citations
+    .map((c) => c.versionNumber)
+    .filter((v): v is number => v !== null);
+  const reaskedVersion =
+    reaskedVersions.length > 0
+      ? Math.max(...reaskedVersions)
+      : (earlierMessage?.outdatedInfo?.newVersionNumber ?? null);
+  const earlierVersion = earlierMessage?.outdatedInfo?.oldVersionNumber ?? null;
+
+  const outdated = message.outdatedInfo;
+  const outdatedPending = Boolean(outdated && outdated.reaskedVersionNumber === null);
+  const footerSources = uniqueByPage(message.citations);
 
   return (
-    <div className="min-w-0 space-y-2.5">
-      {message.notice ? (
-        <p className="rounded-[10px] border border-border bg-muted/60 px-3 py-1.5 text-xs text-muted-foreground">
-          {message.notice}
+    <div className="min-w-0 space-y-2">
+      {message.reaskedFromMessageId ? (
+        <p className="text-xs font-medium text-verified">
+          {reaskedVersion ? `Updated for version ${reaskedVersion}` : "Updated for the latest version"}
         </p>
       ) : null}
 
@@ -420,85 +431,105 @@ export function AssistantMessage({
         </ReactMarkdown>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 font-sans text-xs tabular-nums text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-2">
-          {message.citations.length > 0 ? (
-            <span>
-              {message.citations.length}{" "}
-              {message.citations.length === 1 ? "passage" : "passages"} · {distinctDocCount}{" "}
-              {distinctDocCount === 1 ? "doc" : "docs"}
-            </span>
-          ) : null}
+      {compareOpen && earlierMessage ? (
+        <AnswerComparePanel
+          earlier={earlierMessage}
+          newer={message}
+          olderVersion={earlierVersion}
+          newerVersion={reaskedVersion}
+        />
+      ) : null}
 
-          {hasVerification && !hasFlags ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-verified-soft px-2.5 py-0.5 text-xs font-medium text-verified">
-              <Check className="size-3 shrink-0" aria-hidden="true" />
-              <span>{badgeText}</span>
-            </span>
-          ) : null}
+      {outdated && outdatedPending ? (
+        <OutdatedBanner info={outdated} busy={reasking} onReask={onReask} />
+      ) : null}
+      {outdated && !outdatedPending ? (
+        <p className="text-xs text-muted-foreground">
+          There&apos;s an updated answer for version {outdated.reaskedVersionNumber} below.
+        </p>
+      ) : null}
+      {message.notice ? <p className="text-xs text-muted-foreground">{message.notice}</p> : null}
 
-          {hasVerification && hasFlags ? (
-            <button
-              type="button"
-              aria-expanded={detailsOpen}
-              onClick={() => setDetailsOpen((o) => !o)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-warn-soft px-2.5 py-0.5 text-xs font-medium text-warn transition-colors duration-[120ms] hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-              <span>{badgeText}</span>
-              <ChevronDown
-                className={`size-3 shrink-0 transition-transform duration-[120ms] ${detailsOpen ? "rotate-180" : ""}`}
-                aria-hidden="true"
-              />
-            </button>
-          ) : null}
-        </div>
+      {/* One quiet line of plain-text metadata instead of pills. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 font-sans text-xs text-muted-foreground">
+        {footerSources.length > 0 ? (
+          <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2">
+            <span>Source</span>
+            {footerSources.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => onSelectCitation(c)}
+                className="max-w-[220px] truncate text-foreground/80 underline decoration-border underline-offset-2 hover:text-foreground hover:decoration-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {formatDisplayName(c.documentTitle ?? "Document")}
+                {c.pageStart !== null ? `, p.${c.pageStart}` : ""}
+              </button>
+            ))}
+          </span>
+        ) : null}
 
-        <button
-          type="button"
-          onClick={() => void handleCopy()}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors duration-[120ms] hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-          <span>{copied ? "Copied" : "Copy"}</span>
+        {hasVerification && !hasFlags ? (
+          <span className="inline-flex items-center gap-1 text-verified">
+            <Check className="size-3 shrink-0" aria-hidden="true" />
+            {badgeText}
+          </span>
+        ) : null}
+
+        {hasVerification && hasFlags ? (
+          <button
+            type="button"
+            aria-expanded={detailsOpen}
+            onClick={() => setDetailsOpen((o) => !o)}
+            className="inline-flex items-center gap-1 font-medium text-warn hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+            {badgeText}
+            <ChevronDown
+              className={`size-3 shrink-0 transition-transform duration-[120ms] ${detailsOpen ? "rotate-180" : ""}`}
+              aria-hidden="true"
+            />
+          </button>
+        ) : null}
+
+        {message.reaskedFromMessageId && earlierMessage ? (
+          <button type="button" onClick={() => setCompareOpen((v) => !v)} className={textLinkClass}>
+            {compareOpen ? "Hide comparison" : "Compare with earlier answer"}
+          </button>
+        ) : null}
+
+        <button type="button" onClick={() => void handleCopy()} className={`ml-auto ${textLinkClass}`}>
+          {copied ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
+          {copied ? "Copied" : "Copy"}
         </button>
       </div>
 
       {detailsOpen && verification && verification.items.length > 0 ? (
-        <div className="overflow-hidden rounded-[10px] border border-warn/30 bg-warn-soft/50 font-sans">
-          <div className="divide-y divide-warn/20">
-            {verification.items.map((item, idx) => {
-              const firstMarker = item.citationMarkers[0];
-              const targetCit =
-                firstMarker !== undefined ? citationByMarker.get(firstMarker) : undefined;
-              return (
-                <div
-                  key={`${item.raw}-${idx}`}
-                  className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
-                >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-warn-soft px-1.5 py-0.5 font-mono font-medium text-warn">
-                        {item.raw}
-                      </span>
-                      <span className="font-medium text-foreground">{item.reason}</span>
-                    </div>
-                    <p className="truncate text-muted-foreground">{item.excerpt}</p>
-                  </div>
+        <ul className="space-y-1.5 border-l-2 border-warn/50 pl-3 font-sans text-xs">
+          {verification.items.map((item, idx) => {
+            const firstMarker = item.citationMarkers[0];
+            const targetCit =
+              firstMarker !== undefined ? citationByMarker.get(firstMarker) : undefined;
+            return (
+              <li key={`${item.raw}-${idx}`} className="space-y-0.5">
+                <p>
+                  <span className="font-semibold text-warn">{item.raw}</span>
+                  <span className="text-foreground">{` ${item.reason}`}</span>
                   {targetCit ? (
                     <button
                       type="button"
                       onClick={() => onSelectCitation(targetCit)}
-                      className="shrink-0 font-medium text-brand-strong transition-colors duration-[120ms] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="ml-2 text-brand-strong hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      Source [{targetCit.marker}]
+                      Show source
                     </button>
                   ) : null}
-                </div>
-              );
-            })}
-          </div>
-        </div>
+                </p>
+                <p className="truncate text-muted-foreground">{item.excerpt}</p>
+              </li>
+            );
+          })}
+        </ul>
       ) : null}
 
       {inlinePreviewCitation ? (
@@ -510,4 +541,19 @@ export function AssistantMessage({
       ) : null}
     </div>
   );
+}
+
+const textLinkClass =
+  "inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+// One footer link per cited page; repeated markers to the same page add nothing for the reader.
+function uniqueByPage(citations: CitationDto[]): CitationDto[] {
+  const seen = new Set<string>();
+  return citations.filter((c) => {
+    if (c.sourceDeleted) return false;
+    const key = `${c.documentId ?? c.documentTitle}|${c.versionId}|${c.pageStart}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }

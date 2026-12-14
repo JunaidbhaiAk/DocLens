@@ -388,7 +388,17 @@ function SidebarContent({
                       )}
                     >
                       <MessageSquare className="size-3.5 shrink-0 opacity-75" />
-                      <span className="truncate">{conv.title ?? "Untitled question"}</span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {conv.title ?? "Untitled question"}
+                      </span>
+                      {conv.hasOutdatedAnswers ? (
+                        <span
+                          role="img"
+                          aria-label="Has outdated answers"
+                          title="Has outdated answers"
+                          className="size-2 shrink-0 rounded-full bg-warn"
+                        />
+                      ) : null}
                     </Link>
                   );
                 })}

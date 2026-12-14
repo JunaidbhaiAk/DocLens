@@ -23,6 +23,9 @@ vi.mock("../src/lib/llm.js", () => ({
     onToken(ans);
     return ans;
   }),
+  summarizeVersionChanges: vi.fn(async (diffs: Array<{ id: string; fallbackTitle: string }>) =>
+    diffs.map((d) => ({ id: d.id, title: d.fallbackTitle })),
+  ),
 }));
 
 import { app } from "../src/app.js";

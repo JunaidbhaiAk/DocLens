@@ -6,6 +6,7 @@ import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { resolveStoragePath } from "../lib/storage.js";
 import { chunkDocument, type ChunkOutput } from "./chunker.js";
+import { buildAndSaveVersionChangeSummary, prepareVersionDiff } from "./changeSummary.js";
 import { generateDocumentOverview } from "./overview.js";
 import { parseDocx } from "./parseDocx.js";
 import { parsePdf } from "./parsePdf.js";
@@ -169,7 +170,18 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
     });
 
     const overview = await generateDocumentOverview(version.document.title, parsed.pages);
+    const preparedDiff = await prepareVersionDiff({
+      fromVersionId: version.document.currentVersionId,
+      toVersionId: versionId,
+      documentId: version.documentId,
+      userId: version.userId,
+      newChunks: chunks,
+    });
+    if (preparedDiff) {
+      await buildAndSaveVersionChangeSummary(preparedDiff).catch(() => undefined);
+    }
 
+    await ensureVersionAlive(versionId);
     await prisma.$transaction(async (tx) => {
       const fresh = await tx.documentVersion.findUnique({
         where: { id: versionId },

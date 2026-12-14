@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, MessageSquarePlus, MoreHorizontal, Upload } from "lucide-react";
+import { Download, MessageSquarePlus, MoreHorizontal, Sparkles, Upload, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -46,6 +46,16 @@ export default function DocumentDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [dismissedBannerId, setDismissedBannerId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(`doclens-dismiss-changes-${params.id}`);
+      if (saved) setDismissedBannerId(saved);
+    } catch {
+      // Ignore storage error
+    }
+  }, [params.id]);
 
   const loadDetail = useCallback(async () => {
     try {
@@ -236,6 +246,28 @@ export default function DocumentDetailPage() {
     mimeType.includes("markdown") || mimeType.startsWith("text/");
   const displayTitle = formatDisplayName(doc.title);
 
+  const changeMeta = currentVersion?.changeSummary ?? null;
+  const isWithin7Days = Boolean(
+    currentVersion?.readyAt &&
+      Date.now() - new Date(currentVersion.readyAt).getTime() <= 7 * 24 * 60 * 60 * 1000,
+  );
+  const showNewVersionBanner = Boolean(
+    currentVersion &&
+      currentVersion.versionNumber >= 2 &&
+      changeMeta &&
+      isWithin7Days &&
+      dismissedBannerId !== currentVersion.id,
+  );
+
+  function dismissBanner(versionId: string) {
+    setDismissedBannerId(versionId);
+    try {
+      window.localStorage.setItem(`doclens-dismiss-changes-${doc?.id}`, versionId);
+    } catch {
+      // Ignore
+    }
+  }
+
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <input
@@ -279,6 +311,36 @@ export default function DocumentDetailPage() {
           </div>
         </div>
       </div>
+
+      {showNewVersionBanner && currentVersion && changeMeta ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border border-l-[3px] border-l-brand bg-highlight/50 px-4 py-2.5 text-[13px]">
+          <div className="flex items-center gap-2 text-foreground">
+            <Sparkles className="size-4 shrink-0 text-brand-strong" aria-hidden="true" />
+            <span>
+              Version {currentVersion.versionNumber} is live.{" "}
+              {changeMeta.status === "READY"
+                ? changeMeta.totalChanges === 0
+                  ? "No wording changes."
+                  : `${changeMeta.totalChanges} ${changeMeta.totalChanges === 1 ? "change" : "changes"} found.`
+                : "Change summary unavailable."}
+            </span>
+            <Link
+              href={`/documents/${doc.id}/versions/${currentVersion.id}/changes`}
+              className="font-semibold text-brand-strong hover:underline"
+            >
+              See changes
+            </Link>
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss version banner"
+            onClick={() => dismissBanner(currentVersion.id)}
+            className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
 
       {failedWhileLive && currentVersion && latestVersion ? (
         <ErrorBanner

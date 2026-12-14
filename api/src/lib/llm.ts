@@ -228,6 +228,77 @@ export async function rewriteQuery(
   }
 }
 
+const changeTitleSchema = z.object({
+  id: z.string().trim().min(1),
+  title: z.string().trim().min(1).max(120),
+  numberLabel: z.string().trim().max(80).nullable().optional(),
+});
+
+const changeTitlesArraySchema = z.array(changeTitleSchema);
+
+export interface SummarizeChangeInput {
+  id: string;
+  kind: "NUMBERS" | "CHANGED" | "ADDED" | "REMOVED";
+  fallbackTitle: string;
+  sectionPath: string | null;
+  oldQuote: string | null;
+  newQuote: string | null;
+  numberLabel: string | null;
+  numberOld: string | null;
+  numberNew: string | null;
+}
+
+export type SummarizedChangeTitle = z.infer<typeof changeTitleSchema>;
+
+export async function summarizeVersionChanges(
+  diffs: SummarizeChangeInput[],
+): Promise<SummarizedChangeTitle[]> {
+  if (diffs.length === 0) {
+    return [];
+  }
+  const ai = getClient();
+  const payload = diffs.map((d) => ({
+    id: d.id,
+    kind: d.kind,
+    section: d.sectionPath ?? "None",
+    old: d.oldQuote ? d.oldQuote.slice(0, 300) : null,
+    new: d.newQuote ? d.newQuote.slice(0, 300) : null,
+    numberOld: d.numberOld,
+    numberNew: d.numberNew,
+  }));
+  const safeJson = JSON.stringify(payload).replace(/<\/changes>/gi, "<\\/changes>");
+  const prompt = `${PROMPTS.summarizeVersionChanges}\n\n<changes>\n${safeJson}\n</changes>`;
+
+  for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
+    const response = await withProviderRetry(() =>
+      ai.models.generateContent({
+        model: env.LLM_MODEL_FAST,
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          abortSignal: AbortSignal.timeout(OVERVIEW_TIMEOUT_MS),
+        },
+      }),
+    );
+
+    const raw = response.text?.trim();
+    if (!raw) {
+      continue;
+    }
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      const validated = changeTitlesArraySchema.safeParse(parsed);
+      if (validated.success) {
+        return validated.data;
+      }
+    } catch {
+      // Retry malformed JSON once; if still unparseable, fall back cleanly to deterministic titles.
+    }
+  }
+
+  return [];
+}
+
 export async function streamAnswer(params: {
   sourcesBlock: string;
   history: ChatTurn[];

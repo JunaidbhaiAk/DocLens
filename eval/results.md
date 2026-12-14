@@ -1,6 +1,6 @@
 # DocLens Evaluation Results
 
-- **Date:** 2026-12-14T07:02:47.158Z
+- **Date:** 2026-12-14T10:06:10.333Z
 - **Target:** `http://localhost:3000`
 - **Total Questions:** 26 (20 answerable, 6 unanswerable/injection)
 
@@ -14,6 +14,16 @@
 | Citation correctness | 100.0% | 20/20 |
 | F2 False alarm rate | 0.0% | 0/20 |
 | F2 Supporting text coverage | 100.0% | 27/27 |
+
+## F1 What Changed (v1 → v2 Swap)
+
+- **Summary Status:** READY (3 total change(s), 3 number change(s))
+- **Expected v2 Number Changes Caught:** 3/3 (Annual Leave 20: true, Stipend $1,500: true, Meals $90: true)
+- **Pre-swap Answers Affected:** 5 passage changed, 5 passage unchanged
+
+- [NUMBERS] Annual leave increased to twenty days (15 days → 20 days)
+- [NUMBERS] Home office equipment stipend increased ($1,200 → $1,500)
+- [NUMBERS] Daily meal allowance limit increased ($75 → $90)
 
 ## Per-Question Breakdown
 

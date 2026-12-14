@@ -33,6 +33,9 @@ vi.mock("../src/lib/embeddings.js", async () => {
 vi.mock("../src/lib/llm.js", () => ({
   generateOverview: mockGenerateOverview,
   transcribePage: mockTranscribePage,
+  summarizeVersionChanges: vi.fn(async (diffs: Array<{ id: string; fallbackTitle: string }>) =>
+    diffs.map((d) => ({ id: d.id, title: d.fallbackTitle })),
+  ),
 }));
 
 import { app } from "../src/app.js";

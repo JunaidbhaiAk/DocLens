@@ -5,7 +5,6 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { CitationChip } from "@/components/chat/CitationChip";
 import { Button } from "@/components/ui/button";
 import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
 import {
@@ -154,6 +153,31 @@ export function SourceDetail({
   );
 }
 
+function sourceKey(c: CitationDto): string {
+  return [c.documentId ?? c.documentTitle, c.versionId, c.pageStart, c.supportingText ?? c.quote].join("|");
+}
+
+function sourceLabel(c: CitationDto): string {
+  const title = formatDisplayName(c.documentTitle ?? "Document");
+  return c.pageStart !== null ? `${title} p.${c.pageStart}` : title;
+}
+
+// First few words of the supporting sentence, used only to tell apart chips on the same page.
+function snippet(c: CitationDto): string {
+  const words = (c.supportingText ?? c.quote ?? "").replace(/[#*_|`>]/g, " ").trim().split(/\s+/);
+  return words.length > 4 ? `${words.slice(0, 4).join(" ")}…` : words.join(" ");
+}
+
+function uniqueSources(citations: CitationDto[]): CitationDto[] {
+  const seen = new Set<string>();
+  return citations.filter((c) => {
+    const key = sourceKey(c);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function DesktopProofPane({
   allCitations,
   activeCitation,
@@ -165,24 +189,50 @@ export function DesktopProofPane({
   onSelectCitation: (citation: CitationDto) => void;
   onOpenPdf: (citation: CitationDto) => void;
 }) {
+  // Every answer numbers its sources from [1], so markers repeat across a chat. Label pane chips by
+  // document and page instead, and merge citations that point at the same passage.
+  const sources = uniqueSources(allCitations);
+  const activeKey = activeCitation ? sourceKey(activeCitation) : null;
+  const labelCounts = new Map<string, number>();
+  for (const c of sources) labelCounts.set(sourceLabel(c), (labelCounts.get(sourceLabel(c)) ?? 0) + 1);
+
   return (
     <aside
       aria-label="Source proof pane"
-      className="hidden h-full w-[420px] shrink-0 flex-col border-l border-border bg-sidebar xl:flex 2xl:w-[460px]"
+      className="hidden h-full w-[clamp(440px,40vw,680px)] shrink-0 flex-col border-l border-border bg-sidebar xl:flex"
     >
       <div className="border-b border-border px-4 py-3">
         <p className="text-[12.5px] font-semibold text-muted-foreground">Sources in this chat</p>
-        {allCitations.length > 0 ? (
+        {sources.length > 0 ? (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            {allCitations.map((cit) => (
-              <CitationChip
-                key={cit.id}
-                marker={cit.marker}
-                citation={cit}
-                active={activeCitation?.id === cit.id}
-                onSelect={onSelectCitation}
-              />
-            ))}
+            {sources.map((cit) => {
+              const active = sourceKey(cit) === activeKey;
+              return (
+                <button
+                  key={cit.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onSelectCitation(cit)}
+                  className={`inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    active
+                      ? "bg-brand-strong text-white"
+                      : "bg-highlight text-foreground hover:shadow-[inset_0_-2px_0_var(--brand)]"
+                  }`}
+                >
+                  <span className="max-w-[260px] truncate">
+                    {sourceLabel(cit)}
+                    {(labelCounts.get(sourceLabel(cit)) ?? 0) > 1 ? (
+                      <span className={active ? "text-white/80" : "text-muted-foreground"}>
+                        {` · ${snippet(cit)}`}
+                      </span>
+                    ) : null}
+                  </span>
+                  {cit.sourceSuperseded && cit.versionNumber !== null ? (
+                    <span className={active ? "text-white/80" : "text-warn"}>v{cit.versionNumber}</span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
         ) : null}
       </div>

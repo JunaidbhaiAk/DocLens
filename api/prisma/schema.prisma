@@ -43,8 +43,9 @@ model User {
   documents        Document[]
   documentVersions DocumentVersion[]
   chunks           Chunk[]
-  conversations    Conversation[]
-  messages         Message[]
+  conversations         Conversation[]
+  messages              Message[]
+  versionChangeSummaries VersionChangeSummary[]
 }
 
 model Session {
@@ -86,9 +87,10 @@ model Document {
   user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   folder           Folder?           @relation(fields: [folderId], references: [id], onDelete: SetNull)
   currentVersion   DocumentVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
-  versions         DocumentVersion[] @relation("DocumentVersions")
+  versions         DocumentVersion[]      @relation("DocumentVersions")
   chunks           Chunk[]
   citations        MessageCitation[]
+  changeSummaries  VersionChangeSummary[]
 
   @@index([userId, updatedAt])
   @@index([userId, folderId])
@@ -115,10 +117,12 @@ model DocumentVersion {
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
   document      Document          @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Cascade)
-  currentFor    Document?         @relation("CurrentVersion")
-  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  chunks        Chunk[]
-  citations     MessageCitation[]
+  currentFor          Document?             @relation("CurrentVersion")
+  user                User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chunks              Chunk[]
+  citations           MessageCitation[]
+  changeSummariesFrom VersionChangeSummary[] @relation("ChangeSummaryFrom")
+  changeSummaryTo     VersionChangeSummary?  @relation("ChangeSummaryTo")
 
   @@unique([documentId, versionNumber])
   @@index([status, createdAt])
@@ -166,21 +170,47 @@ model Conversation {
 }
 
 model Message {
-  id             String            @id @default(uuid()) @db.Uuid
-  conversationId String            @db.Uuid
-  userId         String            @db.Uuid
-  role           MessageRole
-  content        String
-  status         MessageStatus     @default(COMPLETE)
-  notice         String?
-  verification   Json?
-  createdAt      DateTime          @default(now())
-  conversation   Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  citations      MessageCitation[]
+  id                   String            @id @default(uuid()) @db.Uuid
+  conversationId       String            @db.Uuid
+  userId               String            @db.Uuid
+  role                 MessageRole
+  content              String
+  status               MessageStatus     @default(COMPLETE)
+  notice               String?
+  verification         Json?
+  reaskedFromMessageId String?           @db.Uuid
+  createdAt            DateTime          @default(now())
+  conversation         Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user                 User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reaskedFrom          Message?          @relation("MessageReask", fields: [reaskedFromMessageId], references: [id], onDelete: SetNull)
+  reaskedReplies       Message[]         @relation("MessageReask")
+  citations            MessageCitation[]
 
   @@index([conversationId, createdAt])
   @@index([userId])
+  @@index([reaskedFromMessageId])
+}
+
+model VersionChangeSummary {
+  id            String          @id @default(uuid()) @db.Uuid
+  documentId    String          @db.Uuid
+  userId        String          @db.Uuid
+  fromVersionId String          @db.Uuid
+  toVersionId   String          @unique @db.Uuid
+  status        String
+  totalChanges  Int             @default(0)
+  mostlyChanged Boolean         @default(false)
+  changes       Json            @default("[]")
+  pendingDiffs  Json?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  document      Document        @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fromVersion   DocumentVersion @relation("ChangeSummaryFrom", fields: [fromVersionId], references: [id], onDelete: Cascade)
+  toVersion     DocumentVersion @relation("ChangeSummaryTo", fields: [toVersionId], references: [id], onDelete: Cascade)
+
+  @@index([userId, documentId])
+  @@index([fromVersionId])
 }
 
 model MessageCitation {

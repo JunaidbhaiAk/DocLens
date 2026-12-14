@@ -131,3 +131,47 @@ export async function retrieveChunks(
 
   return { chunks: selected, bestSimilarity, keywordCount };
 }
+
+export async function getVersionChunksForDiff(userId: string, versionId: string) {
+  return prisma.chunk.findMany({
+    where: { versionId, userId },
+    orderBy: { chunkIndex: "asc" },
+    select: {
+      kind: true,
+      content: true,
+      sectionPath: true,
+      pageStart: true,
+      pageEnd: true,
+      chunkIndex: true,
+    },
+  });
+}
+
+export async function getLiveTextsByVersionIds(
+  userId: string,
+  versionIds: string[],
+): Promise<Map<string, string>> {
+  const uniqueIds = Array.from(new Set(versionIds));
+  const result = new Map<string, string>();
+  if (uniqueIds.length === 0) {
+    return result;
+  }
+
+  const rows = await prisma.chunk.findMany({
+    where: { userId, versionId: { in: uniqueIds } },
+    orderBy: [{ versionId: "asc" }, { chunkIndex: "asc" }],
+    select: { versionId: true, content: true },
+  });
+
+  const grouped = new Map<string, string[]>();
+  for (const row of rows) {
+    const list = grouped.get(row.versionId) ?? [];
+    list.push(row.content);
+    grouped.set(row.versionId, list);
+  }
+
+  for (const [verId, contents] of grouped.entries()) {
+    result.set(verId, contents.join("\n\n"));
+  }
+  return result;
+}

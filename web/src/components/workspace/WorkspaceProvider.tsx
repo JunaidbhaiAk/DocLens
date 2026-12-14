@@ -113,17 +113,38 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         if (doc.pendingVersion) {
           nextPending.add(doc.id);
         } else if (wasPending) {
-          if (doc.latestVersion?.status === "READY") {
-            toast.success(`"${doc.title}" is ready`, {
-              action: {
-                label: "Open",
-                onClick: () => router.push(`/documents/${doc.id}`),
-              },
-            });
-          } else if (doc.latestVersion?.status === "FAILED") {
+          const latest = doc.latestVersion;
+          if (latest?.status === "READY") {
+            const summary = latest.changeSummary;
+            if (latest.versionNumber >= 2 && summary) {
+              if (summary.status === "READY" && summary.totalChanges === 0) {
+                toast.success(`Version ${latest.versionNumber} is live. No wording changes.`);
+              } else {
+                const count = summary.totalChanges;
+                const msg =
+                  summary.status === "READY"
+                    ? `Version ${latest.versionNumber} is live. ${count} ${count === 1 ? "change" : "changes"} found.`
+                    : `Version ${latest.versionNumber} is live.`;
+                toast.success(msg, {
+                  action: {
+                    label: "See changes",
+                    onClick: () =>
+                      router.push(`/documents/${doc.id}/versions/${latest.id}/changes`),
+                  },
+                });
+              }
+            } else {
+              toast.success(`"${doc.title}" is ready`, {
+                action: {
+                  label: "Open",
+                  onClick: () => router.push(`/documents/${doc.id}`),
+                },
+              });
+            }
+          } else if (latest?.status === "FAILED") {
             toast.error(
-              doc.latestVersion.errorMessage
-                ? `"${doc.title}" failed: ${doc.latestVersion.errorMessage}`
+              latest.errorMessage
+                ? `"${doc.title}" failed: ${latest.errorMessage}`
                 : `"${doc.title}" failed to process.`,
             );
           }

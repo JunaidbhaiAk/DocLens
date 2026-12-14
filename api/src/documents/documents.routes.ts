@@ -11,6 +11,7 @@ import {
   versionIdParamsSchema,
 } from "./documents.schemas.js";
 import * as documentsService from "./documents.service.js";
+import * as versionChangesService from "./versionChanges.service.js";
 
 export const documentsRouter = Router();
 
@@ -111,5 +112,25 @@ documentsRouter.delete(
     const { id, versionId } = versionIdParamsSchema.parse(req.params);
     await documentsService.deleteDocumentVersion(userId, id, versionId);
     res.status(204).send();
+  }),
+);
+
+documentsRouter.get(
+  "/:id/versions/:versionId/changes",
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const { id, versionId } = versionIdParamsSchema.parse(req.params);
+    const result = await versionChangesService.getVersionChangesDetail(userId, id, versionId);
+    res.status(200).json(result);
+  }),
+);
+
+documentsRouter.post(
+  "/:id/versions/:versionId/changes/retry",
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const { id, versionId } = versionIdParamsSchema.parse(req.params);
+    const result = await versionChangesService.retryVersionChanges(userId, id, versionId);
+    res.status(200).json(result);
   }),
 );

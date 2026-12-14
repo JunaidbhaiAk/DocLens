@@ -15,6 +15,7 @@ import {
 } from "./chatHelpers.js";
 import type { VerificationSummary } from "./numberCheck.js";
 import { NOT_FOUND_MESSAGE, validateCitations, type CitationSourceInput } from "./citations.js";
+import { buildOutdatedInfoByMessageId, getOutdatedConversationIds } from "./outdatedAnswers.js";
 import { formatSourcesBlock } from "./prompts.js";
 import { retrieveChunks } from "./retrieval.js";
 
@@ -32,13 +33,14 @@ const conversationSelect = {
 
 type ConversationRow = Prisma.ConversationGetPayload<{ select: typeof conversationSelect }>;
 
-function toConversationDto(row: ConversationRow) {
+function toConversationDto(row: ConversationRow, hasOutdatedAnswers = false) {
   return {
     id: row.id,
     title: row.title,
     folderId: row.folderId,
     folderName: row.folder?.name ?? null,
     scopeDocumentIds: row.scopeDocumentIds,
+    hasOutdatedAnswers,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -77,7 +79,11 @@ export async function listConversations(userId: string) {
     orderBy: { updatedAt: "desc" },
     select: conversationSelect,
   });
-  return rows.map(toConversationDto);
+  const outdatedIds = await getOutdatedConversationIds(
+    userId,
+    rows.map((r) => r.id),
+  );
+  return rows.map((row) => toConversationDto(row, outdatedIds.has(row.id)));
 }
 
 export async function createConversation(
@@ -148,6 +154,14 @@ export async function listMessages(
       status: true,
       notice: true,
       verification: true,
+      reaskedFromMessageId: true,
+      reaskedReplies: {
+        select: {
+          id: true,
+          status: true,
+          citations: { select: { versionNumber: true } },
+        },
+      },
       createdAt: true,
       citations: {
         orderBy: { marker: "asc" },
@@ -156,6 +170,8 @@ export async function listMessages(
     },
   });
 
+  const outdatedMap = await buildOutdatedInfoByMessageId(userId, messages);
+
   return messages.map((m) => ({
     id: m.id,
     role: m.role,
@@ -163,6 +179,8 @@ export async function listMessages(
     status: m.status,
     notice: m.notice,
     verification: (m.verification as VerificationSummary | null) ?? null,
+    reaskedFromMessageId: m.reaskedFromMessageId,
+    outdatedInfo: outdatedMap.get(m.id) ?? null,
     createdAt: m.createdAt,
     citations: m.citations.map(toCitationDto),
   }));
@@ -174,8 +192,18 @@ export async function answerQuestionStream(
   question: string,
   emit: SseEmitter,
   signal?: AbortSignal,
+  reaskMessageId?: string,
 ): Promise<void> {
   const conversation = await getOwnedConversation(userId, conversationId);
+  if (reaskMessageId) {
+    const targetMsg = await prisma.message.findFirst({
+      where: { id: reaskMessageId, conversationId, userId, role: "ASSISTANT" },
+      select: { id: true },
+    });
+    if (!targetMsg) {
+      throw new AppError(404, "NOT_FOUND", "Target answer not found.");
+    }
+  }
   const recentMessages = await prisma.message.findMany({
     where: { conversationId, userId },
     orderBy: { createdAt: "desc" },
@@ -213,6 +241,7 @@ export async function answerQuestionStream(
         content: scope.emptyReply,
         status: "NOT_FOUND",
         notice: scope.notice,
+        reaskedFromMessageId: reaskMessageId ?? null,
       }),
     );
     return;
@@ -245,6 +274,7 @@ export async function answerQuestionStream(
           content: NOT_FOUND_MESSAGE,
           status: "NOT_FOUND",
           notice: scope.notice,
+          reaskedFromMessageId: reaskMessageId ?? null,
         }),
       );
       return;
@@ -318,6 +348,7 @@ export async function answerQuestionStream(
         status: validated.status,
         notice: scope.notice,
         verification: validated.verification,
+        reaskedFromMessageId: reaskMessageId ?? null,
         citations: validated.markers,
       }),
     );
