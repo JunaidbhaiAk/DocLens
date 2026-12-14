@@ -7,9 +7,15 @@ interface DocumentOverviewProps {
   overview: DocumentOverviewDto | null;
   asking: boolean;
   onAskQuestion: (question: string) => void;
+  watchOutsSlot?: React.ReactNode;
 }
 
-export function DocumentOverview({ overview, asking, onAskQuestion }: DocumentOverviewProps) {
+export function DocumentOverview({
+  overview,
+  asking,
+  onAskQuestion,
+  watchOutsSlot,
+}: DocumentOverviewProps) {
   return (
     <div className="space-y-6">
       <div className="space-y-4 rounded-[14px] border border-border bg-card p-5">
@@ -34,6 +40,8 @@ export function DocumentOverview({ overview, asking, onAskQuestion }: DocumentOv
           </>
         )}
       </div>
+
+      {watchOutsSlot}
 
       {overview && overview.suggestedQuestions.length > 0 ? (
         <div className="space-y-2.5">

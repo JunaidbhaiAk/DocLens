@@ -12,6 +12,7 @@ import {
 } from "./documents.schemas.js";
 import * as documentsService from "./documents.service.js";
 import * as versionChangesService from "./versionChanges.service.js";
+import * as watchOutsService from "./watchOuts.service.js";
 
 export const documentsRouter = Router();
 
@@ -131,6 +132,16 @@ documentsRouter.post(
     const userId = getAuthUserId(req);
     const { id, versionId } = versionIdParamsSchema.parse(req.params);
     const result = await versionChangesService.retryVersionChanges(userId, id, versionId);
+    res.status(200).json(result);
+  }),
+);
+
+documentsRouter.post(
+  "/:id/watch-outs",
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const { id } = documentIdParamsSchema.parse(req.params);
+    const result = await watchOutsService.generateDocumentWatchOutsOnDemand(userId, id);
     res.status(200).json(result);
   }),
 );

@@ -21,6 +21,8 @@ const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false }
 
 interface SourcePanelProps {
   citation: CitationDto | null;
+  titleLabel?: string;
+  showInlinePdf?: boolean;
   onClose: () => void;
   onOpenPdf: (citation: CitationDto) => void;
 }
@@ -257,20 +259,30 @@ export function DesktopProofPane({
   );
 }
 
-export function SourcePanel({ citation, onClose, onOpenPdf }: SourcePanelProps) {
+export function SourcePanel({
+  citation,
+  titleLabel,
+  showInlinePdf = false,
+  onClose,
+  onOpenPdf,
+}: SourcePanelProps) {
   return (
     <Sheet open={citation !== null} onOpenChange={(open) => !open && onClose()}>
       <SheetContent side="right" className="flex w-full flex-col p-0 sm:max-w-lg">
         <SheetHeader className="border-b border-border px-6 py-4">
           <SheetTitle className="text-[13px] font-semibold text-muted-foreground">
-            Source [{citation?.marker}]
+            {titleLabel ?? `Source [${citation?.marker}]`}
           </SheetTitle>
         </SheetHeader>
 
         {!citation ? null : (
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             <div className="p-6">
-              <SourceDetail citation={citation} onOpenPdf={onOpenPdf} />
+              <SourceDetail
+                citation={citation}
+                showInlinePdf={showInlinePdf}
+                onOpenPdf={onOpenPdf}
+              />
             </div>
           </div>
         )}
