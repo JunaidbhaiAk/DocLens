@@ -3,7 +3,7 @@
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import { Check, ChevronLeft, ChevronRight, Info } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import { Button } from "@/components/ui/button";
 import {
@@ -128,6 +128,16 @@ export default function PdfViewer({
     return () => cancelAnimationFrame(rafId);
   }, [runHighlight]);
 
+  // react-pdf rebuilds the whole text layer (wiping our highlight classes) whenever this
+  // callback's identity changes, so keep it stable and read the latest runHighlight from a ref.
+  const runHighlightRef = useRef(runHighlight);
+  useLayoutEffect(() => {
+    runHighlightRef.current = runHighlight;
+  }, [runHighlight]);
+  const handleTextLayerRendered = useCallback(() => {
+    requestAnimationFrame(() => runHighlightRef.current());
+  }, []);
+
   const handleLoadSuccess = async (pdf: unknown) => {
     const doc = pdf as PdfDocumentProxyLike;
     const total = doc.numPages;
@@ -231,9 +241,7 @@ export default function PdfViewer({
             <Page
               pageNumber={pageNumber}
               width={measuredWidth}
-              onRenderTextLayerSuccess={() => {
-                requestAnimationFrame(() => runHighlight());
-              }}
+              onRenderTextLayerSuccess={handleTextLayerRendered}
             />
           </Document>
         </div>
