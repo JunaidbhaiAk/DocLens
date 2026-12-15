@@ -1,263 +1,211 @@
 # TECH-01: Performance and infrastructure optimization plan
 
-Status: plan only, nothing built. Date: 2026-12-15.
-Audience: the coding agents who will build it, and the product owner who approves the scope.
+Status:
+- Phase 0 is done (`c69ccf7`).
+- Phase 1 is built (PR #22, `2f1081a`), but its **close-out is still open** (§5, Phase 1).
+- Phase 2 waits on that close-out.
 
-## 1. Verdict in one paragraph
+Last updated: 2026-12-15. Audience: the coding agents who build it, and the product owner who
+approves each phase.
 
-Redis and BullMQ are not the bottleneck today. The app is one API process with a single
-Postgres. A user can hold at most 20 docs × 100 chunks. Where the real time goes:
+**How to use this doc.** The product owner says "start phase N". The agent then:
+1. reads §4 (working rules) and that phase's section;
+2. builds that phase only;
+3. reports the results;
+4. writes the gate note for the next phase (§4.3) and **stops**.
 
-- Gemini runs with "thinking" switched on for every call.
-- Each ingestion runs its slow steps one after another.
-- The workspace tree is fetched every 3 seconds with a heavy payload. That payload does a
-  full-text comparison of every cited answer on each request.
-- The document page polls twice.
-- PDFs are re-downloaded on every open.
+## 1. Verdict
 
-Phases 1–4 fix all of that with **zero new dependencies and zero new infrastructure**.
+The Phase 0 numbers (§8) showed where the time went:
 
-Redis and BullMQ become worth it only when we run more than one API or worker instance (see the
-triggers in Phase 5). REQUIREMENTS §2 explicitly lists Redis, BullMQ, pg-boss and HNSW as
-"deliberately not used". Adding any of them needs that section changed first.
+- **Ingestion was mostly AI calls run one after another.** Overview plus watch-outs took 88.5% of
+  the text-PDF pipeline. Vision page by page took 70.4% of the scanned-PDF pipeline.
+- **Chat follow-ups were slow because of the query rewrite.** A follow-up waited 4.7 s (p50) for
+  its first token, against 1.2 s for a first question. The rewrite alone took 0.8–3.5 s.
+- **The worker waited 1.2–2.2 s** before picking up an upload, and the document page polled about
+  60 times a minute.
+- **The database is already fast.** The tree loads in about 15–20 ms and retrieval SQL in under
+  15 ms.
 
-## 2. How it works today
+Redis and BullMQ fix none of these. They become worth it only with more than one API or worker
+instance (Phase 5 triggers). REQUIREMENTS §2 lists Redis, BullMQ, pg-boss and HNSW as
+"deliberately not used". Adding any of them needs product-owner approval and an edit to that
+section.
+
+## 2. How it works (after Phase 1)
 
 | Flow | What happens | Files |
 |------|--------------|-------|
-| Upload | File saved → `DocumentVersion` row `QUEUED` → 201 returned | `api/src/documents/documents.service.ts` |
-| Worker pick-up | `setInterval` every **2s** runs `UPDATE … FOR UPDATE SKIP LOCKED`, max 2 jobs at once, inside the API process | `api/src/ingestion/worker.ts:5-6` |
-| Ingestion | parse → (vision pages **one by one**) → chunk → embed → insert → overview → watch-outs → version diff → swap, **all in sequence** | `api/src/ingestion/pipeline.ts:140-215`, `parsePdf.ts:230-245` |
-| Failure | Any error sets `FAILED` at once; the user must re-upload. Only crash recovery re-queues. | `pipeline.ts:258-280`, `cleanup.ts` |
-| Status to UI | Sidebar polls `GET /workspace/tree` every **3s** while anything is pending. The document page *also* polls `GET /documents/:id` every **3s**, and refetches again on every tree change. | `WorkspaceProvider.tsx:200-206`, `documents/[id]/page.tsx:96-108` |
-| Tree endpoint | Loads every doc with full `overview` + `watchOuts` JSON, counts citations, then runs the "outdated answers" check. That check loads **the full chunk text of every cited current version** and does string matching. | `folders.service.ts:110-150`, `outdatedAnswers.ts:100,163-229` |
-| Chat | rewrite query (LLM) → embed query → vector SQL → keyword SQL (**in sequence**) → stream answer | `chat.service.ts`, `retrieval.ts:36-90` |
-| LLM | New `GoogleGenAI` client per call; no `thinkingConfig`, so gemini-2.5-flash uses dynamic thinking on **every** call, even query rewrites and JSON extraction | `api/src/lib/llm.ts`, `embeddings.ts` |
-| PDF file | Manual `createReadStream().pipe(res)`; no `ETag`, no `Range`, no `Cache-Control`. The browser re-downloads the PDF each time the source panel opens. | `documents.routes.ts:41-61` |
-| Rate limits | `express-rate-limit` in-memory store, per process | `middleware/rateLimits.ts` |
+| Upload | File saved → `DocumentVersion` row `QUEUED` → `wakeIngestionWorker()` → 201 | `documents.service.ts`, `worker.ts` |
+| Worker | Woken on upload and after each job; a 15 s fallback poll runs `FOR UPDATE SKIP LOCKED`; max 2 jobs; inside the API process | `api/src/ingestion/worker.ts` |
+| Ingestion | parse → vision (3 pages at a time) → chunk → embed → insert → **overview ‖ watch-outs ‖ diff** → swap | `pipeline.ts`, `parsePdf.ts` |
+| LLM | One shared client; ingestion calls capped at `LLM_MAX_CONCURRENT=6`; `thinkingBudget: 0` everywhere | `lib/geminiClient.ts`, `lib/llm.ts`, `embeddings.ts` |
+| Failure | Any error sets `FAILED` at once and the user must re-upload. Only crash recovery re-queues. | `pipeline.ts` (catch), `cleanup.ts` |
+| Status to UI | The sidebar polls `GET /workspace/tree` every 3 s while anything is pending. The document page refetches only when its own tree entry changes. | `WorkspaceProvider.tsx`, `documents/[id]/page.tsx` |
+| Chat | rewrite query (LLM, **every follow-up**) → embed query → vector ‖ keyword SQL → stream answer | `chat.service.ts`, `retrieval.ts` |
+| On-demand AI | `POST /:id/watch-outs` and change-summary retry run the LLM call **inside the HTTP request** | `watchOuts.service.ts`, `versionChanges.service.ts` |
+| PDF file | `res.sendFile` with ETag, Range, 304 and `immutable` caching | `documents.routes.ts` |
 
-## 3. Findings, ranked by value for effort
+## 3. Findings and where they land
 
-| ID | Problem | Impact | Effort |
-|----|---------|--------|--------|
-| F-01 | Thinking on for rewrite, overview, change titles, transcription | Seconds added to every follow-up question's time-to-first-token and every ingestion; extra token cost | S |
-| F-02 | Worker waits up to 2s to notice a new upload | Up to 2s dead time per upload | S |
-| F-03 | Overview, watch-outs and diff run in sequence | The summarizing stage takes roughly the sum of the three LLM calls instead of the longest one | S |
-| F-04 | Vision pages are transcribed one at a time | A 10-page scanned PDF takes 10 × (3–30s) | S |
-| F-05 | Vector and keyword retrieval SQL run in sequence | One extra DB round trip per question | S |
-| F-06 | PDF endpoint has no caching or Range support | Full re-download on every open; no progressive loading | S |
-| F-07 | Document page polls twice (own poll plus refetch on every tree change) | About 3 requests every 3s per open tab while processing | S |
-| F-08 | Tree payload carries all overview and watch-outs JSON | Large JSON every 3s; the UI needs only counts | M |
-| F-09 | "Outdated answers" computed on every read by loading the full text of cited documents | The heaviest query in the app, run on every tree poll and chat list | M |
-| F-10 | Polling for status (UI) and for jobs (worker) | Wasted requests, up to 3s UI lag | M |
-| F-11 | New version re-embeds every chunk, even unchanged ones | Embedding cost and time scale with the whole document, not the diff | M |
-| F-12 | Transient Gemini failure leads to permanent `FAILED` | User has to re-upload for a 503 blip | M |
-| F-13 | `POST /:id/watch-outs` and change-summary retry run LLM work inside the HTTP request (45s timeout × retries) | Proxy timeouts, a hung UI, no recovery | M |
-| F-14 | Ingestion LLM calls have no global concurrency cap | Once F-03 and F-04 add parallel calls, 2 jobs × N calls can hit Gemini RPM limits | S |
-| F-15 | Web image ships the full `node_modules`; no `output: "standalone"` | Large image, slow deploy | S |
+| ID | Problem | Status / measured | Phase |
+|----|---------|-------------------|-------|
+| F-01 | Thinking budget not set | Done: `0` everywhere. Explicit `-1` caused 27,939 thought tokens on watch-outs. | 1 ✅ |
+| F-02 | Worker polled every 2 s | Done: wake lag 1,249 ms → 226 ms | 1 ✅ |
+| F-03 | Summarizing ran in sequence | Done: overview and diff now hidden behind watch-outs | 1 ✅ |
+| F-04 | Vision page by page | Done: 20.9 s → 12.4 s | 1 ✅ |
+| F-05 | SQL ran in sequence | Done: saves about 4 ms | 1 ✅ |
+| F-06 | PDF not cacheable | Done | 1 ✅ |
+| F-07 | Document page polled twice | Done: about 60 → 20 requests/min | 1 ✅ |
+| F-14 | No LLM concurrency cap | Done | 1 ✅ |
+| **F-16** | **Follow-up query rewrite blocks retrieval** | **Not done.** No follow-up time-to-first-token number exists after Phase 1. | **1 close-out** |
+| F-17 | Watch-outs extraction is now the critical path of ingestion | 9,855 ms, measured before the thinking `0` tuning | 1 close-out (re-measure only) |
+| F-12 | Transient Gemini failure leads to permanent `FAILED` | Reliability. A Gemini 429 daily-quota cap was hit during the Phase 1 eval, so this happens in practice. | **2** |
+| F-13 | On-demand watch-outs and change-summary retry run inside the HTTP request | About 10 s request, up to 45 s × retries | **2** |
+| F-15 | Web image ships the full `node_modules`; migrations run on every API start | Ops | **3** |
+| F-10 | Status by polling instead of push | 20 requests/min per tab × about 15 ms each | 4 (backlog) |
+| F-09 | "Outdated answers" computed on every read | Tree p95 20 ms (heavy path not measured yet, check B) | 4 (backlog) |
+| F-08 | Tree payload carries overview and watch-outs JSON | 35.2 KB | 4 (backlog) |
+| F-11 | New version re-embeds every chunk | About 1.6 s per v2 | 4 (backlog) |
 
-## 4. Phases
+## 4. Working rules (every phase)
 
-Each item says **what**, **how**, and **how to verify**. Every phase must pass
-`npm run typecheck && npm test` in each app it touches. Ingestion and LLM changes must also pass
-the eval script with no score drop.
+### 4.1 Hard rules
+- No new npm dependencies. No Redis, BullMQ, pg-boss or HNSW (REQUIREMENTS §2).
+- Never log document text, only ids, counts and timings (RULES).
+- Never add compression middleware, because it breaks SSE through the Next rewrite (RULES).
+- Log every mistake of yours that gets caught in **`docs/ai-log.md`** (CLAUDE.md).
+  `docs/decisions.md` is for decisions, not mistakes.
+- One branch per PR. Commit, but do not push, until the product owner says so.
 
-### Phase 0: Measure first (half a day)
+### 4.2 Definition of done (each PR)
+- `npm run typecheck && npm test` passes in every app touched.
+- A **complete** live eval run (`eval/run-eval.ts`, every question) passes 100% answer and
+  citation accuracy and 100% F4 recall. A partial run does not count. If the Gemini quota blocks
+  it, the PR stays open until a full run passes.
+- The §8 "After" column has **measured** numbers, using the Phase 0 telemetry and the same test
+  files. No estimates. Every number is taken with the final config of the PR.
+- The report to the product owner lists:
+  - the files changed;
+  - before → after numbers;
+  - the test count;
+  - the eval result;
+  - anything that surprised you.
 
-No optimization lands without a before and after number.
+### 4.3 Phase gate (before Phases 2, 3 and 4)
+When a phase is finished, add a **Gate note** to that next phase's section here:
+- the current measured number it targets;
+- the expected gain as a number;
+- the effort in days, and whether it needs a migration;
+- a verdict: **GO** or **BACKLOG**.
 
-1. **Stage timings.** In `pipeline.ts`, log `durationMs` per stage (`parsing`, `vision`,
-   `embedding`, `insert`, `overview`, `watchOuts`, `diff`, `swap`). Use pino fields only, never
-   document text (RULES: never log content).
-2. **LLM usage.** In each `llm.ts` call, log `{ op, model, latencyMs,
-   usageMetadata.promptTokenCount, candidatesTokenCount, thoughtsTokenCount }`. The
-   `thoughtsTokenCount` field proves F-01.
-3. **Chat time to first token.** Log in `answerQuestionStream`: rewrite ms, embed ms, SQL ms,
-   first-token ms, total ms.
-4. **Request timing.** Already available from `pino-http` `responseTime`. Record
-   `GET /workspace/tree` p50 and p95 and the response size with 20 docs and 30 conversations.
-5. **Baseline run.** Take the eval docs plus one 10-page scanned PDF. Record the numbers in this
-   file under §8.
+The rule: BACKLOG if the expected gain is under 10% of the metric, or nobody would notice it.
+The exception is a reliability fix. Then **stop and wait for approval.**
 
-### Phase 1: Quick wins (no schema change, no new dependencies), about 1–2 days
+## 5. Phases
 
-**1.1 Turn thinking off where it adds nothing (F-01)**
-- Add `thinkingConfig: { thinkingBudget: 0 }` to these calls:
-  - `rewriteQuery`
-  - `generateOverview`
-  - `summarizeVersionChanges`
-  - `transcribePage`
-- `extractWatchOuts` and `streamAnswer` get a budget from env (`LLM_THINKING_WATCHOUTS`,
-  `LLM_THINKING_ANSWER`, default `-1` = dynamic). We tune them only with eval evidence.
-- Verify: `thoughtsTokenCount` reaches 0 on those ops, follow-up time to first token drops, and
-  eval citation and answer scores are unchanged.
+### Phase 0: Measure (DONE, `c69ccf7`)
 
-**1.2 Single Gemini client.** Create one module-level `GoogleGenAI` lazily and share it between
-`llm.ts` and `embeddings.ts`. Keep the "not configured → 503" behavior.
+Telemetry is in place:
+- stage timings in `pipeline.ts` and `parsePdf.ts`;
+- LLM usage per op in `llm.ts`;
+- chat timing in `chat.service.ts` and `retrieval.ts`.
 
-**1.3 Wake the worker on upload (F-02)**
-- Export `wakeIngestionWorker()` from `worker.ts`. It runs `void tickWorker()` only when the
-  worker has been started, so it does nothing in tests.
-- Call it after the `QUEUED` row commits in `createDocument` and `createDocumentVersion`.
-- Raise `POLL_INTERVAL_MS` to 15s. It stays as a fallback for crash recovery and for jobs
-  queued while all slots are busy, and `finally` already re-ticks when a slot frees up.
-- Also call `tickWorker()` in the task's `finally` so a finished job pulls the next one at once.
+Reuse it for every later measurement.
 
-**1.4 Parallel summarizing stage (F-03)**
-- In `pipeline.ts`, run `generateDocumentOverview`, `generateDocumentWatchOuts`, and
-  `prepareVersionDiff` → `buildAndSaveVersionChangeSummary` with `Promise.all`.
-- The three are independent: each reads `parsed.pages` and `chunks`, and watch-outs reads the
-  previous version's stored watch-outs.
-- Keep each one's existing degrade behavior: overview returns `null`, the change summary keeps
-  `.catch`, and the watch-outs error handling stays as it is.
-- The change summary must still be saved **before** the swap transaction (ai-log entry
-  2026-12-14).
+---
 
-**1.5 Bounded parallel vision (F-04)**
-- In `parsePdf.ts`, transcribe `targets` with a concurrency of 3: a small in-file worker pool of
-  about 10 lines, no `p-limit` dependency.
-- Keep page order by writing into `pages[pageNum - 1]`.
+### Phase 1: Speed (BUILT in PR #22; close-out open)
 
-**1.6 Global LLM concurrency cap (F-14)**
-- Put a tiny semaphore in `llm.ts` (default `LLM_MAX_CONCURRENT=6`).
-- Every ingestion-side `generateContent` and `embedContent` call acquires it. Chat streaming
-  bypasses it so users never queue behind ingestion.
-- Ceiling: the cap is per process, so Phase 5 multi-instance needs a shared limiter.
-- Must land together with 1.4 and 1.5.
+**Built** (`2f1081a`):
+- thinking `0` on all calls, and the retry now unwraps `fetch failed`;
+- one shared Gemini client, plus an ingestion cap of 6;
+- worker wake-up on upload, with a 15 s fallback poll;
+- overview, watch-outs and diff run in parallel;
+- vision runs 3 pages at a time;
+- vector and keyword SQL run in parallel;
+- the PDF endpoint is cacheable;
+- the document page no longer polls twice.
 
-**1.7 Parallel retrieval SQL (F-05).** Run the vector and keyword queries in `retrieveChunks`
-with `Promise.all`. They are independent.
+#### Phase 1 close-out (finish on the PR #22 branch, **before merging**)
 
-**1.8 Cacheable PDF endpoint (F-06)**
-- Replace the manual stream with `res.sendFile(resolveStoragePath(key), { headers: {…} })`.
-  Express's `send` gives `Range`, `ETag`, `Last-Modified`, and 304 for free.
-- Add `Cache-Control: private, max-age=31536000, immutable`. A version's file never changes
-  under its id; a new version gets a new id and URL.
-- Keep `Content-Disposition: inline`, the `nosniff` header, the ownership check, and the 404
-  behavior.
-- Verify: the second open of the source panel gets 304 or a disk-cache hit (DevTools), and
-  react-pdf range loading works.
+When the product owner says **"finish phase 1"**, do C1–C6 and then report.
 
-**1.9 Stop double polling on the document page (F-07)**
-- Change `useEffect(() => loadDetail(), [loadDetail, tree])` in `documents/[id]/page.tsx`. It
-  should refetch only when this document's entry in the tree changes (compare its
-  `pendingVersion` or `updatedAt`), not on every tree object.
-- Drop the page's own 3s interval, because the tree poll (and later SSE) already covers it.
+**C1. Full eval with the final config**
+- Phase 1 changed `LLM_THINKING_ANSWER` and `LLM_THINKING_WATCHOUTS` to `0`. That changes
+  answer and watch-out quality. Only Q1–Q9 have run since.
+- Run **every** eval question, plus the F4 recall check, in one go after the daily quota resets.
+  Use a paid key if the product owner provides one.
+- Q23 (the injection case that leaked `OMEGA-999` while thinking was `-1`) must pass.
+- If anything fails, fix it before C2.
 
-### Phase 2: Push instead of poll (F-10), about 2 days
+**C2. Follow-up rewrite fix (F-16)**
+1. Add 3 follow-up cases to the eval set **first**. Each is a question that uses a pronoun or
+   back-reference and can only be answered with the previous turn. Confirm they pass on the
+   current code.
+2. Measure the real follow-up time to first token p50 now. The eval Q1–Q9 timings are first
+   questions, not follow-ups, so they don't count.
+3. If p50 is 2 s or more, apply these in order and stop once p50 is under 2 s:
+   1. A new env var `LLM_MODEL_REWRITE` (default `gemini-2.5-flash-lite`), used only by
+      `rewriteQuery`. Document it in `.env.example` and `docker-compose.yml`.
+   2. Skip the rewrite when the question is self-contained: 6 or more words and no
+      back-references ("it", "that", "they", "this", "those", "the above", "what about", and so
+      on). Log `rewriteSkipped`.
+4. The eval stays at 100%, including the follow-up cases.
 
-The worker runs in the API process, so an in-process `EventEmitter` is enough. **No Redis
-pub/sub is needed.**
+**C3. Re-measure ingestion with the final config.** The text PDF, scanned PDF and v2 rows in §8
+were measured partly before the thinking `0` tuning. Re-measure all three, and report the
+watch-outs time on its own (F-17), because it is now the critical path.
 
-1. **Event bus.** Add `api/src/lib/events.ts` with one `EventEmitter`. The worker emits
-   `version.updated { userId, documentId, versionId, status, stage }` on every stage change,
-   on READY, and on FAILED (the same places that call `updateMany({ stage })`).
-2. **SSE endpoint.** Add `GET /api/workspace/events`:
-   - `requireAuth`, the same SSE headers as chat (RULES: no compression, `flushHeaders`);
-   - subscribe filtered by `req.userId`;
-   - send a heartbeat comment every 25s;
-   - unsubscribe on `close`.
-   It sends only ids and status, never document text.
-3. **Web.**
-   - `WorkspaceProvider` opens one `EventSource('/api/workspace/events')`.
-   - On `version.updated`: patch the matching doc's status and stage in local state. On
-     READY or FAILED, also run one `refreshTree()` and fire a window event that the document
-     page listens to for a `loadDetail()`.
-   - Replace both 3s intervals with a **30s safety poll** that runs only while something is
-     pending and only if the EventSource is not open.
-4. **Worker.** Phase 1.3 already made the worker event-driven. Nothing more is needed until
-   there are multiple processes.
-5. **Verify.**
-   - Upload: the status badge goes through each stage with no 3s steps.
-   - The network tab shows no repeated tree requests.
-   - Kill the API mid-processing: the UI falls back to the 30s poll, and EventSource reconnects
-     on its own.
-6. **Later, multi-instance.** Swap the emitter for Postgres `LISTEN/NOTIFY`, called through
-   `pg_notify` in the same transaction as the status update. Still no Redis.
+**C4. Missing tests** (only `upload.test.ts` was extended):
+- with the stages running in parallel, the change summary exists before the version turns
+  READY (the 2026-12-14 race);
+- a failure in one parallel task keeps the existing degrade behavior (overview `null`, the
+  change summary marked failed, watch-outs unavailable) and the version still turns READY;
+- vision output keeps page order even when pages finish out of order;
+- `wakeIngestionWorker()` does nothing when the worker hasn't started.
 
-### Phase 3: Slim the read paths (F-08, F-09), about 2–3 days
+**C5. ai-log.** Add an entry to `docs/ai-log.md` for the explicit `thinkingBudget: -1` mistake:
+27,939 thought tokens, and the Q23 `OMEGA-999` leak. The eval caught it.
 
-**3.1 Precompute "outdated answers" at version swap (F-09)**
-- **Schema:** `MessageCitation.passageChanged Boolean?` (null = not checked yet).
-- **Write path:** inside the swap step in `pipeline.ts`, after the new chunks exist:
-  - load the citations where `documentId = doc` and `versionId <> newVersionId`;
-  - run the existing `isPassageUnchangedInLiveText(supportingText, quote, newVersionText)`
-    against the in-memory new chunks;
-  - `updateMany` `passageChanged` true or false in batches.
-  - This runs once per new version, not once per page view.
-- **Read path:** `buildOutdatedInfoByMessageId` uses `passageChanged` instead of loading live
-  text. Delete `getLiveTextsByVersionIds` from the read path. `getOutdatedConversationIds`
-  becomes one SQL query:
+**C6. Check B, tree heavy path.** Create about 10 answered chats that cite one document. Upload
+v2 of that document with the cited passages changed. Measure `GET /api/workspace/tree` p50 and
+p95. If p95 is under 50 ms, item 4.2 stays in the backlog.
 
-  ```sql
-  SELECT DISTINCT m."conversationId"
-  FROM "Message" m
-  JOIN "MessageCitation" c ON c."messageId" = m.id
-  JOIN "Document" d ON d.id = c."documentId"
-  WHERE m."userId" = $1
-    AND m."conversationId" = ANY($2)
-    AND m.role = 'ASSISTANT'
-    AND m.status = 'COMPLETE'
-    AND c."sourceDeleted" = false
-    AND c."versionId" <> d."currentVersionId"
-    AND c."passageChanged" = true
-    AND NOT EXISTS (
-      SELECT 1 FROM "Message" r
-      WHERE r."reaskedFromMessageId" = m.id
-        AND r.status IN ('COMPLETE', 'NOT_FOUND')
-    )
-  ```
+**When the close-out is done:** fill in §8, write the Phase 2 gate note, and stop. The PR can then
+merge.
 
-- **Backfill:** a one-off script computes `passageChanged` for existing outdated citations, the
-  same logic run once.
-- **Deleting a version** that was current: the swap goes back to an older version, so rerun the
-  same recompute in `deleteDocumentVersion`.
-- **Verify:** the existing F1 tests (`f1WhatChanged.test.ts`) pass unchanged. Add one test:
-  upload v2 with a changed cited passage → the flag is true, and the tree shows outdated
-  without loading chunk text.
+---
 
-**3.2 Slim tree DTO (F-08)**
-- **Schema:** `DocumentVersion.watchOutCount Int?` and `newWatchOutCount Int?`, written when
-  watch-outs are saved (ingestion and on-demand).
-- Split `documentSelect`:
-  - `documentListSelect`, used by the tree and the list, has no `overview` and no `watchOuts`
-    JSON. It keeps `suggestedQuestions` only if the sidebar or palette really shows them;
-    check with grep, otherwise drop them.
-  - `documentDetailSelect` keeps everything for `GET /documents/:id`.
-- **Verify:** the tree response size drops (compare with the Phase 0 number) and the UI shows
-  the same counts.
+### Phase 2: Reliability (about 2–3 days, migrations)
 
-### Phase 4: Ingestion cost and resilience (F-11, F-12, F-13), about 3 days
+> Gate note: *(agent fills this in before starting)*
 
-**4.1 Reuse embeddings for unchanged chunks (F-11)**
-- **Schema:** `Chunk.embedHash String`, computed as sha256 of
-  `EMBEDDING_MODEL + EMBEDDING_DIM + embedText`. Index it as `(documentId, embedHash)`.
-- **In the pipeline:**
-  - Before embedding, load `{embedHash, embedding::text}` from the current version's chunks.
-    They still exist, because the old chunks are deleted only in the swap transaction.
-  - Embed only the misses and copy the hits.
-  - Log `{ reused, embedded }` counts.
-- **Bonus:** re-uploading the identical file (same `sha256` for the same document) reuses 100%.
-- **Verify:** v1 → v2 eval (15 → 20 days) embeds only the changed chunks, and retrieval eval is
-  unchanged.
-
-**4.2 Automatic retry with backoff (F-12)**
-- **Schema:** `DocumentVersion.runAfter DateTime?`.
+**2.1 Automatic retry with backoff (F-12)**
+- **Migration:** `DocumentVersion.runAfter DateTime?`.
 - **Pipeline catch:**
   - On a retryable error (`isRetryableProviderError`, `EMBEDDING_FAILED`, `AI_UNAVAILABLE`)
-    and `attempts < 3`: set `status QUEUED`, `stage null`, and
-    `runAfter = now + 30s × 2^attempts`. Do not set FAILED.
-  - Non-retryable errors still go to FAILED: `NO_TEXT`, `TOO_MANY_PAGES`,
-    `CONTEXT_LIMIT_EXCEEDED`, and parse errors.
+    with `attempts < 3`: set `status QUEUED`, `stage null`, and
+    `runAfter = now + 30s × 2^attempts`. Do not set `FAILED`.
+  - If the provider returns a `retryDelay`, use the larger of the two delays.
+  - A daily-quota 429 (a `retryDelay` over 15 minutes) is **not** retried in a loop: set
+    `FAILED` with the message "AI service is busy, please try again later."
+  - Errors that are not retryable still go to `FAILED`: `NO_TEXT`, `TOO_MANY_PAGES`,
+    `CONTEXT_LIMIT_EXCEEDED`, parse errors.
 - **Claim query:** add `AND ("runAfter" IS NULL OR "runAfter" <= NOW())`.
-- **UI:** the status shows "Retrying shortly", using the existing stage text slot.
-- This is the BullMQ "attempts + backoff" feature in one column.
+- **UI:** the status badge shows "Retrying shortly" while queued for a retry.
+- **Tests:**
+  - a transient failure re-queues with `runAfter`;
+  - a permanent failure goes to FAILED;
+  - after 3 attempts the version goes to FAILED;
+  - a version is never claimed before its `runAfter`;
+  - a daily-quota 429 goes straight to FAILED.
 
-**4.3 Background jobs for on-demand LLM work (F-13)**
-- Add a small `Job` table:
+**2.2 Background jobs for on-demand LLM work (F-13)**
+- **Migration:** a small `Job` table with these columns:
 
-  | Column | Type |
-  |--------|------|
+  | Column | Notes |
+  |--------|-------|
   | `id` | |
   | `type` | `WATCH_OUTS` or `CHANGE_SUMMARY` |
   | `userId` | |
@@ -265,94 +213,152 @@ pub/sub is needed.**
   | `status` | |
   | `attempts` | |
   | `runAfter` | |
-  | `error` | |
+  | `errorCode` | |
   | `createdAt` | |
+  | `updatedAt` | |
 
-  The claim uses the same `FOR UPDATE SKIP LOCKED` as the worker, and the same worker loop
-  claims from both tables.
-- `POST /:id/watch-outs` and `…/changes/retry` return **202** with the job state. The UI shows
-  "Finding watch-outs…" and gets the result through the Phase 2 SSE event.
-- Keep the ingestion queue on `DocumentVersion` as it is. Do not migrate working code.
+  Add an index on `(status, runAfter)`.
+- **Claiming:** the same `FOR UPDATE SKIP LOCKED` claim pattern. The existing worker loop claims
+  from both tables within the same concurrency limit, and `wakeIngestionWorker()` is called after
+  a job is enqueued.
+- **API:** `POST /documents/:id/watch-outs` and `…/changes/retry` return **202** with the job
+  state, and are idempotent: if a job is already queued or running, return that job. The
+  document detail DTO shows the job state, so the UI can show "Finding watch-outs…" and pick up
+  the result through the normal poll.
+- Keep the ingestion queue on `DocumentVersion` as it is. Do not migrate code that works.
+- **Tests:**
+  - the endpoint returns 202 and creates a job;
+  - a duplicate request returns the existing job;
+  - the job runs and the result appears;
+  - a job for another user's document returns 404.
 
-**4.4 Query embedding cache.** Use an in-process LRU (a `Map` with a 500-entry cap) keyed by
-sha256 of the normalized query text. Suggested questions are clicked often and repeat exactly.
-- Ceiling: the cache is per process; it moves to Redis only in Phase 5.
-- Do not cache answers: they depend on history and scope, and their citations point at chunk
-  ids that change with every version.
+**When Phase 2 is done:** write the Phase 3 gate note and stop.
 
-### Phase 5: Scale-out, only when a trigger fires
+---
+
+### Phase 3: Ops hygiene (about half a day, no migrations)
+
+> Gate note: *(agent fills this in before starting)*
+
+- **3.1 Web image (F-15).** Set `output: "standalone"` in `next.config.ts`. The runtime stage
+  copies only `.next/standalone`, `.next/static` and `public`, and runs `node server.js`. Check
+  that the `/api` rewrite still reaches `api:4000` in Docker, because rewrites are fixed at build
+  time. Record the image size before and after.
+- **3.2 Migrations.** Run `prisma migrate deploy` as a one-shot compose service (`migrate`, which
+  `api` depends on with `service_completed_successfully`), not on every API container start.
+- **3.3 Health.** Add a compose healthcheck for `api` on `/api/health`, and make `web` depend on
+  `api: service_healthy`.
+- **3.4 Prisma pool.** Set `connection_limit` explicitly in `DATABASE_URL` (in compose and
+  `.env.example`), with a comment on how to size it.
+
+**When Phase 3 is done:** write the Phase 4 gate note and stop.
+
+---
+
+### Phase 4: Backlog (each item needs its own gate GO)
+
+> Gate note: *(agent fills in one gate per item; likely BACKLOG at the current scale)*
+
+**4.1 Push status instead of polling (F-10)**
+- An in-process `EventEmitter` in `api/src/lib/events.ts`. The worker emits
+  `version.updated { userId, documentId, versionId, status, stage }`.
+- A new endpoint `GET /api/workspace/events`:
+  - SSE, behind `requireAuth`;
+  - filtered by user;
+  - a 25 s heartbeat;
+  - ids and status only, never document text.
+- **Web:** `WorkspaceProvider` opens one `EventSource`. It patches the doc state on each event;
+  on READY or FAILED it also refreshes the tree and the detail. It falls back to a 30 s poll only
+  while the EventSource is closed.
+- **Pick it up when:** many users or tabs make polling load visible, or product wants live stage
+  progress.
+
+**4.2 Precompute "outdated answers" at version swap (F-09)**
+- **Migration:** `MessageCitation.passageChanged Boolean?`.
+- **Write path:** at swap time, check the citations of older versions of that document against
+  the new chunks in memory, using `isPassageUnchangedInLiveText`. Do the same when a current
+  version is deleted.
+- **Read path:** one SQL query using `passageChanged`. Remove `getLiveTextsByVersionIds` from
+  the read path.
+- Backfill the existing data with a script.
+- **Pick it up when:** check C6 or later data shows tree p95 over 50 ms.
+
+**4.3 Slim tree payload (F-08)**
+- **Migration:** `DocumentVersion.watchOutCount` and `newWatchOutCount`.
+- Split `documentSelect` into a list select (no `overview` or `watchOuts` JSON) and a detail
+  select.
+- **Pick it up when:** the tree payload passes about 150 KB, or is slow on mobile.
+
+**4.4 Reuse embeddings across versions (F-11)**
+- **Migration:** `Chunk.embedHash` = sha256 of `model + dim + embedText`, with an index on
+  `(documentId, embedHash)`.
+- Before embedding, copy the vectors of matching chunks from the current version, and embed only
+  the misses.
+- **Pick it up when:** documents get larger (more than 100 chunks), or embedding cost matters.
+
+**4.5 Query embedding cache.** An in-process LRU (a `Map` capped at 500 entries) keyed by the
+hash of the normalized query.
+- **Pick it up when:** the embed step (about 420 ms) becomes the biggest remaining part of time
+  to first token.
+- Never cache answers.
+
+**4.6 Faster watch-outs extraction (F-17).** Watch-outs is now the critical path of ingestion.
+Options, decided after the C3 re-measure:
+- split the document into 2 parallel extraction calls, by page halves, and merge the results;
+- or show the document as READY first and fill in watch-outs afterwards as a Phase 2.2 job.
+
+The second option changes when users see watch-outs, so it needs product-owner sign-off.
+
+---
+
+### Phase 5: Scale-out (only when a trigger fires, needs product-owner approval)
 
 Do these in order, and stop at the first step that solves the problem.
 
 | Step | Trigger | Change |
 |------|---------|--------|
-| 5.1 Separate worker container | Ingestion CPU (pdf.js parse) slows chat, or deploys kill running jobs | Same image, `command: node dist/worker.js` (new entry that starts only the worker and cleanup); the API stops starting the worker. The Postgres queue already supports many workers safely (SKIP LOCKED). |
-| 5.2 Postgres LISTEN/NOTIFY | More than one API instance, or 5.1 done (worker events must cross processes) | Replace the in-process emitter (Phase 2) and the wake call (1.3) with `pg_notify`. No new infrastructure. |
-| 5.3 Redis | More than one API instance behind a load balancer | Only for: (a) the `express-rate-limit` store (`rate-limit-redis`), because in-memory limits multiply per instance; (b) the shared LLM semaphore (1.6) and the query embedding cache (4.4). |
-| 5.4 BullMQ | Redis already exists for 5.3 **and** we need scheduled or repeatable jobs, priorities, per-queue rate limits against Gemini across many workers, or a jobs dashboard | Move the `Job` table types first. Move ingestion last, if ever. |
+| 5.1 Separate worker container | Ingestion CPU slows chat, or deploys kill running jobs | Same image, `command: node dist/worker.js` (starts only the worker and cleanup). The API stops starting the worker. The Postgres queue already supports many workers (SKIP LOCKED). |
+| 5.2 Postgres LISTEN/NOTIFY | More than one API instance, or 5.1 done | `pg_notify` replaces the in-process wake and events. No new infrastructure. |
+| 5.3 Redis | More than one API instance behind a load balancer | Only for: the rate-limit store (in-memory limits multiply per instance), the shared LLM semaphore and the query embedding cache. Needs an edit to REQUIREMENTS §2. |
+| 5.4 BullMQ | Redis already exists **and** we need scheduled or repeatable jobs, priorities, cross-worker Gemini rate limits, or a jobs dashboard | Move the `Job` table types first. Move ingestion last, if ever. |
 
 Why the Postgres queue beats BullMQ until then:
 - Job creation commits in the **same transaction** as the upload row.
-- BullMQ means a dual write (Postgres row plus Redis job). Either side can fail alone, and then
-  needs reconciliation.
-- Status already lives in Postgres for the UI.
+- BullMQ means a dual write (a Postgres row plus a Redis job) that can drift apart.
+- Job status already lives in Postgres, where the UI reads it.
 
-### Phase 6: Ops hygiene, about half a day, any time
-
-- **Web image:** `output: "standalone"` in `next.config.ts`; runtime copies `.next/standalone`
-  and `.next/static` only, and runs `node server.js`. Check that rewrites still read
-  `API_INTERNAL_URL` at runtime (F-15).
-- **API image:** run `prisma migrate deploy` as a one-shot compose service or init step, not on
-  every container start. That matters once there are several replicas (5.1).
-- **Compose:** healthcheck for `api` on `/api/health`; `web` `depends_on: api: condition:
-  service_healthy`.
-- **Prisma:** set `connection_limit` in `DATABASE_URL` explicitly, sized as
-  `(API + worker processes) × limit < Postgres max_connections`.
-
-## 5. Explicitly not doing, and why
+## 6. Explicitly not doing, and why
 
 | Idea | Why not |
 |------|---------|
-| HNSW or IVFFlat vector index | Per-user exact search covers at most 2,000 rows. An ANN index with a `userId` filter post-filters and can return fewer than K results. REQUIREMENTS §2 rules it out. Revisit only with shared or org-wide corpora. |
-| Redis cache for sessions | The session lookup is a unique-index hit, under 1 ms. A cache adds invalidation on logout and account delete for no gain. |
-| Caching LLM answers | Answers depend on history, scope and version; their citations reference chunk ids. Stale-answer risk is high and the hit rate is low. |
-| Compression middleware | RULES forbid it because it breaks SSE through the rewrite. Phase 3 shrinks payloads at the source instead. |
-| React Query or SWR | REQUIREMENTS §2 rules it out. SSE plus local patching covers what we need. |
-| Microservices or a separate retrieval service | REQUIREMENTS §2. A worker container (5.1) is the only split worth making. |
+| HNSW or IVFFlat vector index | Per-user exact search covers at most 2,000 rows, and SQL already takes 4–11 ms. An ANN index with a `userId` filter post-filters and can return fewer than K results. REQUIREMENTS §2 rules it out. |
+| Redis cache for sessions | The session lookup is a unique-index hit, under 1 ms. A cache would add invalidation on logout and account delete. |
+| Caching LLM answers | Answers depend on history, scope and version; their citations point at chunk ids. High risk of stale answers, low hit rate. |
+| Compression middleware | RULES forbid it because it breaks SSE through the rewrite. |
+| React Query or SWR | REQUIREMENTS §2 rules it out. |
+| Microservices | REQUIREMENTS §2. The only split worth making is a worker container (5.1). |
 
-## 6. Rule conflicts and approvals needed
+## 7. Approvals needed
 
-- Phases 0–4 and 6 add **no new npm dependencies** and **no new infrastructure**.
-- Schema changes need Prisma migrations:
-  - Phase 3: `passageChanged`, `watchOutCount`, `newWatchOutCount`;
-  - Phase 4: `embedHash`, `runAfter`, the `Job` table.
-- Phase 5.3 and 5.4 need product-owner approval **and** an edit to REQUIREMENTS §2 ("Deliberately
-  NOT used"). RULES require approval before any new dependency.
+- Phase 1 close-out: "finish phase 1". It may need a paid Gemini key for the full eval.
+- Phase 2: migrations (`runAfter`, the `Job` table). Covered by "start phase 2".
+- Phase 3: none beyond "start phase 3".
+- Phase 4 items: one approval per item after its gate note. Item 4.6, option 2, needs product
+  sign-off.
+- Phase 5.3 and 5.4: product-owner approval **and** an edit to REQUIREMENTS §2.
 
-## 7. Rollout order and expected gain
+## 8. Baseline and results
 
-| Order | Items | Expected gain (estimates, confirm against Phase 0 numbers) |
-|-------|-------|-------------------------------------------------------------|
-| 1 | Phase 0 | Baseline numbers |
-| 2 | 1.1, 1.2, 1.7 | Follow-up time to first token about 1–3s faster; lower token cost |
-| 3 | 1.3–1.6 | Upload → READY much faster on multi-page or scanned docs (summarizing about max instead of sum; vision about 3× faster) |
-| 4 | 1.8, 1.9 | Instant PDF re-open; about ⅓ of the polling requests gone |
-| 5 | Phase 3 | Tree request goes from "loads document text" to plain indexed queries; payload several times smaller |
-| 6 | Phase 2 | Polling removed; live status |
-| 7 | Phase 4 | New-version embedding cost scales with the diff; transient failures self-heal; no long HTTP requests |
-| 8 | Phase 6 | Smaller images, safer deploys |
-| — | Phase 5 | Only on trigger |
-
-Ship each order step as its own PR with its before and after numbers in the description.
-
-## 8. Baseline and results (fill in)
-
-| Metric | Before | After | PR |
-|--------|--------|-------|----|
-| Upload → READY, 10-page text PDF | 16,162 ms wall (14,913 ms pipeline: 70 parse, 1,546 embed, 5,234 overview, 7,967 watchOuts) | 11,886 ms wall (-26.5%; wake lag 226 ms; 3,526 overview hidden behind parallel 9,855 watchOuts) | Phase 1 |
-| Upload → READY, 10-page scanned PDF | 31,936 ms wall (29,729 ms pipeline: 20,940 vision 10pp, 1,514 embed, 4,126 overview, 2,992 watchOuts) | 24,729 ms wall (-22.6%; vision stage 12,370 ms = 1.69x faster; wake lag 1 ms) | Phase 1 |
-| v2 upload: chunks embedded or reused | 10/10 embedded, 0 reused (11,313 ms wall; 10,038 ms pipeline; 8,264 ms summarizing+diff sequential) | 10/10 embedded, 0 reused (12,376 ms wall before thinking=0 tuning; 1,273 overview + 3,441 diff hidden behind parallel 10,543 watchOuts; chunk reuse in Phase 4) | Phase 1 |
-| Follow-up question time to first token p50 | 4,743 ms (3 follow-ups: 3,132 / 4,743 / 4,843 ms; initial 1,239 ms; rewrite 792–3,511 ms, embed ~420 ms, sql 8–15 ms) | 4,672 ms before thinking=0 tuning (sqlMs dropped to 4–11 ms); Q1–Q9 after thinking=0 averaged ~552–1,401 ms before 500 RPD quota cutoff | Phase 1 |
-| `GET /workspace/tree` p95 and size (20 docs, 30 chats) | p50 19 ms / p95 23 ms; 38,532 bytes (37.6 KB) | p50 14 ms / p95 20 ms; 36,025 bytes (35.2 KB; payload slimming in Phase 3) | Phase 1 |
-| Requests per minute from one idle tab while processing | ~60 req/min on `/documents/[id]` (double 3s poll + tree-effect refetch); 20 req/min on workspace list | ~20 req/min on `/documents/[id]` (-66.7%; document 3s poll removed, signature-gated refetch) | Phase 1 |
-| Thought tokens per ingestion | 0 observed (`thoughtsTokenCount: null` across 51 bench calls + 53 eval calls on `gemini-2.5-flash`) | 0 with `thinkingBudget: 0` tuned defaults (caught & avoided 27,939 watch-out / 1,302 answer thought tokens when explicit `-1` was enabled) | Phase 1 |
+| Metric | Before (Phase 0) | After Phase 1 (PR #22) | Phase 1 close-out |
+|--------|------------------|------------------------|-------------------|
+| Upload → READY, 10-page text PDF | 16,162 ms wall (14,913 ms pipeline: 70 parse, 1,546 embed, 5,234 overview, 7,967 watchOuts) | 11,886 ms wall (-26.5%; wake lag 226 ms; 3,526 overview hidden behind parallel 9,855 watchOuts) | re-measure (C3) |
+| Upload → READY, 10-page scanned PDF | 31,936 ms wall (29,729 ms pipeline: 20,940 vision 10pp, 1,514 embed, 4,126 overview, 2,992 watchOuts) | 24,729 ms wall (-22.6%; vision stage 12,370 ms = 1.69x faster; wake lag 1 ms) | re-measure (C3) |
+| v2 upload: chunks embedded or reused | 10/10 embedded, 0 reused (11,313 ms wall; 10,038 ms pipeline; 8,264 ms summarizing+diff sequential) | 10/10 embedded, 0 reused (12,376 ms wall before thinking=0 tuning; 1,273 overview + 3,441 diff hidden behind parallel 10,543 watchOuts) | re-measure (C3) |
+| Follow-up question time to first token p50 | 4,743 ms (3 follow-ups: 3,132 / 4,743 / 4,843 ms; initial 1,239 ms; rewrite 792–3,511 ms, embed ~420 ms, sql 8–15 ms) | 4,672 ms before thinking=0 tuning. No follow-up measurement after tuning (eval Q1–Q9 were first questions, 552–1,401 ms). | measure, then fix (C2) |
+| `GET /workspace/tree` p95 and size (20 docs, 30 chats) | p50 19 ms / p95 23 ms; 38,532 bytes (37.6 KB) | p50 14 ms / p95 20 ms; 36,025 bytes (35.2 KB) | — |
+| Tree p95 with outdated cited answers | not measured | not measured | measure (C6) |
+| Requests per minute from one idle tab while processing | ~60 req/min on `/documents/[id]`; 20 req/min on workspace list | ~20 req/min (-66.7%) | — |
+| Thought tokens per ingestion | 0 observed (`thoughtsTokenCount: null`) | 0 with `thinkingBudget: 0` (explicit `-1` had caused 27,939 watch-out / 1,302 answer thought tokens) | — |
+| Retrieval SQL | 8–15 ms | 4–11 ms | — |
+| PDF re-open (second load) | full re-download | 304 / cache (ETag, Range 206, immutable) | — |
+| Eval | 20/20 answer/citation, F4 recall 11/11 | **Incomplete**: Q1–Q9 9/9, then blocked by the Gemini 500 RPD free-tier quota | full run (C1) |
