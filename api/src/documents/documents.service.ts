@@ -216,6 +216,21 @@ export async function updateDocument(
 }
 
 export async function getDocumentDetail(userId: string, documentId: string) {
+  // Read jobs before the document: a job finishing in between then shows RUNNING with fresh data
+  // (next poll fixes it), never COMPLETED with a stale snapshot (UI stops polling).
+  const head = await prisma.document.findFirst({
+    where: { id: documentId, userId },
+    select: { currentVersionId: true },
+  });
+  const [watchOutsJob, changeSummaryJob] = await Promise.all([
+    head?.currentVersionId
+      ? findLatestJob(userId, "WATCH_OUTS", head.currentVersionId)
+      : Promise.resolve(null),
+    head?.currentVersionId
+      ? findLatestJob(userId, "CHANGE_SUMMARY", head.currentVersionId)
+      : Promise.resolve(null),
+  ]);
+
   const doc = await prisma.document.findFirst({
     where: { id: documentId, userId },
     select: {
@@ -261,7 +276,7 @@ export async function getDocumentDetail(userId: string, documentId: string) {
     throw new AppError(404, "NOT_FOUND", "Document not found.");
   }
 
-  const [versionCitedMap, docCitedMap, folderRecords, conversations, watchOutsJob, changeSummaryJob] =
+  const [versionCitedMap, docCitedMap, folderRecords, conversations] =
     await Promise.all([
       getCitedCountsByVersion(doc.versions.map((v) => v.id)),
       getCitedCountsByDocument([doc.id]),
@@ -279,12 +294,6 @@ export async function getDocumentDetail(userId: string, documentId: string) {
           updatedAt: true,
         },
       }),
-      doc.currentVersionId
-        ? findLatestJob(userId, "WATCH_OUTS", doc.currentVersionId)
-        : Promise.resolve(null),
-      doc.currentVersionId
-        ? findLatestJob(userId, "CHANGE_SUMMARY", doc.currentVersionId)
-        : Promise.resolve(null),
     ]);
 
   const breadcrumbs = doc.folderId

@@ -6,9 +6,8 @@ import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import {
   computeBackoffDelayMs,
-  isDailyQuotaError,
-  isLongQuotaDelay,
   isRetryableAsyncError,
+  isTerminalQuotaError,
   MAX_BACKGROUND_ATTEMPTS,
 } from "../lib/retryPolicy.js";
 import { resolveStoragePath } from "../lib/storage.js";
@@ -183,7 +182,7 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
     try {
       vectors = await embedDocuments(chunks.map((c) => c.embedText));
     } catch (err) {
-      if (isDailyQuotaError(err) || isLongQuotaDelay(err)) {
+      if (isTerminalQuotaError(err)) {
         throw new IngestionError(
           "AI_QUOTA_EXCEEDED",
           "AI service daily limit reached. Please try again later.",
@@ -328,7 +327,7 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
       return;
     }
 
-    const dailyQuota = isDailyQuotaError(err) || isLongQuotaDelay(err);
+    const dailyQuota = isTerminalQuotaError(err);
     const retryable =
       err instanceof IngestionError
         ? err.code === "EMBEDDING_FAILED" || err.code === "AI_UNAVAILABLE"

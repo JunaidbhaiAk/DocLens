@@ -4,6 +4,8 @@ export const MAX_BACKGROUND_ATTEMPTS = 3;
 export const BASE_BACKOFF_DELAY_MS = 30_000;
 export const DAILY_DELAY_THRESHOLD_MS = 15 * 60_000;
 
+const PER_DAY_RE = /\b(?:per[\s-]*day|requestsperday|daily\s+limit|GenerateRequestsPerDay)\b/i;
+
 export function extractRetryDelayMs(err: unknown, depth = 0): number | null {
   if (typeof err !== "object" || err === null) {
     return null;
@@ -72,7 +74,7 @@ export function isDailyQuotaError(err: unknown, depth = 0): boolean {
       if (typeof retryAfterSeconds === "number" && retryAfterSeconds > 60) {
         return true;
       }
-      if (/\b(?:per[\s-]*day|requestsperday|daily\s+limit|GenerateRequestsPerDay)\b/i.test(text)) {
+      if (PER_DAY_RE.test(text)) {
         return true;
       }
       const delayMs = extractRetryDelayMs(err);
@@ -89,15 +91,51 @@ export function isDailyQuotaError(err: unknown, depth = 0): boolean {
   return false;
 }
 
+/**
+ * Background paths (ingestion retry, jobs): only an explicit per-day limit is terminal.
+ * A 429 asking for a 61 s–15 min wait is retryable; isLongQuotaDelay covers the >15 min cut-off.
+ * isDailyQuotaError stays stricter (>60 s) for in-request paths that cannot wait that long.
+ */
+export function isPerDayQuotaError(err: unknown, depth = 0): boolean {
+  if (err instanceof AppError) {
+    return err.code === "AI_QUOTA_EXCEEDED";
+  }
+  if (typeof err !== "object" || err === null) {
+    return false;
+  }
+  const status =
+    (err as { status?: unknown }).status ?? (err as { statusCode?: unknown }).statusCode;
+  const message = (err as { message?: unknown }).message;
+  const details = (err as { details?: unknown }).details;
+  const text = [
+    typeof message === "string" ? message : "",
+    details !== undefined ? JSON.stringify(details) : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const is429 = status === 429 || /"code"\s*:\s*429\b|\bstatus\s*[:=]\s*429\b/i.test(text);
+  if (is429 && PER_DAY_RE.test(text)) {
+    return true;
+  }
+  const cause = (err as { cause?: unknown }).cause;
+  return depth < 2 && Boolean(cause) && isPerDayQuotaError(cause, depth + 1);
+}
+
+/** Per-day limit, or a provider delay too long to wait out in the background. */
+export function isTerminalQuotaError(err: unknown): boolean {
+  return isPerDayQuotaError(err) || isLongQuotaDelay(err);
+}
+
 export function isLongQuotaDelay(err: unknown): boolean {
   const delayMs = extractRetryDelayMs(err);
   return delayMs !== null && delayMs > DAILY_DELAY_THRESHOLD_MS;
 }
 
-export function isRetryableProviderError(err: unknown, depth = 0): boolean {
-  if (isDailyQuotaError(err)) {
-    return false;
-  }
+export function isRetryableProviderError(err: unknown): boolean {
+  return !isDailyQuotaError(err) && isTransientProviderError(err);
+}
+
+function isTransientProviderError(err: unknown, depth = 0): boolean {
   if (err instanceof AppError) {
     if (err.code === "AI_UNAVAILABLE") {
       return false;
@@ -132,7 +170,7 @@ export function isRetryableProviderError(err: unknown, depth = 0): boolean {
       return true;
     }
     const cause = (err as { cause?: unknown }).cause;
-    if (depth < 2 && cause && isRetryableProviderError(cause, depth + 1)) {
+    if (depth < 2 && cause && isTransientProviderError(cause, depth + 1)) {
       return true;
     }
   }
@@ -146,7 +184,7 @@ export function computeBackoffDelayMs(attempts: number, err: unknown): number {
 }
 
 export function isRetryableAsyncError(err: unknown): boolean {
-  if (isDailyQuotaError(err) || isLongQuotaDelay(err)) {
+  if (isTerminalQuotaError(err)) {
     return false;
   }
   if (err instanceof AppError) {
@@ -157,5 +195,5 @@ export function isRetryableAsyncError(err: unknown): boolean {
       err.statusCode >= 500
     );
   }
-  return isRetryableProviderError(err);
+  return isTransientProviderError(err);
 }

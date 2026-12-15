@@ -168,6 +168,26 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
     expect(quotaRow?.errorCode).toBe("AI_QUOTA_EXCEEDED");
     expect(quotaRow?.attempts).toBe(1);
     expect(quotaRow?.runAfter).toBeNull();
+
+    // 7. Per-minute 429 asking for a 60s–15m wait re-queues at the provider delay (not FAILED)
+    const rateUp = await request(app)
+      .post("/api/documents")
+      .set("Origin", env.WEB_ORIGIN)
+      .set("Cookie", user.cookies)
+      .attach("file", Buffer.from("Rate limited content line.", "utf8"), "rate.md");
+    expect(rateUp.status).toBe(201);
+    const rateVId = rateUp.body.latestVersion.id as string;
+    mockEmbedDocuments.mockRejectedValueOnce(
+      Object.assign(new Error('{"error":{"code":429,"details":[{"retryDelay":"300s"}]}}'), {
+        status: 429,
+      }),
+    );
+    const tBeforeRate = Date.now();
+    await runIngestionPipeline(rateVId);
+    const rateRow = await prisma.documentVersion.findUnique({ where: { id: rateVId } });
+    expect(rateRow?.status).toBe("QUEUED");
+    expect(rateRow?.errorCode).toBeNull();
+    expect(rateRow!.runAfter!.getTime() - tBeforeRate).toBeGreaterThanOrEqual(295_000);
   });
 
   it("2.2: watch-outs & changes/retry return 202 idempotently, run via worker, enforce 404 isolation & recover on restart", async () => {

@@ -8,9 +8,8 @@ import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import {
   computeBackoffDelayMs,
-  isDailyQuotaError,
-  isLongQuotaDelay,
   isRetryableAsyncError,
+  isTerminalQuotaError,
   MAX_BACKGROUND_ATTEMPTS,
 } from "../lib/retryPolicy.js";
 export { enqueueJob, findLatestJob, type JobDto, toJobDto } from "./jobStore.js";
@@ -46,7 +45,7 @@ export async function executeJob(jobId: string): Promise<void> {
       },
     });
   } catch (err) {
-    const dailyQuota = isDailyQuotaError(err) || isLongQuotaDelay(err);
+    const dailyQuota = isTerminalQuotaError(err);
     const permanentAppError =
       err instanceof AppError &&
       err.code !== "AI_UNAVAILABLE" &&

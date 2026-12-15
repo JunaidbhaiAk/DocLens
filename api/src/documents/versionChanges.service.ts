@@ -47,6 +47,10 @@ export async function getVersionChangesDetail(
   documentId: string,
   versionId: string,
 ): Promise<VersionChangesResponseDto> {
+  // Read the job before the summary: a job finishing in between then shows RUNNING with fresh
+  // data (next poll fixes it), never COMPLETED with a stale snapshot (UI stops polling).
+  const retryJob = await findLatestJob(userId, "CHANGE_SUMMARY", versionId);
+
   const summary = await prisma.versionChangeSummary.findFirst({
     where: {
       userId,
@@ -144,8 +148,6 @@ export async function getVersionChangesDetail(
       }
     }
   }
-
-  const retryJob = await findLatestJob(userId, "CHANGE_SUMMARY", summary.toVersionId);
 
   return {
     summary: {
