@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { env } from "../env.js";
 import { embedDocuments } from "../lib/embeddings.js";
+import { isDailyQuotaError } from "../lib/llm.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { resolveStoragePath } from "../lib/storage.js";
@@ -163,7 +164,13 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
     const embedStart = Date.now();
     try {
       vectors = await embedDocuments(chunks.map((c) => c.embedText));
-    } catch {
+    } catch (err) {
+      if (isDailyQuotaError(err)) {
+        throw new IngestionError(
+          "AI_QUOTA_EXCEEDED",
+          "AI service daily limit reached. Please try again later.",
+        );
+      }
       throw new IngestionError("EMBEDDING_FAILED", "Embedding service failed. Please try again.");
     }
     const embeddingMs = Date.now() - embedStart;
@@ -299,9 +306,14 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
       return;
     }
 
-    const errorCode = err instanceof IngestionError ? err.code : "INGESTION_FAILED";
-    const errorMessage =
-      err instanceof IngestionError
+    const errorCode = isDailyQuotaError(err)
+      ? "AI_QUOTA_EXCEEDED"
+      : err instanceof IngestionError
+        ? err.code
+        : "INGESTION_FAILED";
+    const errorMessage = isDailyQuotaError(err)
+      ? "AI service daily limit reached. Please try again later."
+      : err instanceof IngestionError
         ? err.message
         : "Document processing failed. Please try again.";
 

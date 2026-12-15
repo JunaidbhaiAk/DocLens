@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { PDFDocument } from "pdf-lib";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { env } from "../env.js";
-import { transcribePage } from "../lib/llm.js";
+import { isDailyQuotaError, transcribePage } from "../lib/llm.js";
 import { IngestionError, type ParsedDocument, type ParsedPage } from "./types.js";
 
 interface PositionedItem {
@@ -240,7 +240,10 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
           try {
             pageEntry.markdown = await transcribeSinglePdfPage(srcPdf, pageNum - 1);
             outcomes.set(pageNum, true);
-          } catch {
+          } catch (err) {
+            if (isDailyQuotaError(err)) {
+              throw err;
+            }
             outcomes.set(pageNum, false);
           }
         }

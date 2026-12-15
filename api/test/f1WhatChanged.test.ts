@@ -39,6 +39,7 @@ vi.mock("../src/lib/llm.js", () => ({
   streamAnswer: mockStreamAnswer,
   summarizeVersionChanges: mockSummarizeChanges,
   extractWatchOuts: vi.fn(async () => []),
+  isDailyQuotaError: vi.fn(() => false),
 }));
 
 import { app } from "../src/app.js";

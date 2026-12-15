@@ -77,6 +77,10 @@ section.
 - Log every mistake of yours that gets caught in **`docs/ai-log.md`** (CLAUDE.md).
   `docs/decisions.md` is for decisions, not mistakes.
 - One branch per PR. Commit, but do not push, until the product owner says so.
+- **Daily call budget:**
+  - full eval at most once per PR, run right after the quota reset (midnight Pacific);
+  - benchmarks use the 10-page text PDF; the scanned PDF runs once per PR (~13 calls);
+  - no repeated benchmark loops. Measure once, record, move on.
 
 ### 4.2 Definition of done (each PR)
 - `npm run typecheck && npm test` passes in every app touched.
