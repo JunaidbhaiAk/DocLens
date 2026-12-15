@@ -224,6 +224,7 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
     const visionPages: number[] = [];
     const fallbackPages: number[] = [];
     const targets = visionCandidates.slice(0, env.MAX_VISION_PAGES);
+    const visionStart = Date.now();
 
     if (targets.length > 0) {
       const srcPdf = await PDFDocument.load(buffer, { ignoreEncryption: true });
@@ -241,6 +242,7 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
         }
       }
     }
+    const visionDurationMs = targets.length > 0 ? Date.now() - visionStart : 0;
 
     return {
       pageCount: totalPages,
@@ -249,6 +251,7 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
         totalPages,
         visionPages,
         fallbackPages,
+        visionDurationMs,
       },
     };
   } finally {

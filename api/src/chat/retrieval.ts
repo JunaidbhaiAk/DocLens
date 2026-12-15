@@ -31,6 +31,10 @@ export interface RetrievalResult {
   chunks: RetrievedChunk[];
   bestSimilarity: number;
   keywordCount: number;
+  timing: {
+    embedMs: number;
+    sqlMs: number;
+  };
 }
 
 export async function retrieveChunks(
@@ -38,13 +42,16 @@ export async function retrieveChunks(
   query: string,
   scopeDocumentIds: string[],
 ): Promise<RetrievalResult> {
+  const embedStart = Date.now();
   const queryVec = await embedQuery(query);
+  const embedMs = Date.now() - embedStart;
   const vecStr = `[${queryVec.join(",")}]`;
   const scopeFilter =
     scopeDocumentIds.length > 0
       ? Prisma.sql`AND c."documentId" = ANY(${scopeDocumentIds}::uuid[])`
       : Prisma.empty;
 
+  const sqlStart = Date.now();
   const vectorRows = await prisma.$queryRaw<VectorCandidateRow[]>`
     SELECT
       c.id AS "chunkId",
@@ -87,6 +94,7 @@ export async function retrieveChunks(
     ORDER BY rank DESC
     LIMIT ${CANDIDATE_LIMIT}
   `;
+  const sqlMs = Date.now() - sqlStart;
 
   const bestSimilarity = vectorRows[0]?.similarity ?? 0;
   const keywordCount = keywordRows.length;
@@ -129,7 +137,7 @@ export async function retrieveChunks(
     selected.push(item.chunk);
   }
 
-  return { chunks: selected, bestSimilarity, keywordCount };
+  return { chunks: selected, bestSimilarity, keywordCount, timing: { embedMs, sqlMs } };
 }
 
 export async function getVersionChunksForDiff(userId: string, versionId: string) {
