@@ -20,6 +20,7 @@ export function l2Normalize(vec: number[]): number[] {
   return vec.map((val) => val / norm);
 }
 
+// Embeddings ALWAYS use Gemini (EMBEDDING_MODEL); switching providers would require re-indexing and migrating pgvector dimensions (1536).
 async function embedBatch(
   texts: string[],
   taskType: EmbeddingTaskType,

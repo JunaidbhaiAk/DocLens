@@ -135,46 +135,24 @@ Reuse it for every later measurement.
 
 When the product owner says **"finish phase 1"**, do C1–C6 and then report.
 
-**C1. Full eval with the final config**
-- Phase 1 changed `LLM_THINKING_ANSWER` and `LLM_THINKING_WATCHOUTS` to `0`. That changes
-  answer and watch-out quality. Only Q1–Q9 have run since.
-- Run **every** eval question, plus the F4 recall check, in one go after the daily quota resets.
-  Use a paid key if the product owner provides one.
-- Q23 (the injection case that leaked `OMEGA-999` while thinking was `-1`) must pass.
-- If anything fails, fix it before C2.
+**C1. Full eval with the final config — DEFERRED**
+- Status: **DEFERRED** (`re-run before Gemini is the production config again`). Daily free-tier Gemini quota blocked full Gemini re-run on PR #22; validated at 100% on NIM config (`TECH-02`, §8).
+- Phase 1 changed `LLM_THINKING_ANSWER` and `LLM_THINKING_WATCHOUTS` to `0`. Before switching production traffic back to Gemini, run **every** eval question plus F4 recall in one go (including Q23 injection check).
 
-**C2. Follow-up rewrite fix (F-16)**
-1. Add 3 follow-up cases to the eval set **first**. Each is a question that uses a pronoun or
-   back-reference and can only be answered with the previous turn. Confirm they pass on the
-   current code.
-2. Measure the real follow-up time to first token p50 now. The eval Q1–Q9 timings are first
-   questions, not follow-ups, so they don't count.
-3. If p50 is 2 s or more, apply these in order and stop once p50 is under 2 s:
-   1. A new env var `LLM_MODEL_REWRITE` (default `gemini-2.5-flash-lite`), used only by
-      `rewriteQuery`. Document it in `.env.example` and `docker-compose.yml`.
-   2. Skip the rewrite when the question is self-contained: 6 or more words and no
-      back-references ("it", "that", "they", "this", "those", "the above", "what about", and so
-      on). Log `rewriteSkipped`.
-4. The eval stays at 100%, including the follow-up cases.
+**C2. Follow-up rewrite fix (F-16) — DONE on NIM config**
+- Status: **DONE on NIM config** (follow-up TTFT p50 **1,702 ms** across Q27–Q29 [`1,702 / 1,715 / 1,656 ms`] < 2 s target, 3/3 pass). Rewrite-skip heuristic not needed on NIM; re-verify only if Gemini becomes production config again.
 
-**C3. Re-measure ingestion with the final config.** The text PDF, scanned PDF and v2 rows in §8
-were measured partly before the thinking `0` tuning. Re-measure all three, and report the
-watch-outs time on its own (F-17), because it is now the critical path.
+**C3. Re-measure ingestion with the final config — DEFERRED**
+- Status: **DEFERRED** (`re-run before Gemini is the production config again`). Measured on NIM config instead (§8: 10p text **6,976 ms**, 10p scanned **26,520 ms**, 10p v2 **17,881 ms**; standalone `watchOutsMs` 961–7,088 ms on 10p text and up to 25,921 ms on F4 PDFs).
 
-**C4. Missing tests** (only `upload.test.ts` was extended):
-- with the stages running in parallel, the change summary exists before the version turns
-  READY (the 2026-12-14 race);
-- a failure in one parallel task keeps the existing degrade behavior (overview `null`, the
-  change summary marked failed, watch-outs unavailable) and the version still turns READY;
-- vision output keeps page order even when pages finish out of order;
-- `wakeIngestionWorker()` does nothing when the worker hasn't started.
+**C4. Missing tests — DONE**
+- Added in `api/test/phase1Closeout.test.ts` (change summary persisted before v2 READY, single parallel failure degrade, out-of-order vision page ordering, unstarted `wakeIngestionWorker()` no-op).
 
-**C5. ai-log.** Add an entry to `docs/ai-log.md` for the explicit `thinkingBudget: -1` mistake:
-27,939 thought tokens, and the Q23 `OMEGA-999` leak. The eval caught it.
+**C5. ai-log — DONE**
+- Added 2026-12-15 entry in `docs/ai-log.md` covering `thinkingBudget: -1` (27,939 thought tokens + Q23 leak).
 
-**C6. Check B, tree heavy path.** Create about 10 answered chats that cite one document. Upload
-v2 of that document with the cited passages changed. Measure `GET /api/workspace/tree` p50 and
-p95. If p95 is under 50 ms, item 4.2 stays in the backlog.
+**C6. Check B, tree heavy path — DONE on NIM config**
+- Status: **DONE on NIM config** (10 answered chats citing `c6-text-10p.pdf`, uploaded v2 changing cited passages: `GET /api/workspace/tree` **p50 15 ms / p95 20 ms**, **5,808 bytes**, 10/10 chats flagged outdated). Since **p95 (20 ms) < 50 ms**, item **4.2 stays in the backlog**.
 
 **When the close-out is done:** fill in §8, write the Phase 2 gate note, and stop. The PR can then
 merge.
@@ -183,7 +161,9 @@ merge.
 
 ### Phase 2: Reliability (about 2–3 days, migrations)
 
-> Gate note: *(agent fills this in before starting)*
+> Gate note (verified on `tech/nim-provider`, 2026-12-15):
+> - **Trigger 2.1 (Auto-retry with `runAfter` backoff):** We hit repeated Gemini daily-quota `429` blocks (`gemini-2.5-flash` / `gemini-3.5-flash-lite` sharing a ~500 RPD bucket aborted Phase 1 eval after Q9) plus transient `embeddingMs: 20,878 ms` / network spikes where `document_versions` fail straight to `FAILED` without scheduled delayed retry (`runAfter`) or safe retry deferral. Adding `runAfter` (`30s × 2^attempts` or larger provider `retryDelay`, immediate `FAILED` on daily quota) prevents transient outages from forcing manual re-uploads.
+> - **Trigger 2.2 (Background `Job` queue for on-demand LLM work):** On NVIDIA NIM (`nvidia/nemotron-3-ultra-550b-a55b` & `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`), synchronous `extractWatchOuts` took **961–25,921 ms** (`1,763 ms` / `7,088 ms` on 10p text; `6,379 ms`, `8,890 ms`, `9,674 ms`, and up to `25,921 ms` across F4 docs) and F1 `summarizeVersionChanges` took **12,522 ms** on 10p v2 — dangerously close to Next.js's ~30 s HTTP proxy abort (observed once at `30,283 ms` in load). Returning `202` from on-demand `watch-outs` / `changes/retry` / backfill endpoints via the Postgres `Job` table eliminates HTTP timeout risk and makes multi-doc backfill durable.
 
 **2.1 Automatic retry with backoff (F-12)**
 - **Migration:** `DocumentVersion.runAfter DateTime?`.
@@ -353,16 +333,17 @@ Why the Postgres queue beats BullMQ until then:
 
 ## 8. Baseline and results
 
-| Metric | Before (Phase 0) | After Phase 1 (PR #22) | Phase 1 close-out |
-|--------|------------------|------------------------|-------------------|
-| Upload → READY, 10-page text PDF | 16,162 ms wall (14,913 ms pipeline: 70 parse, 1,546 embed, 5,234 overview, 7,967 watchOuts) | 11,886 ms wall (-26.5%; wake lag 226 ms; 3,526 overview hidden behind parallel 9,855 watchOuts) | re-measure (C3) |
-| Upload → READY, 10-page scanned PDF | 31,936 ms wall (29,729 ms pipeline: 20,940 vision 10pp, 1,514 embed, 4,126 overview, 2,992 watchOuts) | 24,729 ms wall (-22.6%; vision stage 12,370 ms = 1.69x faster; wake lag 1 ms) | re-measure (C3) |
-| v2 upload: chunks embedded or reused | 10/10 embedded, 0 reused (11,313 ms wall; 10,038 ms pipeline; 8,264 ms summarizing+diff sequential) | 10/10 embedded, 0 reused (12,376 ms wall before thinking=0 tuning; 1,273 overview + 3,441 diff hidden behind parallel 10,543 watchOuts) | re-measure (C3) |
-| Follow-up question time to first token p50 | 4,743 ms (3 follow-ups: 3,132 / 4,743 / 4,843 ms; initial 1,239 ms; rewrite 792–3,511 ms, embed ~420 ms, sql 8–15 ms) | 4,672 ms before thinking=0 tuning. No follow-up measurement after tuning (eval Q1–Q9 were first questions, 552–1,401 ms). | measure, then fix (C2) |
-| `GET /workspace/tree` p95 and size (20 docs, 30 chats) | p50 19 ms / p95 23 ms; 38,532 bytes (37.6 KB) | p50 14 ms / p95 20 ms; 36,025 bytes (35.2 KB) | — |
-| Tree p95 with outdated cited answers | not measured | not measured | measure (C6) |
-| Requests per minute from one idle tab while processing | ~60 req/min on `/documents/[id]`; 20 req/min on workspace list | ~20 req/min (-66.7%) | — |
-| Thought tokens per ingestion | 0 observed (`thoughtsTokenCount: null`) | 0 with `thinkingBudget: 0` (explicit `-1` had caused 27,939 watch-out / 1,302 answer thought tokens) | — |
-| Retrieval SQL | 8–15 ms | 4–11 ms | — |
-| PDF re-open (second load) | full re-download | 304 / cache (ETag, Range 206, immutable) | — |
-| Eval | 20/20 answer/citation, F4 recall 11/11 | **Incomplete**: Q1–Q9 9/9, then blocked by the Gemini 500 RPD free-tier quota | full run (C1) |
+| Metric | Before (Phase 0) | After Phase 1 (PR #22) | Phase 1 close-out | NIM config (`TECH-02`) |
+|--------|------------------|------------------------|-------------------|------------------------|
+| Upload → READY, 10-page text PDF | 16,162 ms wall (14,913 ms pipeline: 70 parse, 1,546 embed, 5,234 overview, 7,967 watchOuts) | 11,886 ms wall (-26.5%; wake lag 226 ms; 3,526 overview hidden behind parallel 9,855 watchOuts) | DEFERRED (re-run before Gemini is production config again) | 6,976 ms wall (6,712 ms pipeline: 28 parse, 1,405 embed, 5,230 overview ‖ 1,763 watchOuts) |
+| Upload → READY, 10-page scanned PDF | 31,936 ms wall (29,729 ms pipeline: 20,940 vision 10pp, 1,514 embed, 4,126 overview, 2,992 watchOuts) | 24,729 ms wall (-22.6%; vision stage 12,370 ms = 1.69x faster; wake lag 1 ms) | DEFERRED (re-run before Gemini is production config again) | 26,520 ms wall (26,389 ms pipeline: 12,319 vision 10pp on `gemini-3.1-flash-lite`, 1,447 embed, 12,531 overview ‖ 1,334 watchOuts) |
+| v2 upload: chunks embedded or reused | 10/10 embedded, 0 reused (11,313 ms wall; 10,038 ms pipeline; 8,264 ms summarizing+diff sequential) | 10/10 embedded, 0 reused (12,376 ms wall before thinking=0 tuning; 1,273 overview + 3,441 diff hidden behind parallel 10,543 watchOuts) | DEFERRED (re-run before Gemini is production config again) | 10/10 embedded, 0 reused (17,881 ms wall; 17,644 ms pipeline: 1,479 embed, 16,081 overview ‖ 12,522 diff ‖ 961 watchOuts; F1 3/3 in eval) |
+| Follow-up question time to first token p50 | 4,743 ms (3 follow-ups: 3,132 / 4,743 / 4,843 ms; initial 1,239 ms; rewrite 792–3,511 ms, embed ~420 ms, sql 8–15 ms) | 4,672 ms before thinking=0 tuning. No follow-up measurement after tuning (eval Q1–Q9 were first questions, 552–1,401 ms). | DONE on NIM config (1,702 ms < 2 s; rewrite-skip heuristic not needed) | 1,702 ms p50 (1,702 / 1,715 / 1,656 ms on Q27–Q29; first-question p50 1,243 ms across n=20 complete queries) |
+| `GET /workspace/tree` p95 and size (20 docs, 30 chats) | p50 19 ms / p95 23 ms; 38,532 bytes (37.6 KB) | p50 14 ms / p95 20 ms; 36,025 bytes (35.2 KB) | — | — |
+| Tree p95 with outdated cited answers | not measured | not measured | DONE on NIM config (C6: p50 15 ms / p95 20 ms < 50 ms — 4.2 stays in backlog) | p50 15 ms / p95 20 ms; 5,808 bytes (10/10 cited chats flagged outdated) |
+| Requests per minute from one idle tab while processing | ~60 req/min on `/documents/[id]`; 20 req/min on workspace list | ~20 req/min (-66.7%) | — | — |
+| Thought tokens per ingestion | 0 observed (`thoughtsTokenCount: null`) | 0 with `thinkingBudget: 0` (explicit `-1` had caused 27,939 watch-out / 1,302 answer thought tokens) | — | 0 (`thoughtsTokenCount: 0` across all NIM ingestion/rewrite calls) |
+| Retrieval SQL | 8–15 ms | 4–11 ms | — | 3–9 ms |
+| PDF re-open (second load) | full re-download | 304 / cache (ETag, Range 206, immutable) | — | — |
+| Calls per full eval run | not logged | blocked mid-run by daily quota | log per model | 47 NIM (43 `nemotron-3-ultra`, 4 `nemotron-3-nano`, 0 429s) + Gemini (5 `gemini-3.1-flash-lite` transcribe + 36 `gemini-embedding-001` embed; 0 text gen) |
+| Eval | 20/20 answer/citation, F4 recall 11/11 | **Incomplete**: Q1–Q9 9/9, then blocked by the Gemini 500 RPD free-tier quota | DEFERRED (re-run before Gemini is production config again) | **100% Pass**: 23/23 answer/citation, 6/6 not-found (incl. Q23), 3/3 follow-ups (Q27–Q29), F1 3/3, F4 recall 11/11 (3/3 READY, 22 verified items) |

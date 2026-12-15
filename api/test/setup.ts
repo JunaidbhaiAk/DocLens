@@ -27,6 +27,13 @@ function loadRootEnvIfPresent(): void {
 }
 
 loadRootEnvIfPresent();
+if (process.env.LIVE_LLM_TESTS !== "1") {
+  process.env.LLM_PROVIDER_ANSWER = "gemini";
+  process.env.LLM_PROVIDER_FAST = "gemini";
+  process.env.LLM_PROVIDER_REWRITE = "gemini";
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.OPENAI_API_KEY = "test-key";
+}
 process.env.NODE_ENV = "test";
 process.env.UPLOAD_DIR = join(tmpdir(), "doclens-test-uploads");
 if (process.env.TEST_DATABASE_URL) {
