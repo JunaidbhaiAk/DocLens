@@ -21,6 +21,7 @@ export async function recoverInterruptedVersions(): Promise<void> {
         data: {
           status: "FAILED",
           stage: null,
+          runAfter: null,
           errorCode: "INTERRUPTED",
           errorMessage: "Processing was interrupted repeatedly. Please upload again.",
         },
@@ -31,6 +32,7 @@ export async function recoverInterruptedVersions(): Promise<void> {
         data: {
           status: "QUEUED",
           stage: null,
+          runAfter: null,
         },
       });
     }
@@ -38,6 +40,27 @@ export async function recoverInterruptedVersions(): Promise<void> {
 
   if (interrupted.length > 0) {
     logger.info({ count: interrupted.length }, "Recovered interrupted document versions");
+  }
+
+  const interruptedJobs = await prisma.job.findMany({
+    where: { status: "RUNNING" },
+    select: { id: true, attempts: true },
+  });
+  for (const job of interruptedJobs) {
+    if (job.attempts >= 3) {
+      await prisma.job.update({
+        where: { id: job.id },
+        data: { status: "FAILED", runAfter: null, errorCode: "INTERRUPTED" },
+      });
+    } else {
+      await prisma.job.update({
+        where: { id: job.id },
+        data: { status: "QUEUED", runAfter: null },
+      });
+    }
+  }
+  if (interruptedJobs.length > 0) {
+    logger.info({ count: interruptedJobs.length }, "Recovered interrupted background jobs");
   }
 }
 

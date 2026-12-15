@@ -35,6 +35,7 @@ vi.mock("../src/lib/llm.js", () => ({
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
 import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
+import { executeJob } from "../src/jobs/jobQueue.js";
 import {
   annotateWatchOutsWithPrevious,
   buildWatchOutInputFromPages,
@@ -301,13 +302,19 @@ describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", ()
       },
     ]);
 
-    const retryRes = await request(app)
+    const retryJobRes = await request(app)
       .post(`/api/documents/${docId}/watch-outs`)
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", userA.cookies);
-    expect(retryRes.status).toBe(200);
-    expect(retryRes.body.watchOuts.status).toBe("READY");
-    expect(retryRes.body.watchOuts.items).toHaveLength(2);
+    expect(retryJobRes.status).toBe(202);
+    await executeJob(retryJobRes.body.id as string);
+
+    const afterRetryDetail = await request(app)
+      .get(`/api/documents/${docId}`)
+      .set("Cookie", userA.cookies);
+    expect(afterRetryDetail.status).toBe(200);
+    expect(afterRetryDetail.body.versions[0].watchOuts.status).toBe("READY");
+    expect(afterRetryDetail.body.versions[0].watchOuts.items).toHaveLength(2);
 
     // FR5: List endpoint surfaces count + top 2 questions
     const listRes = await request(app)
@@ -348,12 +355,16 @@ describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", ()
         keyFigures: [],
       },
     ]);
-    const backfillRes = await request(app)
+    const backfillJobRes = await request(app)
       .post(`/api/documents/${docId}/watch-outs`)
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", userA.cookies);
-    expect(backfillRes.status).toBe(200);
-    expect(backfillRes.body.watchOuts.items).toHaveLength(1);
+    expect(backfillJobRes.status).toBe(202);
+    await executeJob(backfillJobRes.body.id as string);
+    const backfillDetail = await request(app)
+      .get(`/api/documents/${docId}`)
+      .set("Cookie", userA.cookies);
+    expect(backfillDetail.body.versions[0].watchOuts.items).toHaveLength(1);
 
     // 5. AC6: Plain document returns READY with 0 items
     mockExtractWatchOuts.mockResolvedValueOnce([]);
@@ -385,10 +396,12 @@ describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", ()
       },
     ]);
     // Set v1 back to ₹10,000 watchOuts first, then upload v2 with ₹15,000 + new exclusion
-    await request(app)
+    const resetWatchJob = await request(app)
       .post(`/api/documents/${docId}/watch-outs`)
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", userA.cookies);
+    expect(resetWatchJob.status).toBe(202);
+    await executeJob(resetWatchJob.body.id as string);
 
     mockExtractWatchOuts.mockResolvedValueOnce([
       {

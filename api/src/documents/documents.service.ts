@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { env } from "../env.js";
 import { wakeIngestionWorker } from "../ingestion/worker.js";
 import { parseStoredWatchOuts } from "../ingestion/watchOuts.js";
+import { findLatestJob } from "../jobs/jobStore.js";
 import {
   buildFolderBreadcrumbs,
   listUserFolderRecords,
@@ -215,6 +216,21 @@ export async function updateDocument(
 }
 
 export async function getDocumentDetail(userId: string, documentId: string) {
+  // Read jobs before the document: a job finishing in between then shows RUNNING with fresh data
+  // (next poll fixes it), never COMPLETED with a stale snapshot (UI stops polling).
+  const head = await prisma.document.findFirst({
+    where: { id: documentId, userId },
+    select: { currentVersionId: true },
+  });
+  const [watchOutsJob, changeSummaryJob] = await Promise.all([
+    head?.currentVersionId
+      ? findLatestJob(userId, "WATCH_OUTS", head.currentVersionId)
+      : Promise.resolve(null),
+    head?.currentVersionId
+      ? findLatestJob(userId, "CHANGE_SUMMARY", head.currentVersionId)
+      : Promise.resolve(null),
+  ]);
+
   const doc = await prisma.document.findFirst({
     where: { id: documentId, userId },
     select: {
@@ -231,6 +247,7 @@ export async function getDocumentDetail(userId: string, documentId: string) {
           versionNumber: true,
           status: true,
           stage: true,
+          runAfter: true,
           mimeType: true,
           sizeBytes: true,
           pageCount: true,
@@ -259,24 +276,25 @@ export async function getDocumentDetail(userId: string, documentId: string) {
     throw new AppError(404, "NOT_FOUND", "Document not found.");
   }
 
-  const [versionCitedMap, docCitedMap, folderRecords, conversations] = await Promise.all([
-    getCitedCountsByVersion(doc.versions.map((v) => v.id)),
-    getCitedCountsByDocument([doc.id]),
-    doc.folderId ? listUserFolderRecords(userId) : Promise.resolve([]),
-    prisma.conversation.findMany({
-      where: { userId, scopeDocumentIds: { has: doc.id } },
-      orderBy: { updatedAt: "desc" },
-      take: 25,
-      select: {
-        id: true,
-        title: true,
-        folderId: true,
-        scopeDocumentIds: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    }),
-  ]);
+  const [versionCitedMap, docCitedMap, folderRecords, conversations] =
+    await Promise.all([
+      getCitedCountsByVersion(doc.versions.map((v) => v.id)),
+      getCitedCountsByDocument([doc.id]),
+      doc.folderId ? listUserFolderRecords(userId) : Promise.resolve([]),
+      prisma.conversation.findMany({
+        where: { userId, scopeDocumentIds: { has: doc.id } },
+        orderBy: { updatedAt: "desc" },
+        take: 25,
+        select: {
+          id: true,
+          title: true,
+          folderId: true,
+          scopeDocumentIds: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+    ]);
 
   const breadcrumbs = doc.folderId
     ? buildFolderBreadcrumbs(new Map(folderRecords.map((r) => [r.id, r])), doc.folderId)
@@ -286,12 +304,15 @@ export async function getDocumentDetail(userId: string, documentId: string) {
     ...doc,
     breadcrumbs,
     conversations,
+    watchOutsJob,
+    changeSummaryJob,
     citedMessageCount: docCitedMap.get(doc.id) ?? 0,
     versions: doc.versions.map((v) => ({
       id: v.id,
       versionNumber: v.versionNumber,
       status: v.status,
       stage: v.stage,
+      runAfter: v.runAfter,
       mimeType: v.mimeType,
       sizeBytes: v.sizeBytes,
       pageCount: v.pageCount,

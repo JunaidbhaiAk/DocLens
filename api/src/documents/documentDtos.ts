@@ -14,6 +14,7 @@ export const documentSelect = {
       versionNumber: true,
       status: true,
       stage: true,
+      runAfter: true,
       mimeType: true,
       pageCount: true,
       overview: true,
@@ -41,6 +42,7 @@ export const documentSelect = {
       versionNumber: true,
       status: true,
       stage: true,
+      runAfter: true,
       mimeType: true,
       pageCount: true,
       readyAt: true,
@@ -78,6 +80,7 @@ export interface VersionSummaryDto {
   versionNumber: number;
   status: string;
   stage: string | null;
+  runAfter: Date | null;
   mimeType: string;
   pageCount: number | null;
   readyAt: Date | null;
@@ -138,6 +141,7 @@ export function toDocumentListDto(row: DocumentRow, citedMessageCount: number): 
         versionNumber: latestRaw.versionNumber,
         status: latestRaw.status,
         stage: latestRaw.stage,
+        runAfter: latestRaw.runAfter,
         mimeType: latestRaw.mimeType,
         pageCount: latestRaw.pageCount,
         readyAt: latestRaw.readyAt,
@@ -157,6 +161,7 @@ export function toDocumentListDto(row: DocumentRow, citedMessageCount: number): 
         versionNumber: row.currentVersion.versionNumber,
         status: row.currentVersion.status,
         stage: row.currentVersion.stage,
+        runAfter: row.currentVersion.runAfter,
         mimeType: row.currentVersion.mimeType,
         pageCount: row.currentVersion.pageCount,
         readyAt: row.currentVersion.readyAt,

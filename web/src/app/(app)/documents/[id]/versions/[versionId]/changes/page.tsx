@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { type BreadcrumbItem, usePageHeader } from "@/components/workspace/WorkspaceProvider";
 import { ApiError, apiGet, apiPost } from "@/lib/api";
 import { formatDisplayName } from "@/lib/format";
-import type { VersionChangesResponseDto } from "@/lib/types";
+import type { JobDto, VersionChangesResponseDto } from "@/lib/types";
 
 export default function VersionChangesPage() {
   const params = useParams<{ id: string; versionId: string }>();
@@ -39,15 +39,29 @@ export default function VersionChangesPage() {
     void loadChanges();
   }, [loadChanges]);
 
+  const retryJobActive = Boolean(
+    data?.retryJob &&
+      (data.retryJob.status === "QUEUED" || data.retryJob.status === "RUNNING"),
+  );
+
+  useEffect(() => {
+    if (!retryJobActive) return;
+    const timer = window.setInterval(() => {
+      void loadChanges();
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [retryJobActive, loadChanges]);
+
   async function handleRetry() {
+    if (retrying || retryJobActive) return;
     setRetrying(true);
     try {
-      const res = await apiPost<VersionChangesResponseDto>(
+      const job = await apiPost<JobDto>(
         `/documents/${params.id}/versions/${params.versionId}/changes/retry`,
         {},
       );
-      setData(res);
-      toast.success("Change summary updated");
+      setData((prev) => (prev ? { ...prev, retryJob: job } : prev));
+      await loadChanges();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Summary retry failed.");
     } finally {
@@ -101,7 +115,7 @@ export default function VersionChangesPage() {
   return (
     <ChangeSummaryView
       data={data}
-      retrying={retrying}
+      retrying={retrying || retryJobActive}
       onRetry={() => void handleRetry()}
     />
   );

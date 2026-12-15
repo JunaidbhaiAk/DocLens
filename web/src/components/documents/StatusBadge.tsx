@@ -7,6 +7,7 @@ interface StatusBadgeProps {
   version?: VersionSummaryDto | null;
   status?: string;
   stage?: string | null;
+  runAfter?: string | null;
   errorMessage?: string | null;
   hideReady?: boolean;
 }
@@ -15,11 +16,13 @@ export function StatusBadge({
   version,
   status,
   stage,
+  runAfter,
   errorMessage,
   hideReady = false,
 }: StatusBadgeProps) {
   const effectiveStatus = version?.status ?? status;
   const effectiveStage = version?.stage ?? stage ?? null;
+  const effectiveRunAfter = version?.runAfter ?? runAfter ?? null;
   const effectiveError = version?.errorMessage ?? errorMessage ?? null;
 
   if (!effectiveStatus) {
@@ -40,7 +43,7 @@ export function StatusBadge({
     return (
       <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
         <Clock className="size-3 shrink-0" />
-        <span>Queued</span>
+        <span>{effectiveRunAfter ? "Retrying shortly" : "Queued"}</span>
       </span>
     );
   }

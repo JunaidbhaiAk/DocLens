@@ -2,9 +2,14 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { env } from "../env.js";
 import { embedDocuments } from "../lib/embeddings.js";
-import { isDailyQuotaError } from "../lib/llm.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
+import {
+  computeBackoffDelayMs,
+  isRetryableAsyncError,
+  isTerminalQuotaError,
+  MAX_BACKGROUND_ATTEMPTS,
+} from "../lib/retryPolicy.js";
 import { resolveStoragePath } from "../lib/storage.js";
 import { chunkDocument, type ChunkOutput } from "./chunker.js";
 import { buildAndSaveVersionChangeSummary, prepareVersionDiff } from "./changeSummary.js";
@@ -33,6 +38,8 @@ async function ensureVersionAlive(versionId: string) {
       documentId: true,
       userId: true,
       versionNumber: true,
+      status: true,
+      attempts: true,
       storageKey: true,
       mimeType: true,
       document: {
@@ -118,15 +125,25 @@ async function insertChunksWithEmbeddings(
 export async function runIngestionPipeline(versionId: string): Promise<void> {
   const startedAt = Date.now();
   let documentId: string | undefined;
+  let attempts = 0;
 
   try {
     const version = await ensureVersionAlive(versionId);
     documentId = version.documentId;
+    attempts = version.attempts;
 
-    await prisma.documentVersion.updateMany({
-      where: { id: versionId },
-      data: { stage: "parsing" },
-    });
+    if (version.status === "QUEUED") {
+      await prisma.documentVersion.updateMany({
+        where: { id: versionId, status: "QUEUED" },
+        data: { status: "PROCESSING", attempts: { increment: 1 }, runAfter: null, stage: "parsing" },
+      });
+      attempts += 1;
+    } else {
+      await prisma.documentVersion.updateMany({
+        where: { id: versionId },
+        data: { stage: "parsing", runAfter: null },
+      });
+    }
 
     const parseStart = Date.now();
     const parsed = await parseByMimeType(
@@ -165,13 +182,16 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
     try {
       vectors = await embedDocuments(chunks.map((c) => c.embedText));
     } catch (err) {
-      if (isDailyQuotaError(err)) {
+      if (isTerminalQuotaError(err)) {
         throw new IngestionError(
           "AI_QUOTA_EXCEEDED",
           "AI service daily limit reached. Please try again later.",
+          { cause: err },
         );
       }
-      throw new IngestionError("EMBEDDING_FAILED", "Embedding service failed. Please try again.");
+      throw new IngestionError("EMBEDDING_FAILED", "Embedding service failed. Please try again.", {
+        cause: err,
+      });
     }
     const embeddingMs = Date.now() - embedStart;
 
@@ -267,6 +287,7 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
           watchOuts: watchOuts as unknown as Prisma.InputJsonValue,
           errorCode: null,
           errorMessage: null,
+          runAfter: null,
           readyAt: new Date(),
         },
       });
@@ -306,12 +327,42 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
       return;
     }
 
-    const errorCode = isDailyQuotaError(err)
+    const dailyQuota = isTerminalQuotaError(err);
+    const retryable =
+      err instanceof IngestionError
+        ? err.code === "EMBEDDING_FAILED" || err.code === "AI_UNAVAILABLE"
+        : isRetryableAsyncError(err);
+
+    if (!dailyQuota && attempts < MAX_BACKGROUND_ATTEMPTS && retryable) {
+      const delayMs = computeBackoffDelayMs(attempts, err);
+      const runAfter = new Date(Date.now() + delayMs);
+      await prisma.chunk.deleteMany({ where: { versionId } }).catch(() => undefined);
+      await prisma.documentVersion
+        .updateMany({
+          where: { id: versionId },
+          data: {
+            status: "QUEUED",
+            stage: null,
+            runAfter,
+            errorCode: null,
+            errorMessage: null,
+          },
+        })
+        .catch(() => undefined);
+
+      logger.warn(
+        { versionId, documentId, attempts, delayMs, durationMs: Date.now() - startedAt },
+        "Document version transient failure; scheduled retry",
+      );
+      return;
+    }
+
+    const errorCode = dailyQuota
       ? "AI_QUOTA_EXCEEDED"
       : err instanceof IngestionError
         ? err.code
         : "INGESTION_FAILED";
-    const errorMessage = isDailyQuotaError(err)
+    const errorMessage = dailyQuota
       ? "AI service daily limit reached. Please try again later."
       : err instanceof IngestionError
         ? err.message
@@ -324,6 +375,7 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
         data: {
           status: "FAILED",
           stage: null,
+          runAfter: null,
           errorCode,
           errorMessage,
         },

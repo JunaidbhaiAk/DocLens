@@ -222,7 +222,10 @@ merge.
 
 ### Phase 3: Ops hygiene (about half a day, no migrations)
 
-> Gate note: *(agent fills this in before starting)*
+> Gate note (checked on `tech/phase2-reliability`, 2026-12-15):
+> - `doclens-web:latest` image currently weighs **1.3GB** (`web/Dockerfile` copies all `deps` `node_modules` and runs `npm run start` without `output: "standalone"`).
+> - `api/Dockerfile` (`CMD`) runs `npx prisma migrate deploy && node dist/server.js` on every container start instead of a one-shot `migrate` service, `docker-compose.yml` lacks a `healthcheck` on `api` (`web` uses plain `depends_on: [api]`), and `DATABASE_URL` omits `connection_limit`.
+> - Ready for Phase 3 (`3.1–3.4`) when approved (`"start phase 3"`).
 
 - **3.1 Web image (F-15).** Set `output: "standalone"` in `next.config.ts`. The runtime stage
   copies only `.next/standalone`, `.next/static` and `public`, and runs `node server.js`. Check
@@ -347,3 +350,20 @@ Why the Postgres queue beats BullMQ until then:
 | PDF re-open (second load) | full re-download | 304 / cache (ETag, Range 206, immutable) | — | — |
 | Calls per full eval run | not logged | blocked mid-run by daily quota | log per model | 47 NIM (43 `nemotron-3-ultra`, 4 `nemotron-3-nano`, 0 429s) + Gemini (5 `gemini-3.1-flash-lite` transcribe + 36 `gemini-embedding-001` embed; 0 text gen) |
 | Eval | 20/20 answer/citation, F4 recall 11/11 | **Incomplete**: Q1–Q9 9/9, then blocked by the Gemini 500 RPD free-tier quota | DEFERRED (re-run before Gemini is production config again) | **100% Pass**: 23/23 answer/citation, 6/6 not-found (incl. Q23), 3/3 follow-ups (Q27–Q29), F1 3/3, F4 recall 11/11 (3/3 READY, 22 verified items) |
+
+### Phase 2 results (2026-12-15, NIM config, docker compose, sample docs, `tech/phase2-reliability`)
+
+| Metric | Before (sync, gate note) | After Phase 2 |
+|--------|--------------------------|---------------|
+| `POST /documents/:id/watch-outs` HTTP response | 961–25,921 ms (held the request open; ~30 s proxy abort seen once) | **202 in p50 21 ms** (16–52 ms over 5 runs, run 1 of the first batch 211 ms cold) |
+| Enqueue → job COMPLETED (watch-outs, `benefits-handbook.pdf`) | same as the response time | p50 25,887 ms (15,741–41,949 ms). Not a Phase 2 cost: it is the NIM call itself, which ranged 1.7–52 s on the day |
+| Jobs ending `COMPLETED` | n/a | 5/5 on the final build. The first build ended 2/5 `FAILED` (`AI_UNAVAILABLE`): a 45 s NIM timeout surfaces as a plain `Error("Timeout")`, which the retry policy did not classify as transient. Fixed for background paths (`isRetryableAsyncError`) with a test; in-request retry unchanged |
+| Forced transient ingestion failure (invalid embedding key, `tenancy-agreement.md`) | version `FAILED` after one error | `QUEUED` with `runAfter` ≈ +60 s about 1 s after the error; after the key was restored the retry ran (`attempts=2`) and the version reached `READY` with no re-upload |
+| Quota handling | any 429 asking > 60 s was terminal | only a per-day limit or a > 15 min delay is terminal (`isTerminalQuotaError`); a 60 s–15 min 429 re-queues at the provider delay |
+
+Not measured: the "Retrying shortly" badge in a browser (the web image was not rebuilt for this run;
+covered by `web` typecheck only).
+
+Observation for the owner: NIM free-endpoint latency varied 1.7–52 s per call across the same day,
+so `WATCHOUTS_TIMEOUT_MS` (45 s) is occasionally hit. Retries now absorb it; raising the timeout is
+a separate decision.

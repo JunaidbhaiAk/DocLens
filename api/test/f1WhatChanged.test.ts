@@ -50,6 +50,7 @@ import {
   verifySingleChange,
 } from "../src/ingestion/versionDiff.js";
 import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
+import { executeJob } from "../src/jobs/jobQueue.js";
 import { prisma } from "../src/lib/prisma.js";
 import { resetDb, signupUser } from "./helpers.js";
 
@@ -284,11 +285,18 @@ describe("F1 What Changed — Diff, Change Summary, Outdated Banners & Re-ask", 
     expect(unavailRes.status).toBe(200);
     expect(unavailRes.body.summary.status).toBe("UNAVAILABLE");
 
-    const retryRes = await request(app)
+    const retryJobRes = await request(app)
       .post(`/api/documents/${docId}/versions/${v2Id}/changes/retry`)
       .set("Origin", "http://localhost:3000")
       .set("Cookie", userA.cookies)
       .send({});
+    expect(retryJobRes.status).toBe(202);
+    expect(retryJobRes.body.status).toBe("QUEUED");
+    await executeJob(retryJobRes.body.id as string);
+
+    const retryRes = await request(app)
+      .get(`/api/documents/${docId}/versions/${v2Id}/changes`)
+      .set("Cookie", userA.cookies);
     expect(retryRes.status).toBe(200);
     expect(retryRes.body.summary.status).toBe("READY");
     expect(retryRes.body.summary.changes[0]).toMatchObject({

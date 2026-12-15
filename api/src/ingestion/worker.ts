@@ -1,3 +1,4 @@
+import { executeJob } from "../jobs/jobQueue.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { runIngestionPipeline } from "./pipeline.js";
@@ -10,14 +11,14 @@ let runningCount = 0;
 let polling = false;
 const activeTasks = new Set<Promise<void>>();
 
-async function claimNextVersionId(): Promise<string | null> {
+export async function claimNextVersionId(): Promise<string | null> {
   const rows = await prisma.$queryRaw<Array<{ id: string }>>`
     UPDATE "DocumentVersion"
-    SET status = 'PROCESSING', attempts = attempts + 1, "updatedAt" = NOW()
+    SET status = 'PROCESSING', attempts = attempts + 1, "runAfter" = NULL, "updatedAt" = NOW()
     WHERE id IN (
       SELECT id
       FROM "DocumentVersion"
-      WHERE status = 'QUEUED'
+      WHERE status = 'QUEUED' AND ("runAfter" IS NULL OR "runAfter" <= NOW())
       ORDER BY "createdAt" ASC
       LIMIT 1
       FOR UPDATE SKIP LOCKED
@@ -25,6 +26,40 @@ async function claimNextVersionId(): Promise<string | null> {
     RETURNING id
   `;
   return rows[0]?.id ?? null;
+}
+
+export async function claimNextJobId(): Promise<string | null> {
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+    UPDATE "Job"
+    SET status = 'RUNNING', attempts = attempts + 1, "runAfter" = NULL, "updatedAt" = NOW()
+    WHERE id IN (
+      SELECT id
+      FROM "Job"
+      WHERE status = 'QUEUED' AND ("runAfter" IS NULL OR "runAfter" <= NOW())
+      ORDER BY "createdAt" ASC
+      LIMIT 1
+      FOR UPDATE SKIP LOCKED
+    )
+    RETURNING id
+  `;
+  return rows[0]?.id ?? null;
+}
+
+function trackTask(promise: Promise<void>, label: string, id: string): void {
+  runningCount++;
+  const task = promise
+    .catch((err) => {
+      const errName = err instanceof Error ? err.name : "UnknownError";
+      logger.error({ id, label, errName }, "Unhandled worker task error");
+    })
+    .finally(() => {
+      runningCount--;
+      activeTasks.delete(task);
+      if (pollTimer) {
+        void tickWorker();
+      }
+    });
+  activeTasks.add(task);
 }
 
 async function tickWorker(): Promise<void> {
@@ -35,23 +70,18 @@ async function tickWorker(): Promise<void> {
   try {
     while (runningCount < MAX_CONCURRENT) {
       const versionId = await claimNextVersionId();
-      if (!versionId) {
-        break;
+      if (versionId) {
+        trackTask(runIngestionPipeline(versionId), "version", versionId);
+        continue;
       }
-      runningCount++;
-      const task = runIngestionPipeline(versionId)
-        .catch((err) => {
-          const errName = err instanceof Error ? err.name : "UnknownError";
-          logger.error({ versionId, errName }, "Unhandled worker pipeline error");
-        })
-        .finally(() => {
-          runningCount--;
-          activeTasks.delete(task);
-          if (pollTimer) {
-            void tickWorker();
-          }
-        });
-      activeTasks.add(task);
+
+      const jobId = await claimNextJobId();
+      if (jobId) {
+        trackTask(executeJob(jobId), "job", jobId);
+        continue;
+      }
+
+      break;
     }
   } finally {
     polling = false;
