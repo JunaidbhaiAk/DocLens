@@ -7,6 +7,7 @@ export interface ParseStats {
   totalPages: number | null;
   visionPages: number[];
   fallbackPages: number[];
+  visionDurationMs?: number;
 }
 
 export interface ParsedDocument {

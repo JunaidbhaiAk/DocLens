@@ -248,9 +248,12 @@ export async function answerQuestionStream(
   }
 
   try {
+    const answerStart = Date.now();
     emit("status", { stage: "searching", text: "Searching your documents…" });
+    const rewriteStart = Date.now();
     const searchQuery =
       history.length > 0 ? await rewriteQuery(history, question, signal) : question;
+    const rewriteMs = history.length > 0 ? Date.now() - rewriteStart : 0;
     if (signal?.aborted) {
       return;
     }
@@ -266,16 +269,28 @@ export async function answerQuestionStream(
 
     if (belowThreshold) {
       emit("token", { text: NOT_FOUND_MESSAGE });
-      emit(
-        "final",
-        await saveAssistantReply({
-          userId,
+      const savedNotFound = await saveAssistantReply({
+        userId,
+        conversationId,
+        content: NOT_FOUND_MESSAGE,
+        status: "NOT_FOUND",
+        notice: scope.notice,
+        reaskedFromMessageId: reaskMessageId ?? null,
+      });
+      emit("final", savedNotFound);
+      logger.info(
+        {
           conversationId,
-          content: NOT_FOUND_MESSAGE,
+          messageId: savedNotFound.messageId,
           status: "NOT_FOUND",
-          notice: scope.notice,
-          reaskedFromMessageId: reaskMessageId ?? null,
-        }),
+          isFollowUp: history.length > 0,
+          rewriteMs,
+          embedMs: retrieval.timing.embedMs,
+          sqlMs: retrieval.timing.sqlMs,
+          firstTokenMs: Date.now() - answerStart,
+          totalMs: Date.now() - answerStart,
+        },
+        "Chat answer completed",
       );
       return;
     }
@@ -326,11 +341,17 @@ export async function answerQuestionStream(
     }
 
     emit("status", { stage: "writing", text: "Writing…" });
+    let firstTokenMs: number | null = null;
     const rawAnswer = await streamAnswer({
       sourcesBlock,
       history,
       question,
-      onToken: (text) => emit("token", { text }),
+      onToken: (text) => {
+        if (firstTokenMs === null) {
+          firstTokenMs = Date.now() - answerStart;
+        }
+        emit("token", { text });
+      },
       signal,
     });
 
@@ -339,18 +360,31 @@ export async function answerQuestionStream(
     }
 
     const validated = validateCitations(rawAnswer, sources);
-    emit(
-      "final",
-      await saveAssistantReply({
-        userId,
+    const saved = await saveAssistantReply({
+      userId,
+      conversationId,
+      content: validated.content,
+      status: validated.status,
+      notice: scope.notice,
+      verification: validated.verification,
+      reaskedFromMessageId: reaskMessageId ?? null,
+      citations: validated.markers,
+    });
+    emit("final", saved);
+    logger.info(
+      {
         conversationId,
-        content: validated.content,
-        status: validated.status,
-        notice: scope.notice,
-        verification: validated.verification,
-        reaskedFromMessageId: reaskMessageId ?? null,
-        citations: validated.markers,
-      }),
+        messageId: saved.messageId,
+        status: saved.status,
+        isFollowUp: history.length > 0,
+        chunkCount: retrieval.chunks.length,
+        rewriteMs,
+        embedMs: retrieval.timing.embedMs,
+        sqlMs: retrieval.timing.sqlMs,
+        firstTokenMs: firstTokenMs ?? Date.now() - answerStart,
+        totalMs: Date.now() - answerStart,
+      },
+      "Chat answer completed",
     );
   } catch (err) {
     if (signal?.aborted) {

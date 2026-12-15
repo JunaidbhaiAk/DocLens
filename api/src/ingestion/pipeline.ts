@@ -127,10 +127,13 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
       data: { stage: "parsing" },
     });
 
+    const parseStart = Date.now();
     const parsed = await parseByMimeType(
       resolveStoragePath(version.storageKey),
       version.mimeType,
     );
+    const parsingMs = Date.now() - parseStart;
+    const visionMs = parsed.parseStats.visionDurationMs ?? 0;
     const hasAnyText = parsed.pages.some((page) => page.markdown.trim().length > 0);
     if (!hasAnyText) {
       throw new IngestionError("NO_TEXT", "We couldn't read any text from this file.");
@@ -157,14 +160,18 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
     });
 
     let vectors: number[][];
+    const embedStart = Date.now();
     try {
       vectors = await embedDocuments(chunks.map((c) => c.embedText));
     } catch {
       throw new IngestionError("EMBEDDING_FAILED", "Embedding service failed. Please try again.");
     }
+    const embeddingMs = Date.now() - embedStart;
 
     await ensureVersionAlive(versionId);
+    const insertStart = Date.now();
     await insertChunksWithEmbeddings(version, chunks, vectors);
+    const insertMs = Date.now() - insertStart;
 
     await ensureVersionAlive(versionId);
     await prisma.documentVersion.updateMany({
@@ -172,7 +179,10 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
       data: { stage: "summarizing" },
     });
 
+    const overviewStart = Date.now();
     const overview = await generateDocumentOverview(version.document.title, parsed.pages);
+    const overviewMs = Date.now() - overviewStart;
+
     const previousVersion =
       version.document.currentVersionId && version.document.currentVersionId !== versionId
         ? await prisma.documentVersion.findFirst({
@@ -180,6 +190,7 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
             select: { watchOuts: true },
           })
         : null;
+    const watchOutsStart = Date.now();
     const watchOuts = await generateDocumentWatchOuts({
       documentId: version.documentId,
       versionId: version.id,
@@ -189,6 +200,9 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
       chunks,
       previousWatchOuts: parseStoredWatchOuts(previousVersion?.watchOuts),
     });
+    const watchOutsMs = Date.now() - watchOutsStart;
+
+    const diffStart = Date.now();
     const preparedDiff = await prepareVersionDiff({
       fromVersionId: version.document.currentVersionId,
       toVersionId: versionId,
@@ -199,8 +213,10 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
     if (preparedDiff) {
       await buildAndSaveVersionChangeSummary(preparedDiff).catch(() => undefined);
     }
+    const diffMs = Date.now() - diffStart;
 
     await ensureVersionAlive(versionId);
+    const swapStart = Date.now();
     await prisma.$transaction(async (tx) => {
       const fresh = await tx.documentVersion.findUnique({
         where: { id: versionId },
@@ -243,9 +259,24 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
         await tx.chunk.deleteMany({ where: { versionId: oldVersionId } });
       }
     });
+    const swapMs = Date.now() - swapStart;
 
     logger.info(
-      { versionId, documentId, chunkCount: chunks.length, durationMs: Date.now() - startedAt },
+      {
+        versionId,
+        documentId,
+        pageCount: parsed.pageCount,
+        chunkCount: chunks.length,
+        parsingMs,
+        visionMs,
+        embeddingMs,
+        insertMs,
+        overviewMs,
+        watchOutsMs,
+        diffMs,
+        swapMs,
+        durationMs: Date.now() - startedAt,
+      },
       "Document version ready",
     );
   } catch (err) {

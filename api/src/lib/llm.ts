@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PROMPTS } from "../chat/prompts.js";
 import { env } from "../env.js";
 import { AppError } from "./errors.js";
+import { logger } from "./logger.js";
 
 const OVERVIEW_TIMEOUT_MS = 30_000;
 const WATCHOUTS_TIMEOUT_MS = 45_000;
@@ -87,8 +88,34 @@ function escapeDocumentTags(text: string): string {
   return text.replace(/<\/document>/gi, "<\\/document>");
 }
 
+interface UsageMetaLike {
+  promptTokenCount?: number | undefined;
+  candidatesTokenCount?: number | undefined;
+  thoughtsTokenCount?: number | undefined;
+}
+
+function logLlmUsage(
+  op: string,
+  model: string,
+  latencyMs: number,
+  usage?: UsageMetaLike,
+): void {
+  logger.info(
+    {
+      op,
+      model,
+      latencyMs,
+      promptTokenCount: usage?.promptTokenCount ?? null,
+      candidatesTokenCount: usage?.candidatesTokenCount ?? null,
+      thoughtsTokenCount: usage?.thoughtsTokenCount ?? null,
+    },
+    "LLM call completed",
+  );
+}
+
 export async function transcribePage(pdfBase64: string): Promise<string> {
   const ai = getClient();
+  const startedAt = Date.now();
   const response = await withProviderRetry(() =>
     ai.models.generateContent({
       model: env.LLM_MODEL_FAST,
@@ -106,6 +133,7 @@ export async function transcribePage(pdfBase64: string): Promise<string> {
       },
     }),
   );
+  logLlmUsage("transcribePage", env.LLM_MODEL_FAST, Date.now() - startedAt, response.usageMetadata);
 
   const text = response.text?.trim() ?? "";
   if (!text) {
@@ -140,6 +168,7 @@ ${safeExcerpt}
 
   for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
     try {
+      const startedAt = Date.now();
       const response = await withProviderRetry(() =>
         ai.models.generateContent({
           model: env.LLM_MODEL_FAST,
@@ -150,6 +179,7 @@ ${safeExcerpt}
           },
         }),
       );
+      logLlmUsage("overview", env.LLM_MODEL_FAST, Date.now() - startedAt, response.usageMetadata);
 
       const raw = response.text?.trim();
       if (!raw) {
@@ -210,6 +240,7 @@ export async function rewriteQuery(
       .map((turn) => `${turn.role}: ${turn.content}`)
       .join("\n");
 
+    const startedAt = Date.now();
     const response = await withProviderRetry(() =>
       ai.models.generateContent({
         model: env.LLM_MODEL_FAST,
@@ -219,6 +250,7 @@ export async function rewriteQuery(
         },
       }),
     );
+    logLlmUsage("rewriteQuery", env.LLM_MODEL_FAST, Date.now() - startedAt, response.usageMetadata);
 
     const rewritten = response.text?.trim();
     return rewritten && rewritten.length > 0 ? rewritten : question;
@@ -271,6 +303,7 @@ export async function summarizeVersionChanges(
   const prompt = `${PROMPTS.summarizeVersionChanges}\n\n<changes>\n${safeJson}\n</changes>`;
 
   for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
+    const startedAt = Date.now();
     const response = await withProviderRetry(() =>
       ai.models.generateContent({
         model: env.LLM_MODEL_FAST,
@@ -280,6 +313,12 @@ export async function summarizeVersionChanges(
           abortSignal: AbortSignal.timeout(OVERVIEW_TIMEOUT_MS),
         },
       }),
+    );
+    logLlmUsage(
+      "summarizeVersionChanges",
+      env.LLM_MODEL_FAST,
+      Date.now() - startedAt,
+      response.usageMetadata,
     );
 
     const raw = response.text?.trim();
@@ -341,6 +380,7 @@ export async function extractWatchOuts(input: {
   const prompt = `${PROMPTS.extractWatchOuts}\n\n<document title="${safeTitle}">\n${safeBody}\n</document>`;
 
   for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
+    const startedAt = Date.now();
     const response = await withProviderRetry(() =>
       ai.models.generateContent({
         model: env.LLM_MODEL_FAST,
@@ -350,6 +390,12 @@ export async function extractWatchOuts(input: {
           abortSignal: AbortSignal.timeout(WATCHOUTS_TIMEOUT_MS),
         },
       }),
+    );
+    logLlmUsage(
+      "extractWatchOuts",
+      env.LLM_MODEL_FAST,
+      Date.now() - startedAt,
+      response.usageMetadata,
     );
 
     const raw = response.text?.trim();
@@ -397,6 +443,8 @@ export async function streamAnswer(params: {
   let fullText = "";
 
   const runStream = async () => {
+    const startedAt = Date.now();
+    let usageMeta: UsageMetaLike | undefined;
     const combined = createCombinedAbortSignal(ANSWER_TIMEOUT_MS, params.signal);
     try {
       const stream = await ai.models.generateContentStream({
@@ -409,6 +457,9 @@ export async function streamAnswer(params: {
       });
 
       for await (const chunk of stream) {
+        if (chunk.usageMetadata) {
+          usageMeta = chunk.usageMetadata;
+        }
         if (params.signal?.aborted) {
           break;
         }
@@ -419,6 +470,7 @@ export async function streamAnswer(params: {
           params.onToken(text);
         }
       }
+      logLlmUsage("answer", env.LLM_MODEL_ANSWER, Date.now() - startedAt, usageMeta);
     } finally {
       combined.cleanup();
     }
