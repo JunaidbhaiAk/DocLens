@@ -29,6 +29,7 @@ vi.mock("../src/lib/llm.js", () => ({
     diffs.map((d) => ({ id: d.id, title: d.fallbackTitle })),
   ),
   extractWatchOuts: mockExtractWatchOuts,
+  isDailyQuotaError: vi.fn(() => false),
 }));
 
 import { app } from "../src/app.js";

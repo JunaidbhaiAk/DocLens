@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { asyncHandler } from "../lib/errors.js";
-import { createStoredFileStream } from "../lib/storage.js";
+import { resolveStoragePath } from "../lib/storage.js";
 import { uploadRateLimit } from "../middleware/rateLimits.js";
 import { getAuthUserId, requireAuth } from "../middleware/requireAuth.js";
 import { uploadSingleFile } from "../middleware/upload.js";
@@ -44,20 +44,23 @@ documentsRouter.get(
     const { id, versionId } = versionIdParamsSchema.parse(req.params);
     const version = await documentsService.getOwnedVersionFile(userId, id, versionId);
 
-    res.setHeader("Content-Type", version.mimeType);
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Content-Disposition", "inline");
-    res.setHeader("Content-Length", String(version.sizeBytes));
-
-    const stream = createStoredFileStream(version.storageKey);
-    stream.on("error", () => {
-      if (!res.headersSent) {
-        res.status(404).json({ error: { code: "NOT_FOUND", message: "File not found." } });
-      } else {
-        res.end();
-      }
-    });
-    stream.pipe(res);
+    const filePath = resolveStoragePath(version.storageKey);
+    res.sendFile(
+      filePath,
+      {
+        headers: {
+          "Content-Type": version.mimeType,
+          "X-Content-Type-Options": "nosniff",
+          "Content-Disposition": "inline",
+          "Cache-Control": "private, max-age=31536000, immutable",
+        },
+      },
+      (err) => {
+        if (err && !res.headersSent) {
+          res.status(404).json({ error: { code: "NOT_FOUND", message: "File not found." } });
+        }
+      },
+    );
   }),
 );
 

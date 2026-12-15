@@ -55,7 +55,7 @@ export default function DocumentDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const { tree, refreshTree, setActiveDialog } = useWorkspace();
+  const { allDocuments, refreshTree, setActiveDialog } = useWorkspace();
   const [doc, setDoc] = useState<DocumentDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -93,19 +93,25 @@ export default function DocumentDetailPage() {
     }
   }, [params.id]);
 
+  const docEntrySignature = useMemo(() => {
+    const match = allDocuments.find((d) => d.id === params.id);
+    if (!match) return "";
+    return [
+      match.updatedAt,
+      match.currentVersion?.id ?? "",
+      match.pendingVersion?.id ?? "",
+      match.pendingVersion?.status ?? "",
+      match.pendingVersion?.stage ?? "",
+    ].join("|");
+  }, [allDocuments, params.id]);
+
   useEffect(() => {
     void loadDetail();
-  }, [loadDetail, tree]);
+  }, [loadDetail, docEntrySignature]);
 
   const hasPending = Boolean(
     doc?.versions.some((v) => v.status === "QUEUED" || v.status === "PROCESSING"),
   );
-
-  useEffect(() => {
-    if (!hasPending) return;
-    const timer = window.setInterval(() => void loadDetail(), 3000);
-    return () => window.clearInterval(timer);
-  }, [hasPending, loadDetail]);
 
   const handleAskQuestion = useCallback(
     async (question?: string) => {

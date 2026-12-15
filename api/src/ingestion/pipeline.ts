@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { env } from "../env.js";
 import { embedDocuments } from "../lib/embeddings.js";
+import { isDailyQuotaError } from "../lib/llm.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { resolveStoragePath } from "../lib/storage.js";
@@ -163,7 +164,13 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
     const embedStart = Date.now();
     try {
       vectors = await embedDocuments(chunks.map((c) => c.embedText));
-    } catch {
+    } catch (err) {
+      if (isDailyQuotaError(err)) {
+        throw new IngestionError(
+          "AI_QUOTA_EXCEEDED",
+          "AI service daily limit reached. Please try again later.",
+        );
+      }
       throw new IngestionError("EMBEDDING_FAILED", "Embedding service failed. Please try again.");
     }
     const embeddingMs = Date.now() - embedStart;
@@ -179,10 +186,6 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
       data: { stage: "summarizing" },
     });
 
-    const overviewStart = Date.now();
-    const overview = await generateDocumentOverview(version.document.title, parsed.pages);
-    const overviewMs = Date.now() - overviewStart;
-
     const previousVersion =
       version.document.currentVersionId && version.document.currentVersionId !== versionId
         ? await prisma.documentVersion.findFirst({
@@ -190,30 +193,47 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
             select: { watchOuts: true },
           })
         : null;
-    const watchOutsStart = Date.now();
-    const watchOuts = await generateDocumentWatchOuts({
-      documentId: version.documentId,
-      versionId: version.id,
-      versionNumber: version.versionNumber,
-      title: version.document.title,
-      pages: parsed.pages,
-      chunks,
-      previousWatchOuts: parseStoredWatchOuts(previousVersion?.watchOuts),
-    });
-    const watchOutsMs = Date.now() - watchOutsStart;
 
-    const diffStart = Date.now();
-    const preparedDiff = await prepareVersionDiff({
-      fromVersionId: version.document.currentVersionId,
-      toVersionId: versionId,
-      documentId: version.documentId,
-      userId: version.userId,
-      newChunks: chunks,
-    });
-    if (preparedDiff) {
-      await buildAndSaveVersionChangeSummary(preparedDiff).catch(() => undefined);
-    }
-    const diffMs = Date.now() - diffStart;
+    let overviewMs = 0;
+    let watchOutsMs = 0;
+    let diffMs = 0;
+
+    const [overview, watchOuts] = await Promise.all([
+      (async () => {
+        const s = Date.now();
+        const res = await generateDocumentOverview(version.document.title, parsed.pages);
+        overviewMs = Date.now() - s;
+        return res;
+      })(),
+      (async () => {
+        const s = Date.now();
+        const res = await generateDocumentWatchOuts({
+          documentId: version.documentId,
+          versionId: version.id,
+          versionNumber: version.versionNumber,
+          title: version.document.title,
+          pages: parsed.pages,
+          chunks,
+          previousWatchOuts: parseStoredWatchOuts(previousVersion?.watchOuts),
+        });
+        watchOutsMs = Date.now() - s;
+        return res;
+      })(),
+      (async () => {
+        const s = Date.now();
+        const preparedDiff = await prepareVersionDiff({
+          fromVersionId: version.document.currentVersionId,
+          toVersionId: versionId,
+          documentId: version.documentId,
+          userId: version.userId,
+          newChunks: chunks,
+        });
+        if (preparedDiff) {
+          await buildAndSaveVersionChangeSummary(preparedDiff).catch(() => undefined);
+        }
+        diffMs = Date.now() - s;
+      })(),
+    ]);
 
     await ensureVersionAlive(versionId);
     const swapStart = Date.now();
@@ -286,9 +306,14 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
       return;
     }
 
-    const errorCode = err instanceof IngestionError ? err.code : "INGESTION_FAILED";
-    const errorMessage =
-      err instanceof IngestionError
+    const errorCode = isDailyQuotaError(err)
+      ? "AI_QUOTA_EXCEEDED"
+      : err instanceof IngestionError
+        ? err.code
+        : "INGESTION_FAILED";
+    const errorMessage = isDailyQuotaError(err)
+      ? "AI service daily limit reached. Please try again later."
+      : err instanceof IngestionError
         ? err.message
         : "Document processing failed. Please try again.";
 

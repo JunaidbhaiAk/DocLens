@@ -209,5 +209,34 @@
     "mustContain": ["75", "240", "315"],
     "doc": "benefits-handbook",
     "page": 3
+  },
+  {
+    "id": 27,
+    "category": "follow_up",
+    "followUpOf": 1,
+    "question": "What is its carryover limit?",
+    "expect": "answer",
+    "mustContain": ["5", "Q1"],
+    "doc": "benefits-handbook",
+    "page": 1
+  },
+  {
+    "id": 28,
+    "category": "follow_up",
+    "followUpOf": 4,
+    "question": "What about receipts for them?",
+    "expect": "answer",
+    "mustContain": ["25"],
+    "doc": "benefits-handbook",
+    "page": 3
+  },
+  {
+    "id": 29,
+    "category": "follow_up",
+    "followUpOf": 14,
+    "question": "Who is its release captain?",
+    "expect": "answer",
+    "mustContain": ["Maya Lin"],
+    "doc": "untrusted-notes"
   }
 ]

@@ -5,6 +5,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
 import { prisma } from "../src/lib/prisma.js";
+import { withIngestionLlmSlot } from "../src/lib/geminiClient.js";
+import { isRetryableProviderError } from "../src/lib/llm.js";
 import { resetDb, signupUser } from "./helpers.js";
 
 function buildStoredZip(entries: Array<{ name: string; content: string }>): Buffer {
@@ -253,5 +255,56 @@ describe("Upload & Documents API", () => {
       .set("Cookie", bob.cookies)
       .send({ title: "hijacked" });
     expect(bobRenameRes.status).toBe(404);
+  });
+
+  it("serves files with immutable cache headers, ETag 304, Range 206, and caps concurrent LLM slots", async () => {
+    const user = await signupUser("cache@example.com");
+    const uploadRes = await request(app)
+      .post("/api/documents")
+      .set("Origin", env.WEB_ORIGIN)
+      .set("Cookie", user.cookies)
+      .attach("file", MINIMAL_PDF, "cached.pdf");
+    expect(uploadRes.status).toBe(201);
+
+    const docId = uploadRes.body.id as string;
+    const versionId = uploadRes.body.latestVersion.id as string;
+    const fileUrl = `/api/documents/${docId}/versions/${versionId}/file`;
+
+    const first = await request(app).get(fileUrl).set("Cookie", user.cookies);
+    expect(first.status).toBe(200);
+    expect(first.headers["content-type"]).toContain("application/pdf");
+    expect(first.headers["x-content-type-options"]).toBe("nosniff");
+    expect(first.headers["cache-control"]).toBe("private, max-age=31536000, immutable");
+    expect(first.headers["etag"]).toBeTruthy();
+
+    const second = await request(app)
+      .get(fileUrl)
+      .set("Cookie", user.cookies)
+      .set("If-None-Match", first.headers["etag"] as string);
+    expect(second.status).toBe(304);
+
+    const partial = await request(app)
+      .get(fileUrl)
+      .set("Cookie", user.cookies)
+      .set("Range", "bytes=0-8");
+    expect(partial.status).toBe(206);
+    expect(partial.headers["content-range"]).toMatch(/^bytes 0-8\/\d+/);
+
+    let active = 0;
+    let peak = 0;
+    await Promise.all(
+      Array.from({ length: 12 }, () =>
+        withIngestionLlmSlot(async () => {
+          active += 1;
+          if (active > peak) peak = active;
+          await new Promise((r) => setTimeout(r, 10));
+          active -= 1;
+        }),
+      ),
+    );
+    expect(peak).toBeLessThanOrEqual(env.LLM_MAX_CONCURRENT);
+    expect(peak).toBeGreaterThan(1);
+    expect(isRetryableProviderError(new TypeError("fetch failed"))).toBe(true);
+    expect(isRetryableProviderError(new Error("random bug"))).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import { execSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 
@@ -11,6 +12,7 @@ interface EvalQuestion {
   doc?: string;
   page?: number;
   afterV2Swap?: boolean;
+  followUpOf?: number;
 }
 
 interface DocumentVersionSummary {
@@ -154,14 +156,30 @@ async function waitForAllReady(
   throw new Error("Timed out waiting for documents to become READY");
 }
 
-async function askQuestion(client: HttpClient, question: string): Promise<FinalEventPayload> {
-  const conv = await client.json<{ id: string }>("/api/conversations", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({}),
-  });
+interface AskResult {
+  payload: FinalEventPayload;
+  conversationId: string;
+  firstTokenMs: number;
+  totalMs: number;
+}
 
-  const res = await client.request(`/api/conversations/${conv.id}/messages`, {
+async function askQuestion(
+  client: HttpClient,
+  question: string,
+  existingConversationId?: string,
+): Promise<AskResult> {
+  const convId =
+    existingConversationId ??
+    (
+      await client.json<{ id: string }>("/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      })
+    ).id;
+
+  const start = Date.now();
+  const res = await client.request(`/api/conversations/${convId}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ question }),
@@ -171,13 +189,14 @@ async function askQuestion(client: HttpClient, question: string): Promise<FinalE
     throw new Error(`Ask failed (${res.status}): ${await res.text()}`);
   }
 
-  const raw = await res.text();
-  const blocks = raw.split(/\r?\n\r?\n/).filter((b) => b.trim().length > 0);
-
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let firstTokenMs: number | null = null;
   let finalPayload: FinalEventPayload | null = null;
   let errorMsg: string | null = null;
 
-  for (const block of blocks) {
+  const processBlock = (block: string) => {
     let eventName = "message";
     const dataLines: string[] = [];
     for (const line of block.split(/\r?\n/)) {
@@ -187,8 +206,9 @@ async function askQuestion(client: HttpClient, question: string): Promise<FinalE
         dataLines.push(line.slice(5).trim());
       }
     }
-    if (dataLines.length === 0) {
-      continue;
+    if (dataLines.length === 0) return;
+    if (eventName === "token" && firstTokenMs === null) {
+      firstTokenMs = Date.now() - start;
     }
     const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
     if (eventName === "final") {
@@ -196,21 +216,48 @@ async function askQuestion(client: HttpClient, question: string): Promise<FinalE
     } else if (eventName === "error") {
       errorMsg = String(parsed.message ?? "AI error");
     }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let idx: number;
+    while ((idx = buf.indexOf("\n\n")) !== -1 || (idx = buf.indexOf("\r\n\r\n")) !== -1) {
+      const sepLen = buf[idx] === "\r" ? 4 : 2;
+      const block = buf.slice(0, idx);
+      buf = buf.slice(idx + sepLen);
+      if (block.trim()) processBlock(block);
+    }
   }
+  if (buf.trim()) processBlock(buf);
+
+  const totalMs = Date.now() - start;
+  const effectiveFirstToken = firstTokenMs ?? totalMs;
 
   if (errorMsg) {
     return {
-      messageId: "error",
-      content: errorMsg,
-      status: "ERROR",
-      citations: [],
+      conversationId: convId,
+      firstTokenMs: effectiveFirstToken,
+      totalMs,
+      payload: {
+        messageId: "error",
+        content: errorMsg,
+        status: "ERROR",
+        citations: [],
+      },
     };
   }
 
   if (!finalPayload) {
     throw new Error(`No final SSE event received for question: ${question}`);
   }
-  return finalPayload;
+  return {
+    conversationId: convId,
+    firstTokenMs: effectiveFirstToken,
+    totalMs,
+    payload: finalPayload,
+  };
 }
 
 function evaluateRow(q: EvalQuestion, res: FinalEventPayload): EvalRowResult {
@@ -283,6 +330,7 @@ function evaluateRow(q: EvalQuestion, res: FinalEventPayload): EvalRowResult {
 }
 
 async function run() {
+  const sinceIso = new Date().toISOString();
   const questions = JSON.parse(
     await readFile(join(EVAL_DIR, "questions.json"), "utf8"),
   ) as EvalQuestion[];
@@ -321,11 +369,18 @@ async function run() {
     const results: EvalRowResult[] = [];
     const preSwap = questions.filter((q) => !q.afterV2Swap);
     const postSwap = questions.filter((q) => q.afterV2Swap);
+    const convByQuestionId = new Map<number, string>();
+    const followUpTtfts: number[] = [];
 
     for (const q of preSwap) {
       console.log(`[Q${q.id}] ${q.category}: ${q.question}`);
-      const res = await askQuestion(client, q.question);
-      results.push(evaluateRow(q, res));
+      const parentConvId = q.followUpOf !== undefined ? convByQuestionId.get(q.followUpOf) : undefined;
+      const askRes = await askQuestion(client, q.question, parentConvId);
+      convByQuestionId.set(q.id, askRes.conversationId);
+      if (q.followUpOf !== undefined) {
+        followUpTtfts.push(askRes.firstTokenMs);
+      }
+      results.push(evaluateRow(q, askRes.payload));
       await new Promise((r) => setTimeout(r, EVAL_DELAY_MS));
     }
 
@@ -385,8 +440,8 @@ async function run() {
 
     for (const q of postSwap) {
       console.log(`[Q${q.id}] ${q.category}: ${q.question}`);
-      const res = await askQuestion(client, q.question);
-      results.push(evaluateRow(q, res));
+      const askRes = await askQuestion(client, q.question);
+      results.push(evaluateRow(q, askRes.payload));
       await new Promise((r) => setTimeout(r, EVAL_DELAY_MS));
     }
 
@@ -545,6 +600,35 @@ async function run() {
     const supportingCoverage =
       totalAnswerCitations > 0 ? (totalSupportingCitations / totalAnswerCitations) * 100 : 0;
 
+    const sortedTtfts = [...followUpTtfts].sort((a, b) => a - b);
+    const followUpTtftP50 =
+      sortedTtfts.length > 0
+        ? sortedTtfts[Math.min(sortedTtfts.length - 1, Math.ceil(0.5 * sortedTtfts.length) - 1)]!
+        : 0;
+
+    const callsByModel = new Map<string, number>();
+    try {
+      const rawLogs = execSync(`docker logs doclens-api-1 --since ${sinceIso}`, {
+        encoding: "utf8",
+        maxBuffer: 20 * 1024 * 1024,
+      });
+      for (const line of rawLogs.split(/\r?\n/)) {
+        try {
+          const entry = JSON.parse(line) as { msg?: string; model?: string };
+          if (entry.msg === "LLM call completed" && entry.model) {
+            callsByModel.set(entry.model, (callsByModel.get(entry.model) ?? 0) + 1);
+          }
+        } catch {
+          // Ignore non-JSON log lines
+        }
+      }
+    } catch {
+      // Docker logs unavailable when running against remote target
+    }
+    const callsLines = Array.from(callsByModel.entries()).map(
+      ([model, count]) => `- \`${model}\`: ${count} call(s)`,
+    );
+
     const lines: string[] = [
       "# DocLens Evaluation Results",
       "",
@@ -562,8 +646,14 @@ async function run() {
       `| Citation correctness | ${citationCorrectness.toFixed(1)}% | ${answerQuestions.filter((r) => r.citationCorrect).length}/${answerQuestions.length} |`,
       `| F2 False alarm rate | ${falseAlarmRate.toFixed(1)}% | ${falseAlarmRows.length}/${correctAnswerRows.length} |`,
       `| F2 Supporting text coverage | ${supportingCoverage.toFixed(1)}% | ${totalSupportingCitations}/${totalAnswerCitations} |`,
+      ...(followUpTtfts.length > 0
+        ? [
+            `| Follow-up TTFT p50 | ${followUpTtftP50} ms | ${followUpTtfts.map((t) => `${t}ms`).join(", ")} |`,
+          ]
+        : []),
       ...f1SummarySection,
       ...f4SummarySection,
+      ...(callsLines.length > 0 ? ["", "## Calls Per Model", "", ...callsLines] : []),
       "",
       "## Per-Question Breakdown",
       "",
@@ -582,6 +672,13 @@ async function run() {
     console.log(`Not-found precision: ${notFoundPrecision.toFixed(1)}%`);
     console.log(`Not-found recall: ${notFoundRecall.toFixed(1)}%`);
     console.log(`Citation correctness: ${citationCorrectness.toFixed(1)}%`);
+    if (followUpTtfts.length > 0) {
+      console.log(`Follow-up TTFT p50: ${followUpTtftP50}ms (${followUpTtfts.join(", ")})`);
+    }
+    if (callsLines.length > 0) {
+      console.log("Calls per model:");
+      callsLines.forEach((l) => console.log(l));
+    }
   } finally {
     await client
       .request("/api/auth/account", {
