@@ -183,9 +183,27 @@ export function computeBackoffDelayMs(attempts: number, err: unknown): number {
   return Math.max(exponentialMs, providerMs);
 }
 
+/** openaiCompat aborts a slow call with a plain Error("Timeout"); Gemini uses TimeoutError/AbortError. */
+function isTimeoutError(err: unknown, depth = 0): boolean {
+  if (typeof err !== "object" || err === null) {
+    return false;
+  }
+  const name = (err as { name?: unknown }).name;
+  const message = (err as { message?: unknown }).message;
+  if (name === "TimeoutError" || name === "AbortError" || message === "Timeout") {
+    return true;
+  }
+  const cause = (err as { cause?: unknown }).cause;
+  return depth < 2 && Boolean(cause) && isTimeoutError(cause, depth + 1);
+}
+
 export function isRetryableAsyncError(err: unknown): boolean {
   if (isTerminalQuotaError(err)) {
     return false;
+  }
+  // Background-only: retrying a timeout inside one request would multiply its latency.
+  if (isTimeoutError(err)) {
+    return true;
   }
   if (err instanceof AppError) {
     return (

@@ -306,4 +306,35 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
     expect(changesDetail.body.summary.status).toBe("READY");
     expect(changesDetail.body.retryJob?.status).toBe("COMPLETED");
   });
+
+  it("2.2: a timed-out background job re-queues (plain Error('Timeout') from the NIM client), a non-transient plain error fails", async () => {
+    const user = await signupUser("timeout-phase2@example.com");
+    const up = await request(app)
+      .post("/api/documents")
+      .set("Origin", env.WEB_ORIGIN)
+      .set("Cookie", user.cookies)
+      .attach("file", Buffer.from("Claims must be filed within 30 days.", "utf8"), "t.md");
+    const docId = up.body.id as string;
+    const versionId = up.body.latestVersion.id as string;
+    await runIngestionPipeline(versionId);
+
+    mockExtractWatchOuts.mockRejectedValueOnce(new Error("Timeout"));
+    const res = await request(app)
+      .post(`/api/documents/${docId}/watch-outs`)
+      .set("Origin", env.WEB_ORIGIN)
+      .set("Cookie", user.cookies);
+    expect(res.status).toBe(202);
+    await executeJob((await claimNextJobId())!);
+
+    const retried = await prisma.job.findUnique({ where: { id: res.body.id as string } });
+    expect(retried?.status).toBe("QUEUED");
+    expect(retried?.runAfter).not.toBeNull();
+    expect(retried?.attempts).toBe(1);
+
+    await prisma.job.update({ where: { id: retried!.id }, data: { runAfter: new Date(Date.now() - 1000) } });
+    mockExtractWatchOuts.mockRejectedValueOnce(new Error("Schema mismatch"));
+    await executeJob((await claimNextJobId())!);
+    const failed = await prisma.job.findUnique({ where: { id: retried!.id } });
+    expect(failed?.status).toBe("FAILED");
+  });
 });

@@ -95,7 +95,13 @@ export async function executeJob(jobId: string): Promise<void> {
     });
 
     logger.warn(
-      { jobId: job.id, type: job.type, targetId: job.targetId, errorCode },
+      {
+        jobId: job.id,
+        type: job.type,
+        targetId: job.targetId,
+        errorCode,
+        errName: err instanceof Error ? err.name : "UnknownError",
+      },
       "Background job failed",
     );
   }
