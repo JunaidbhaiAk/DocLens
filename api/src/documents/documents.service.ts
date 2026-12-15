@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { env } from "../env.js";
+import { wakeIngestionWorker } from "../ingestion/worker.js";
 import { parseStoredWatchOuts } from "../ingestion/watchOuts.js";
 import {
   buildFolderBreadcrumbs,
@@ -111,6 +112,7 @@ export async function createDocument(
       });
     });
 
+    wakeIngestionWorker();
     return toDocumentListDto(created, 0);
   } catch (err) {
     if (storedKey) {
@@ -176,6 +178,7 @@ export async function createDocumentVersion(
       });
     });
 
+    wakeIngestionWorker();
     const citedMap = await getCitedCountsByDocument([doc.id]);
     return toDocumentListDto(updated, citedMap.get(doc.id) ?? 0);
   } catch (err) {

@@ -22,6 +22,9 @@ const envSchema = z.object({
   GEMINI_API_KEY: z.string().default(""),
   LLM_MODEL_ANSWER: z.string().min(1).default("gemini-2.5-flash"),
   LLM_MODEL_FAST: z.string().min(1).default("gemini-2.5-flash"),
+  LLM_THINKING_WATCHOUTS: z.coerce.number().int().min(-1).default(0),
+  LLM_THINKING_ANSWER: z.coerce.number().int().min(-1).default(0),
+  LLM_MAX_CONCURRENT: z.coerce.number().int().min(1).max(32).default(6),
   EMBEDDING_MODEL: z.string().min(1).default("gemini-embedding-001"),
   EMBEDDING_DIM: z.coerce.number().int().positive().default(1536),
 });

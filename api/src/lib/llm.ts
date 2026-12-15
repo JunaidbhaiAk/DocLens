@@ -1,8 +1,8 @@
-import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import { PROMPTS } from "../chat/prompts.js";
 import { env } from "../env.js";
 import { AppError } from "./errors.js";
+import { getGenAiClient, withIngestionLlmSlot } from "./geminiClient.js";
 import { logger } from "./logger.js";
 
 const OVERVIEW_TIMEOUT_MS = 30_000;
@@ -31,14 +31,7 @@ export interface ChatTurn {
   content: string;
 }
 
-function getClient(): GoogleGenAI {
-  if (!env.GEMINI_API_KEY) {
-    throw new AppError(503, "AI_UNAVAILABLE", "AI service is not configured.");
-  }
-  return new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
-}
-
-export function isRetryableProviderError(err: unknown): boolean {
+export function isRetryableProviderError(err: unknown, depth = 0): boolean {
   if (err instanceof AppError) {
     if (err.code === "AI_UNAVAILABLE") {
       return false;
@@ -54,13 +47,21 @@ export function isRetryableProviderError(err: unknown): boolean {
     if (name === "AbortError" || name === "TimeoutError" || name === "FetchError") {
       return true;
     }
+    const message = (err as { message?: unknown }).message;
+    if (name === "TypeError" && typeof message === "string" && /fetch failed/i.test(message)) {
+      return true;
+    }
     const code = (err as { code?: unknown }).code;
     if (
       typeof code === "string" &&
-      ["ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"].includes(
+      ["ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET"].includes(
         code,
       )
     ) {
+      return true;
+    }
+    const cause = (err as { cause?: unknown }).cause;
+    if (depth < 2 && cause && isRetryableProviderError(cause, depth + 1)) {
       return true;
     }
   }
@@ -114,24 +115,27 @@ function logLlmUsage(
 }
 
 export async function transcribePage(pdfBase64: string): Promise<string> {
-  const ai = getClient();
+  const ai = getGenAiClient();
   const startedAt = Date.now();
-  const response = await withProviderRetry(() =>
-    ai.models.generateContent({
-      model: env.LLM_MODEL_FAST,
-      contents: [
-        {
-          role: "user",
-          parts: [
-            { text: PROMPTS.transcribePage },
-            { inlineData: { mimeType: "application/pdf", data: pdfBase64 } },
-          ],
+  const response = await withIngestionLlmSlot(() =>
+    withProviderRetry(() =>
+      ai.models.generateContent({
+        model: env.LLM_MODEL_FAST,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { text: PROMPTS.transcribePage },
+              { inlineData: { mimeType: "application/pdf", data: pdfBase64 } },
+            ],
+          },
+        ],
+        config: {
+          thinkingConfig: { thinkingBudget: 0 },
+          abortSignal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
         },
-      ],
-      config: {
-        abortSignal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
-      },
-    }),
+      }),
+    ),
   );
   logLlmUsage("transcribePage", env.LLM_MODEL_FAST, Date.now() - startedAt, response.usageMetadata);
 
@@ -151,7 +155,7 @@ export async function generateOverview(input: {
     return null;
   }
 
-  const ai = getClient();
+  const ai = getGenAiClient();
   const safeExcerpt = escapeDocumentTags(input.excerpt);
   const headingsBlock =
     input.headings.length > 0 ? input.headings.join("\n") : "(no explicit headings)";
@@ -169,15 +173,18 @@ ${safeExcerpt}
   for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
     try {
       const startedAt = Date.now();
-      const response = await withProviderRetry(() =>
-        ai.models.generateContent({
-          model: env.LLM_MODEL_FAST,
-          contents: userPrompt,
-          config: {
-            responseMimeType: "application/json",
-            abortSignal: AbortSignal.timeout(OVERVIEW_TIMEOUT_MS),
-          },
-        }),
+      const response = await withIngestionLlmSlot(() =>
+        withProviderRetry(() =>
+          ai.models.generateContent({
+            model: env.LLM_MODEL_FAST,
+            contents: userPrompt,
+            config: {
+              responseMimeType: "application/json",
+              thinkingConfig: { thinkingBudget: 0 },
+              abortSignal: AbortSignal.timeout(OVERVIEW_TIMEOUT_MS),
+            },
+          }),
+        ),
       );
       logLlmUsage("overview", env.LLM_MODEL_FAST, Date.now() - startedAt, response.usageMetadata);
 
@@ -234,7 +241,7 @@ export async function rewriteQuery(
 
   const combined = createCombinedAbortSignal(REWRITE_TIMEOUT_MS, externalSignal);
   try {
-    const ai = getClient();
+    const ai = getGenAiClient();
     const historyLines = history
       .slice(-4)
       .map((turn) => `${turn.role}: ${turn.content}`)
@@ -246,6 +253,7 @@ export async function rewriteQuery(
         model: env.LLM_MODEL_FAST,
         contents: `${PROMPTS.rewriteQuery}\n\nConversation:\n${historyLines}\n\nFollow-up question: ${question}`,
         config: {
+          thinkingConfig: { thinkingBudget: 0 },
           abortSignal: combined.signal,
         },
       }),
@@ -289,7 +297,7 @@ export async function summarizeVersionChanges(
   if (diffs.length === 0) {
     return [];
   }
-  const ai = getClient();
+  const ai = getGenAiClient();
   const payload = diffs.map((d) => ({
     id: d.id,
     kind: d.kind,
@@ -304,15 +312,18 @@ export async function summarizeVersionChanges(
 
   for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
     const startedAt = Date.now();
-    const response = await withProviderRetry(() =>
-      ai.models.generateContent({
-        model: env.LLM_MODEL_FAST,
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          abortSignal: AbortSignal.timeout(OVERVIEW_TIMEOUT_MS),
-        },
-      }),
+    const response = await withIngestionLlmSlot(() =>
+      withProviderRetry(() =>
+        ai.models.generateContent({
+          model: env.LLM_MODEL_FAST,
+          contents: prompt,
+          config: {
+            responseMimeType: "application/json",
+            thinkingConfig: { thinkingBudget: 0 },
+            abortSignal: AbortSignal.timeout(OVERVIEW_TIMEOUT_MS),
+          },
+        }),
+      ),
     );
     logLlmUsage(
       "summarizeVersionChanges",
@@ -374,22 +385,25 @@ export async function extractWatchOuts(input: {
   if (!input.body.trim()) {
     return [];
   }
-  const ai = getClient();
+  const ai = getGenAiClient();
   const safeBody = escapeDocumentTags(input.body);
   const safeTitle = input.title.replace(/"/g, "'");
   const prompt = `${PROMPTS.extractWatchOuts}\n\n<document title="${safeTitle}">\n${safeBody}\n</document>`;
 
   for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
     const startedAt = Date.now();
-    const response = await withProviderRetry(() =>
-      ai.models.generateContent({
-        model: env.LLM_MODEL_FAST,
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          abortSignal: AbortSignal.timeout(WATCHOUTS_TIMEOUT_MS),
-        },
-      }),
+    const response = await withIngestionLlmSlot(() =>
+      withProviderRetry(() =>
+        ai.models.generateContent({
+          model: env.LLM_MODEL_FAST,
+          contents: prompt,
+          config: {
+            responseMimeType: "application/json",
+            thinkingConfig: { thinkingBudget: env.LLM_THINKING_WATCHOUTS },
+            abortSignal: AbortSignal.timeout(WATCHOUTS_TIMEOUT_MS),
+          },
+        }),
+      ),
     );
     logLlmUsage(
       "extractWatchOuts",
@@ -423,7 +437,7 @@ export async function streamAnswer(params: {
   onToken: (text: string) => void;
   signal?: AbortSignal;
 }): Promise<string> {
-  const ai = getClient();
+  const ai = getGenAiClient();
   const contents = [
     ...params.history.slice(-4).map((turn) => ({
       role: turn.role === "USER" ? ("user" as const) : ("model" as const),
@@ -452,6 +466,7 @@ export async function streamAnswer(params: {
         contents,
         config: {
           systemInstruction: PROMPTS.answer,
+          thinkingConfig: { thinkingBudget: env.LLM_THINKING_ANSWER },
           abortSignal: combined.signal,
         },
       });

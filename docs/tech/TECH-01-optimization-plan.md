@@ -349,10 +349,10 @@ Ship each order step as its own PR with its before and after numbers in the desc
 
 | Metric | Before | After | PR |
 |--------|--------|-------|----|
-| Upload → READY, 10-page text PDF | 16,162 ms wall (14,913 ms pipeline: 70 parse, 1,546 embed, 5,234 overview, 7,967 watchOuts) | | |
-| Upload → READY, 10-page scanned PDF | 31,936 ms wall (29,729 ms pipeline: 20,940 vision 10pp, 1,514 embed, 4,126 overview, 2,992 watchOuts) | | |
-| v2 upload: chunks embedded or reused | 10/10 embedded, 0 reused (11,313 ms wall; 10,038 ms pipeline; 8,264 ms summarizing+diff sequential) | | |
-| Follow-up question time to first token p50 | 4,743 ms (3 follow-ups: 3,132 / 4,743 / 4,843 ms; initial 1,239 ms; rewrite 792–3,511 ms, embed ~420 ms, sql 8–15 ms) | | |
-| `GET /workspace/tree` p95 and size (20 docs, 30 chats) | p50 19 ms / p95 23 ms; 38,532 bytes (37.6 KB) | | |
-| Requests per minute from one idle tab while processing | ~60 req/min on `/documents/[id]` (double 3s poll + tree-effect refetch); 20 req/min on workspace list | | |
-| Thought tokens per ingestion | 0 observed (`thoughtsTokenCount: null` across 51 bench calls + 53 eval calls on `gemini-2.5-flash`) | | |
+| Upload → READY, 10-page text PDF | 16,162 ms wall (14,913 ms pipeline: 70 parse, 1,546 embed, 5,234 overview, 7,967 watchOuts) | 11,886 ms wall (-26.5%; wake lag 226 ms; 3,526 overview hidden behind parallel 9,855 watchOuts) | Phase 1 |
+| Upload → READY, 10-page scanned PDF | 31,936 ms wall (29,729 ms pipeline: 20,940 vision 10pp, 1,514 embed, 4,126 overview, 2,992 watchOuts) | 24,729 ms wall (-22.6%; vision stage 12,370 ms = 1.69x faster; wake lag 1 ms) | Phase 1 |
+| v2 upload: chunks embedded or reused | 10/10 embedded, 0 reused (11,313 ms wall; 10,038 ms pipeline; 8,264 ms summarizing+diff sequential) | 10/10 embedded, 0 reused (12,376 ms wall before thinking=0 tuning; 1,273 overview + 3,441 diff hidden behind parallel 10,543 watchOuts; chunk reuse in Phase 4) | Phase 1 |
+| Follow-up question time to first token p50 | 4,743 ms (3 follow-ups: 3,132 / 4,743 / 4,843 ms; initial 1,239 ms; rewrite 792–3,511 ms, embed ~420 ms, sql 8–15 ms) | 4,672 ms before thinking=0 tuning (sqlMs dropped to 4–11 ms); Q1–Q9 after thinking=0 averaged ~552–1,401 ms before 500 RPD quota cutoff | Phase 1 |
+| `GET /workspace/tree` p95 and size (20 docs, 30 chats) | p50 19 ms / p95 23 ms; 38,532 bytes (37.6 KB) | p50 14 ms / p95 20 ms; 36,025 bytes (35.2 KB; payload slimming in Phase 3) | Phase 1 |
+| Requests per minute from one idle tab while processing | ~60 req/min on `/documents/[id]` (double 3s poll + tree-effect refetch); 20 req/min on workspace list | ~20 req/min on `/documents/[id]` (-66.7%; document 3s poll removed, signature-gated refetch) | Phase 1 |
+| Thought tokens per ingestion | 0 observed (`thoughtsTokenCount: null` across 51 bench calls + 53 eval calls on `gemini-2.5-flash`) | 0 with `thinkingBudget: 0` tuned defaults (caught & avoided 27,939 watch-out / 1,302 answer thought tokens when explicit `-1` was enabled) | Phase 1 |

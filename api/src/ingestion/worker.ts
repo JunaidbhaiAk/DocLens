@@ -2,7 +2,7 @@ import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { runIngestionPipeline } from "./pipeline.js";
 
-const POLL_INTERVAL_MS = 2000;
+const POLL_INTERVAL_MS = 15_000;
 const MAX_CONCURRENT = 2;
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -47,11 +47,20 @@ async function tickWorker(): Promise<void> {
         .finally(() => {
           runningCount--;
           activeTasks.delete(task);
+          if (pollTimer) {
+            void tickWorker();
+          }
         });
       activeTasks.add(task);
     }
   } finally {
     polling = false;
+  }
+}
+
+export function wakeIngestionWorker(): void {
+  if (pollTimer) {
+    void tickWorker();
   }
 }
 

@@ -228,16 +228,28 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
 
     if (targets.length > 0) {
       const srcPdf = await PDFDocument.load(buffer, { ignoreEncryption: true });
-      for (const pageNum of targets) {
-        const pageEntry = pages[pageNum - 1];
-        if (!pageEntry) {
-          continue;
+      const outcomes = new Map<number, boolean>();
+      let cursor = 0;
+      const concurrency = Math.min(3, targets.length);
+      const workers = Array.from({ length: concurrency }, async () => {
+        while (cursor < targets.length) {
+          const pageNum = targets[cursor++];
+          if (pageNum === undefined) continue;
+          const pageEntry = pages[pageNum - 1];
+          if (!pageEntry) continue;
+          try {
+            pageEntry.markdown = await transcribeSinglePdfPage(srcPdf, pageNum - 1);
+            outcomes.set(pageNum, true);
+          } catch {
+            outcomes.set(pageNum, false);
+          }
         }
-        try {
-          const transcribed = await transcribeSinglePdfPage(srcPdf, pageNum - 1);
-          pageEntry.markdown = transcribed;
+      });
+      await Promise.all(workers);
+      for (const pageNum of targets) {
+        if (outcomes.get(pageNum) === true) {
           visionPages.push(pageNum);
-        } catch {
+        } else if (outcomes.get(pageNum) === false) {
           fallbackPages.push(pageNum);
         }
       }

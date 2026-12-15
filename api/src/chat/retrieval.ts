@@ -52,48 +52,49 @@ export async function retrieveChunks(
       : Prisma.empty;
 
   const sqlStart = Date.now();
-  const vectorRows = await prisma.$queryRaw<VectorCandidateRow[]>`
-    SELECT
-      c.id AS "chunkId",
-      c."documentId",
-      c."versionId",
-      d.title AS "documentTitle",
-      dv."versionNumber",
-      c.content,
-      c."sectionPath",
-      c."pageStart",
-      c."pageEnd",
-      (1 - (c.embedding <=> ${vecStr}::vector))::float AS similarity
-    FROM "Chunk" c
-    JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
-    JOIN "DocumentVersion" dv ON dv.id = c."versionId"
-    WHERE c."userId" = ${userId}::uuid
-      ${scopeFilter}
-    ORDER BY c.embedding <=> ${vecStr}::vector ASC
-    LIMIT ${CANDIDATE_LIMIT}
-  `;
-
-  const keywordRows = await prisma.$queryRaw<KeywordCandidateRow[]>`
-    SELECT
-      c.id AS "chunkId",
-      c."documentId",
-      c."versionId",
-      d.title AS "documentTitle",
-      dv."versionNumber",
-      c.content,
-      c."sectionPath",
-      c."pageStart",
-      c."pageEnd",
-      ts_rank_cd(to_tsvector('simple', c."embedText"), websearch_to_tsquery('simple', ${query}))::float AS rank
-    FROM "Chunk" c
-    JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
-    JOIN "DocumentVersion" dv ON dv.id = c."versionId"
-    WHERE c."userId" = ${userId}::uuid
-      ${scopeFilter}
-      AND to_tsvector('simple', c."embedText") @@ websearch_to_tsquery('simple', ${query})
-    ORDER BY rank DESC
-    LIMIT ${CANDIDATE_LIMIT}
-  `;
+  const [vectorRows, keywordRows] = await Promise.all([
+    prisma.$queryRaw<VectorCandidateRow[]>`
+      SELECT
+        c.id AS "chunkId",
+        c."documentId",
+        c."versionId",
+        d.title AS "documentTitle",
+        dv."versionNumber",
+        c.content,
+        c."sectionPath",
+        c."pageStart",
+        c."pageEnd",
+        (1 - (c.embedding <=> ${vecStr}::vector))::float AS similarity
+      FROM "Chunk" c
+      JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
+      JOIN "DocumentVersion" dv ON dv.id = c."versionId"
+      WHERE c."userId" = ${userId}::uuid
+        ${scopeFilter}
+      ORDER BY c.embedding <=> ${vecStr}::vector ASC
+      LIMIT ${CANDIDATE_LIMIT}
+    `,
+    prisma.$queryRaw<KeywordCandidateRow[]>`
+      SELECT
+        c.id AS "chunkId",
+        c."documentId",
+        c."versionId",
+        d.title AS "documentTitle",
+        dv."versionNumber",
+        c.content,
+        c."sectionPath",
+        c."pageStart",
+        c."pageEnd",
+        ts_rank_cd(to_tsvector('simple', c."embedText"), websearch_to_tsquery('simple', ${query}))::float AS rank
+      FROM "Chunk" c
+      JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
+      JOIN "DocumentVersion" dv ON dv.id = c."versionId"
+      WHERE c."userId" = ${userId}::uuid
+        ${scopeFilter}
+        AND to_tsvector('simple', c."embedText") @@ websearch_to_tsquery('simple', ${query})
+      ORDER BY rank DESC
+      LIMIT ${CANDIDATE_LIMIT}
+    `,
+  ]);
   const sqlMs = Date.now() - sqlStart;
 
   const bestSimilarity = vectorRows[0]?.similarity ?? 0;
