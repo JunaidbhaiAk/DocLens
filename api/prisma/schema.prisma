@@ -111,6 +111,7 @@ model DocumentVersion {
   pageCount     Int?
   parseStats    Json?
   overview      Json?
+  watchOuts     Json?
   errorCode     String?
   errorMessage  String?
   readyAt       DateTime?

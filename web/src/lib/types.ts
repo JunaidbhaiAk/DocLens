@@ -18,6 +18,39 @@ export interface DocumentOverviewDto {
   suggestedQuestions: string[];
 }
 
+export type WatchOutCategory =
+  | "NOT_COVERED"
+  | "COSTS_AND_PENALTIES"
+  | "DEADLINES"
+  | "RENEWALS_AND_LOCK_INS"
+  | "YOUR_OBLIGATIONS"
+  | "LIMITS_AND_CAPS";
+
+export interface WatchOutItemDto {
+  id: string;
+  category: WatchOutCategory;
+  title: string;
+  quote: string;
+  page: number | null;
+  sectionPath: string | null;
+  keyFigures: string[];
+  limitsQuote: string | null;
+  limitsPage: number | null;
+  question: string;
+  changeStatus: "NEW" | "CHANGED" | null;
+  previousFigure: string | null;
+  changedFigure: string | null;
+}
+
+export interface DocumentWatchOutsDto {
+  status: "READY" | "UNAVAILABLE";
+  items: WatchOutItemDto[];
+  totalFound: number;
+  cappedAtPages: number | null;
+  versionNumber: number;
+  generatedAt: string;
+}
+
 export interface VersionChangeMetaDto {
   id: string;
   status: "READY" | "UNAVAILABLE";
@@ -95,6 +128,8 @@ export interface DocumentListDto {
   versionCount: number;
   citedMessageCount: number;
   suggestedQuestions: string[];
+  watchOutCount: number;
+  watchOutQuestions: string[];
   currentVersion: VersionSummaryDto | null;
   latestVersion: VersionSummaryDto | null;
   pendingVersion: VersionSummaryDto | null;
@@ -105,6 +140,7 @@ export interface DocumentVersionDetailDto extends VersionSummaryDto {
   sizeBytes: number;
   citedMessageCount: number;
   overview: DocumentOverviewDto | null;
+  watchOuts: DocumentWatchOutsDto | null;
 }
 
 export interface FolderBreadcrumbDto {

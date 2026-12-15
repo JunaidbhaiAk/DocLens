@@ -18,6 +18,7 @@ vi.mock("../src/lib/llm.js", () => ({
   summarizeVersionChanges: vi.fn(async (diffs: Array<{ id: string; fallbackTitle: string }>) =>
     diffs.map((d) => ({ id: d.id, title: d.fallbackTitle })),
   ),
+  extractWatchOuts: vi.fn(async () => []),
 }));
 
 import { app } from "../src/app.js";

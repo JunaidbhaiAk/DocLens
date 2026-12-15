@@ -5,6 +5,7 @@ import { env } from "../env.js";
 import { AppError } from "./errors.js";
 
 const OVERVIEW_TIMEOUT_MS = 30_000;
+const WATCHOUTS_TIMEOUT_MS = 45_000;
 const TRANSCRIBE_TIMEOUT_MS = 30_000;
 const REWRITE_TIMEOUT_MS = 30_000;
 const ANSWER_TIMEOUT_MS = 60_000;
@@ -297,6 +298,76 @@ export async function summarizeVersionChanges(
   }
 
   return [];
+}
+
+const rawWatchOutCategorySchema = z.enum([
+  "NOT_COVERED",
+  "COSTS_AND_PENALTIES",
+  "DEADLINES",
+  "RENEWALS_AND_LOCK_INS",
+  "YOUR_OBLIGATIONS",
+  "LIMITS_AND_CAPS",
+]);
+
+export const rawWatchOutCandidateSchema = z.object({
+  category: rawWatchOutCategorySchema,
+  title: z.string().trim().min(1).max(200),
+  quote: z.string().trim().min(1).max(1000),
+  page: z.number().int().positive().nullable().optional(),
+  keyFigures: z.array(z.string().trim().min(1).max(80)).max(10).optional().default([]),
+  limitsQuote: z.string().trim().min(1).max(1000).nullable().optional(),
+  limitsPage: z.number().int().positive().nullable().optional(),
+  question: z.string().trim().min(1).max(300).optional(),
+});
+
+export type RawWatchOutCandidate = z.infer<typeof rawWatchOutCandidateSchema>;
+
+const rawWatchOutsResponseSchema = z.union([
+  z.array(rawWatchOutCandidateSchema).max(40),
+  z.object({ items: z.array(rawWatchOutCandidateSchema).max(40) }).transform((v) => v.items),
+  z.object({ watchOuts: z.array(rawWatchOutCandidateSchema).max(40) }).transform((v) => v.watchOuts),
+]);
+
+export async function extractWatchOuts(input: {
+  title: string;
+  body: string;
+}): Promise<RawWatchOutCandidate[]> {
+  if (!input.body.trim()) {
+    return [];
+  }
+  const ai = getClient();
+  const safeBody = escapeDocumentTags(input.body);
+  const safeTitle = input.title.replace(/"/g, "'");
+  const prompt = `${PROMPTS.extractWatchOuts}\n\n<document title="${safeTitle}">\n${safeBody}\n</document>`;
+
+  for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
+    const response = await withProviderRetry(() =>
+      ai.models.generateContent({
+        model: env.LLM_MODEL_FAST,
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          abortSignal: AbortSignal.timeout(WATCHOUTS_TIMEOUT_MS),
+        },
+      }),
+    );
+
+    const raw = response.text?.trim();
+    if (!raw) {
+      continue;
+    }
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      const validated = rawWatchOutsResponseSchema.safeParse(parsed);
+      if (validated.success) {
+        return validated.data;
+      }
+    } catch {
+      // Retry malformed JSON once before falling back to unavailable state.
+    }
+  }
+
+  throw new AppError(503, "AI_UNAVAILABLE", "Watch-outs are temporarily unavailable.");
 }
 
 export async function streamAnswer(params: {

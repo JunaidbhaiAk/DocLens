@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { env } from "../env.js";
+import { parseStoredWatchOuts } from "../ingestion/watchOuts.js";
 import {
   buildFolderBreadcrumbs,
   listUserFolderRecords,
@@ -232,6 +233,7 @@ export async function getDocumentDetail(userId: string, documentId: string) {
           pageCount: true,
           parseStats: true,
           overview: true,
+          watchOuts: true,
           errorCode: true,
           errorMessage: true,
           readyAt: true,
@@ -292,6 +294,7 @@ export async function getDocumentDetail(userId: string, documentId: string) {
       pageCount: v.pageCount,
       parseStats: v.parseStats,
       overview: v.overview,
+      watchOuts: parseStoredWatchOuts(v.watchOuts),
       errorCode: v.errorCode,
       errorMessage: v.errorMessage,
       readyAt: v.readyAt,

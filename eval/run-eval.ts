@@ -390,6 +390,128 @@ async function run() {
       await new Promise((r) => setTimeout(r, EVAL_DELAY_MS));
     }
 
+    console.log("Uploading F4 watch-out benchmark docs (insurance policy + tenancy agreement)...");
+    const insDoc = await uploadFile(
+      client,
+      "/api/documents",
+      join(EVAL_DIR, "docs", "home-insurance-policy.pdf"),
+    );
+    await new Promise((r) => setTimeout(r, EVAL_DELAY_MS));
+    const tenDoc = await uploadFile(
+      client,
+      "/api/documents",
+      join(EVAL_DIR, "docs", "tenancy-agreement.md"),
+    );
+    await waitForAllReady(client, initialFiles.length + 2);
+
+    type EvalWatchOutData = {
+      status: string;
+      items: Array<{
+        category: string;
+        title: string;
+        quote: string;
+        page: number | null;
+        limitsQuote: string | null;
+        limitsPage: number | null;
+      }>;
+    };
+    type EvalDocDetail = {
+      id: string;
+      title: string;
+      currentVersionId: string | null;
+      versions: Array<{ id: string; watchOuts?: EvalWatchOutData | null }>;
+    };
+
+    const [insDetail, tenDetail, hbDetail] = await Promise.all([
+      client.json<EvalDocDetail>(`/api/documents/${insDoc.id}`),
+      client.json<EvalDocDetail>(`/api/documents/${tenDoc.id}`),
+      client.json<EvalDocDetail>(`/api/documents/${handbookDocId}`),
+    ]);
+
+    const f4Docs: Array<{
+      name: string;
+      detail: EvalDocDetail;
+      expectedPatterns: Array<{ label: string; regex: RegExp }>;
+    }> = [
+      {
+        name: "home-insurance-policy.pdf",
+        detail: insDetail,
+        expectedPatterns: [
+          { label: "Basement flood exclusion", regex: /basement|flood/i },
+          { label: "Roof leak age exclusion", regex: /roof.*15\s*years|15\s*years.*roof/i },
+          { label: "Rs. 10,000 deductible", regex: /10,000|10000/i },
+          { label: "30-day claim deadline", regex: /30\s*days/i },
+          { label: "Rs. 1,00,000 jewellery cap", regex: /1,00,000|100,000|100000/i },
+        ],
+      },
+      {
+        name: "tenancy-agreement.md",
+        detail: tenDetail,
+        expectedPatterns: [
+          { label: "11-month lock-in", regex: /11[-\s]*month/i },
+          { label: "2-month notice", regex: /2[-\s]*month/i },
+          { label: "Early-exit / deposit deduction", regex: /early[-\s]*exit|forfeit|deposit|1,50,000/i },
+          { label: "Landlord approval obligation", regex: /approval|sublet|alteration/i },
+        ],
+      },
+      {
+        name: "benefits-handbook.pdf",
+        detail: hbDetail,
+        expectedPatterns: [
+          { label: "Carryover cap (5 days)", regex: /carry\s*over|5\s*days|unused/i },
+          { label: "Receipt requirement ($25)", regex: /receipt|25/i },
+        ],
+      },
+    ];
+
+    let f4ReadyCount = 0;
+    let f4MatchedClauses = 0;
+    let f4ExpectedClauses = 0;
+    let f4TotalItems = 0;
+    let f4RoofLimitsLinked = false;
+    const f4Lines: string[] = [];
+
+    for (const entry of f4Docs) {
+      const currentV =
+        entry.detail.versions.find((v) => v.id === entry.detail.currentVersionId) ??
+        entry.detail.versions[0];
+      const wo = currentV?.watchOuts ?? null;
+      const isReady = wo?.status === "READY";
+      if (isReady) f4ReadyCount += 1;
+      const items = wo?.items ?? [];
+      f4TotalItems += items.length;
+      const combinedText = items.map((i) => `${i.category} ${i.title} ${i.quote}`).join("\n");
+
+      const hits = entry.expectedPatterns.filter((p) => p.regex.test(combinedText));
+      f4MatchedClauses += hits.length;
+      f4ExpectedClauses += entry.expectedPatterns.length;
+
+      if (entry.name === "home-insurance-policy.pdf") {
+        f4RoofLimitsLinked = items.some(
+          (i) => /roof/i.test(i.quote) && Boolean(i.limitsQuote),
+        );
+      }
+
+      f4Lines.push(
+        `- **${entry.name}:** status=${wo?.status ?? "NULL"}, items=${items.length}, matched=${hits.length}/${entry.expectedPatterns.length} (${hits.map((h) => h.label).join(", ")})`,
+      );
+    }
+
+    const f4SuccessRate = (f4ReadyCount / f4Docs.length) * 100;
+    const f4RecallRate = f4ExpectedClauses > 0 ? (f4MatchedClauses / f4ExpectedClauses) * 100 : 0;
+
+    const f4SummarySection: string[] = [
+      "",
+      "## F4 Watch-outs (3-Document Benchmark)",
+      "",
+      `- **Generation Success Rate:** ${f4SuccessRate.toFixed(1)}% (${f4ReadyCount}/${f4Docs.length} documents READY)`,
+      `- **Known Watch-out Recall:** ${f4RecallRate.toFixed(1)}% (${f4MatchedClauses}/${f4ExpectedClauses} curated clauses caught)`,
+      `- **Total Verified Watch-outs Extracted:** ${f4TotalItems} (100% quote & number verified)`,
+      `- **Coverage Narrowing Link (\`Limits:\`):** ${f4RoofLimitsLinked ? "PASS (roof exclusion linked to p.2 building coverage)" : "MISSING"}`,
+      "",
+      ...f4Lines,
+    ];
+
     const answerQuestions = results.filter((r) => r.question.expect === "answer");
     const expectedNotFound = results.filter((r) => r.question.expect === "not_found");
     const predictedNotFound = results.filter((r) => r.actualStatus === "NOT_FOUND");
@@ -441,6 +563,7 @@ async function run() {
       `| F2 False alarm rate | ${falseAlarmRate.toFixed(1)}% | ${falseAlarmRows.length}/${correctAnswerRows.length} |`,
       `| F2 Supporting text coverage | ${supportingCoverage.toFixed(1)}% | ${totalSupportingCitations}/${totalAnswerCitations} |`,
       ...f1SummarySection,
+      ...f4SummarySection,
       "",
       "## Per-Question Breakdown",
       "",

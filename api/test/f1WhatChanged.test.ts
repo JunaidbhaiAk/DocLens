@@ -38,6 +38,7 @@ vi.mock("../src/lib/llm.js", () => ({
   rewriteQuery: vi.fn(async (_h: unknown, q: string) => q),
   streamAnswer: mockStreamAnswer,
   summarizeVersionChanges: mockSummarizeChanges,
+  extractWatchOuts: vi.fn(async () => []),
 }));
 
 import { app } from "../src/app.js";

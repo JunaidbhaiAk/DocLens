@@ -89,6 +89,7 @@ flowchart LR
 
 - **Version swap & What Changed (`F1`):** Uploading a new version checks for active `QUEUED`/`PROCESSING` versions (`409 VERSION_PROCESSING`) and identical `sha256` hashes (`409 DUPLICATE_VERSION`).
 - While v2 processes, retrieval continues serving v1. Right before v2 goes live, ingestion compares v1 and v2 chunks, verifies numeric/wording quotes in pure TypeScript, and labels changes in one fast Gemini JSON call (`NUMBERS` first, never blocking v2 activation if AI is unavailable). Once v2 finishes, a single `prisma.$transaction` updates `Document.currentVersionId`, marks v2 `READY`, marks v1 `SUPERSEDED`, deletes all v1 chunks, and saves `VersionChangeSummary`. Older chat answers citing superseded versions show outdated banners (`Passage changed` / `Passage unchanged`), an orange dot in chat history, `Re-ask on version n`, and side-by-side comparison.
+- **Watch-outs scan (`F4`):** Ingestion scans the full document (up to `MAX_PAGES=50` / `200k` chars) in one Gemini JSON call without blocking `READY` if AI fails. Every extracted clause is verified verbatim against extracted text and title numbers are checked via `numberUtils.ts` (unsupported clauses or advice phrasing are dropped; exclusions that limit earlier coverage display `Limits:` when both quotes verify). Stored on `DocumentVersion.watchOuts`, grouped in 6 risk categories (`Not covered`, `Costs and penalties`, `Deadlines`, `Renewals and lock-ins`, `Your obligations`, `Limits and caps`, max 12 shown by default with `Show all`), diffed against prior versions (`New in version n` / `Changed in version n`), clickable to open the proof pane / PDF highlight, and askable in one click (`Ask about this`).
 - Deleting a document (or an old `SUPERSEDED`/`FAILED` version) runs inside one `prisma.$transaction`: any assistant answers that cited it are updated to `_This answer was removed because a source document was deleted._` (`status: REDACTED`), citation snapshots are nulled with `sourceDeleted: true`, DB rows cascade, and disk files are removed after commit.
 
 ---
@@ -139,7 +140,7 @@ cd api
 npm run typecheck && npm test
 ```
 
-Current suite: **15 test files, 50 tests passing** (`health`, `auth`, `upload`, `chunker`, `ingestion`, `citations`, `chat`, `folders`, `limits`, `isolation`, `versioning`, `deletion`, `edgeCases`, `f2Verification`, `f1WhatChanged`).
+Current suite: **16 test files, 52 tests passing** (`health`, `auth`, `upload`, `chunker`, `ingestion`, `citations`, `chat`, `folders`, `limits`, `isolation`, `versioning`, `deletion`, `edgeCases`, `f2Verification`, `f1WhatChanged`, `f4WatchOuts`).
 
 Web typecheck:
 
@@ -181,7 +182,7 @@ Observed results from [eval/results.md](eval/results.md) (25 questions across PD
 
 1. Sign up at `/signup` on `http://localhost:3000`.
 2. Upload a PDF with tables (e.g. `eval/docs/benefits-handbook.pdf`); watch status transition to `Ready`.
-3. Open the document detail view to inspect the generated overview and suggested questions.
+3. Open the document detail view to inspect the generated overview, suggested questions, and **Watch-outs** fine-print scan (`Not covered`, `Costs and penalties`, `Deadlines`); click a watch-out quote to highlight the cited PDF page or click `Ask about this`.
 4. Ask a table question in `/chat` (e.g., annual leave days); click the `[1]` citation chip and open the PDF at the cited page.
 5. Upload `eval/docs/v2/benefits-handbook.pdf` as v2; open `What changed` to see numeric diffs (`15 days → 20 days`, `$1,200 → $1,500`, `$75 → $90`) and affected chat answers, then click `Re-ask on version 2` + `Compare` in chat to verify side-by-side changes.
 6. Ask an unanswerable question and show `"I couldn't find this in your documents."`

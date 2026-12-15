@@ -12,6 +12,8 @@ import { parseDocx } from "./parseDocx.js";
 import { parsePdf } from "./parsePdf.js";
 import { parseText } from "./parseText.js";
 import { IngestionError, type ParsedDocument } from "./types.js";
+import { parseStoredWatchOuts } from "./watchOuts.js";
+import { generateDocumentWatchOuts } from "./watchOutsGenerate.js";
 
 const CHUNK_INSERT_BATCH = 100;
 
@@ -29,6 +31,7 @@ async function ensureVersionAlive(versionId: string) {
       id: true,
       documentId: true,
       userId: true,
+      versionNumber: true,
       storageKey: true,
       mimeType: true,
       document: {
@@ -170,6 +173,22 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
     });
 
     const overview = await generateDocumentOverview(version.document.title, parsed.pages);
+    const previousVersion =
+      version.document.currentVersionId && version.document.currentVersionId !== versionId
+        ? await prisma.documentVersion.findFirst({
+            where: { id: version.document.currentVersionId, userId: version.userId },
+            select: { watchOuts: true },
+          })
+        : null;
+    const watchOuts = await generateDocumentWatchOuts({
+      documentId: version.documentId,
+      versionId: version.id,
+      versionNumber: version.versionNumber,
+      title: version.document.title,
+      pages: parsed.pages,
+      chunks,
+      previousWatchOuts: parseStoredWatchOuts(previousVersion?.watchOuts),
+    });
     const preparedDiff = await prepareVersionDiff({
       fromVersionId: version.document.currentVersionId,
       toVersionId: versionId,
@@ -209,6 +228,7 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
           pageCount: parsed.pageCount,
           parseStats: parsed.parseStats as unknown as Prisma.InputJsonValue,
           overview: overview ? (overview as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
+          watchOuts: watchOuts as unknown as Prisma.InputJsonValue,
           errorCode: null,
           errorMessage: null,
           readyAt: new Date(),

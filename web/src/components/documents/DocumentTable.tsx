@@ -79,6 +79,11 @@ export function DocumentTable({ documents, showFolder = false }: DocumentTablePr
                     {folderName}
                   </span>
                 ) : null}
+                {doc.watchOutCount > 0 ? (
+                  <span className="hidden shrink-0 text-xs tabular-nums text-muted-foreground md:inline">
+                    {doc.watchOutCount === 1 ? "1 watch-out" : `${doc.watchOutCount} watch-outs`}
+                  </span>
+                ) : null}
               </Link>
 
               <span className="w-10 shrink-0 font-mono text-xs text-muted-foreground">

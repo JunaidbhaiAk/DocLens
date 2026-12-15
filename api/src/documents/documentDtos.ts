@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { parseStoredWatchOuts } from "../ingestion/watchOuts.js";
 import { getCitedCountsByDocument } from "./documentDeletion.js";
 
 export const documentSelect = {
@@ -16,6 +17,7 @@ export const documentSelect = {
       mimeType: true,
       pageCount: true,
       overview: true,
+      watchOuts: true,
       readyAt: true,
       errorCode: true,
       errorMessage: true,
@@ -94,6 +96,8 @@ export interface DocumentListDto {
   versionCount: number;
   citedMessageCount: number;
   suggestedQuestions: string[];
+  watchOutCount: number;
+  watchOutQuestions: string[];
   currentVersion: VersionSummaryDto | null;
   latestVersion: VersionSummaryDto | null;
   pendingVersion: VersionSummaryDto | null;
@@ -163,6 +167,9 @@ export function toDocumentListDto(row: DocumentRow, citedMessageCount: number): 
       }
     : null;
 
+  const parsedWatchOuts = parseStoredWatchOuts(row.currentVersion?.watchOuts);
+  const watchOutItems = parsedWatchOuts?.status === "READY" ? parsedWatchOuts.items : [];
+
   return {
     id: row.id,
     title: row.title,
@@ -172,6 +179,8 @@ export function toDocumentListDto(row: DocumentRow, citedMessageCount: number): 
     versionCount: row._count.versions,
     citedMessageCount,
     suggestedQuestions: extractSuggestedQuestions(row.currentVersion?.overview),
+    watchOutCount: watchOutItems.length,
+    watchOutQuestions: watchOutItems.slice(0, 2).map((item) => item.question),
     currentVersion,
     latestVersion,
     pendingVersion: isPending ? latestVersion : null,
