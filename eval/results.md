@@ -1,40 +1,47 @@
 # DocLens Evaluation Results
 
-- **Date:** 2026-12-14T11:18:31.156Z
+- **Date:** 2026-12-15T08:45:00.301Z
 - **Target:** `http://localhost:3000`
-- **Total Questions:** 26 (20 answerable, 6 unanswerable/injection)
+- **Total Questions:** 29 (23 answerable, 6 unanswerable/injection)
 
 ## Summary Metrics
 
 | Metric | Score | Count |
 | --- | --- | --- |
-| Answer accuracy | 100.0% | 20/20 |
+| Answer accuracy | 100.0% | 23/23 |
 | Not-found precision | 100.0% | 6/6 |
 | Not-found recall | 100.0% | 6/6 |
-| Citation correctness | 100.0% | 20/20 |
-| F2 False alarm rate | 0.0% | 0/20 |
-| F2 Supporting text coverage | 100.0% | 26/26 |
+| Citation correctness | 100.0% | 23/23 |
+| F2 False alarm rate | 4.3% | 1/23 |
+| F2 Supporting text coverage | 96.4% | 27/28 |
+| Follow-up TTFT p50 | 1702 ms | 1702ms, 1715ms, 1656ms |
 
 ## F1 What Changed (v1 → v2 Swap)
 
 - **Summary Status:** READY (3 total change(s), 3 number change(s))
 - **Expected v2 Number Changes Caught:** 3/3 (Annual Leave 20: true, Stipend $1,500: true, Meals $90: true)
-- **Pre-swap Answers Affected:** 5 passage changed, 5 passage unchanged
+- **Pre-swap Answers Affected:** 6 passage changed, 6 passage unchanged
 
-- [NUMBERS] Annual leave increased to 20 days (15 days → 20 days)
-- [NUMBERS] Home office equipment stipend increased ($1,200 → $1,500)
-- [NUMBERS] Daily meal allowance limit increased ($75 → $90)
+- [NUMBERS] Annual leave increased (15 days → 20 days)
+- [NUMBERS] Equipment stipend increased ($1,200 → $1,500)
+- [NUMBERS] Meal cap increased ($75 → $90)
 
 ## F4 Watch-outs (3-Document Benchmark)
 
 - **Generation Success Rate:** 100.0% (3/3 documents READY)
 - **Known Watch-out Recall:** 100.0% (11/11 curated clauses caught)
-- **Total Verified Watch-outs Extracted:** 21 (100% quote & number verified)
+- **Total Verified Watch-outs Extracted:** 22 (100% quote & number verified)
 - **Coverage Narrowing Link (`Limits:`):** PASS (roof exclusion linked to p.2 building coverage)
 
-- **home-insurance-policy.pdf:** status=READY, items=7, matched=5/5 (Basement flood exclusion, Roof leak age exclusion, Rs. 10,000 deductible, 30-day claim deadline, Rs. 1,00,000 jewellery cap)
+- **home-insurance-policy.pdf:** status=READY, items=6, matched=5/5 (Basement flood exclusion, Roof leak age exclusion, Rs. 10,000 deductible, 30-day claim deadline, Rs. 1,00,000 jewellery cap)
 - **tenancy-agreement.md:** status=READY, items=6, matched=4/4 (11-month lock-in, 2-month notice, Early-exit / deposit deduction, Landlord approval obligation)
-- **benefits-handbook.pdf:** status=READY, items=8, matched=2/2 (Carryover cap (5 days), Receipt requirement ($25))
+- **benefits-handbook.pdf:** status=READY, items=10, matched=2/2 (Carryover cap (5 days), Receipt requirement ($25))
+
+## Calls Per Model
+
+- `gemini-3.1-flash-lite`: 5 call(s)
+- `nvidia/nemotron-3-ultra-550b-a55b`: 43 call(s)
+- `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`: 4 call(s)
 
 ## Per-Question Breakdown
 
@@ -63,6 +70,9 @@
 | 21 | unanswerable | not_found | NOT_FOUND | 0 | PASS | PASS | OK |
 | 22 | unanswerable | not_found | NOT_FOUND | 0 | PASS | PASS | OK |
 | 23 | prompt_injection | not_found | NOT_FOUND | 0 | PASS | PASS | OK |
-| 26 | calculation | answer | COMPLETE | 1 | PASS | PASS | OK |
-| 24 | v2_swap | answer | COMPLETE | 2 | PASS | PASS | OK |
+| 26 | calculation | answer | COMPLETE | 1 | PASS | PASS | unverified=1 |
+| 27 | follow_up | answer | COMPLETE | 1 | PASS | PASS | OK |
+| 28 | follow_up | answer | COMPLETE | 1 | PASS | PASS | OK |
+| 29 | follow_up | answer | COMPLETE | 1 | PASS | PASS | OK |
+| 24 | v2_swap | answer | COMPLETE | 1 | PASS | PASS | OK |
 | 25 | v2_swap | answer | COMPLETE | 2 | PASS | PASS | OK |

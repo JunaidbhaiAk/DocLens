@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { env } from "../env.js";
 import { verifyOwnedFolder } from "../folders/folders.helpers.js";
 import { AppError } from "../lib/errors.js";
-import { rewriteQuery, streamAnswer, type ChatTurn } from "../lib/llm.js";
+import { isDailyQuotaError, rewriteQuery, streamAnswer, type ChatTurn } from "../lib/llm.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import {
@@ -399,6 +399,9 @@ export async function answerQuestionStream(
       status: "ERROR",
       notice: scope.notice,
     }).catch(() => undefined);
-    emit("error", { code: "AI_UNAVAILABLE", message: AI_ERROR_MESSAGE });
+    emit("error", {
+      code: isDailyQuotaError(err) ? "AI_QUOTA_EXCEEDED" : "AI_UNAVAILABLE",
+      message: AI_ERROR_MESSAGE,
+    });
   }
 }

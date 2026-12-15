@@ -353,16 +353,17 @@ Why the Postgres queue beats BullMQ until then:
 
 ## 8. Baseline and results
 
-| Metric | Before (Phase 0) | After Phase 1 (PR #22) | Phase 1 close-out |
-|--------|------------------|------------------------|-------------------|
-| Upload → READY, 10-page text PDF | 16,162 ms wall (14,913 ms pipeline: 70 parse, 1,546 embed, 5,234 overview, 7,967 watchOuts) | 11,886 ms wall (-26.5%; wake lag 226 ms; 3,526 overview hidden behind parallel 9,855 watchOuts) | re-measure (C3) |
-| Upload → READY, 10-page scanned PDF | 31,936 ms wall (29,729 ms pipeline: 20,940 vision 10pp, 1,514 embed, 4,126 overview, 2,992 watchOuts) | 24,729 ms wall (-22.6%; vision stage 12,370 ms = 1.69x faster; wake lag 1 ms) | re-measure (C3) |
-| v2 upload: chunks embedded or reused | 10/10 embedded, 0 reused (11,313 ms wall; 10,038 ms pipeline; 8,264 ms summarizing+diff sequential) | 10/10 embedded, 0 reused (12,376 ms wall before thinking=0 tuning; 1,273 overview + 3,441 diff hidden behind parallel 10,543 watchOuts) | re-measure (C3) |
-| Follow-up question time to first token p50 | 4,743 ms (3 follow-ups: 3,132 / 4,743 / 4,843 ms; initial 1,239 ms; rewrite 792–3,511 ms, embed ~420 ms, sql 8–15 ms) | 4,672 ms before thinking=0 tuning. No follow-up measurement after tuning (eval Q1–Q9 were first questions, 552–1,401 ms). | measure, then fix (C2) |
-| `GET /workspace/tree` p95 and size (20 docs, 30 chats) | p50 19 ms / p95 23 ms; 38,532 bytes (37.6 KB) | p50 14 ms / p95 20 ms; 36,025 bytes (35.2 KB) | — |
-| Tree p95 with outdated cited answers | not measured | not measured | measure (C6) |
-| Requests per minute from one idle tab while processing | ~60 req/min on `/documents/[id]`; 20 req/min on workspace list | ~20 req/min (-66.7%) | — |
-| Thought tokens per ingestion | 0 observed (`thoughtsTokenCount: null`) | 0 with `thinkingBudget: 0` (explicit `-1` had caused 27,939 watch-out / 1,302 answer thought tokens) | — |
-| Retrieval SQL | 8–15 ms | 4–11 ms | — |
-| PDF re-open (second load) | full re-download | 304 / cache (ETag, Range 206, immutable) | — |
-| Eval | 20/20 answer/citation, F4 recall 11/11 | **Incomplete**: Q1–Q9 9/9, then blocked by the Gemini 500 RPD free-tier quota | full run (C1) |
+| Metric | Before (Phase 0) | After Phase 1 (PR #22) | Phase 1 close-out | NIM config (`TECH-02`) |
+|--------|------------------|------------------------|-------------------|------------------------|
+| Upload → READY, 10-page text PDF | 16,162 ms wall (14,913 ms pipeline: 70 parse, 1,546 embed, 5,234 overview, 7,967 watchOuts) | 11,886 ms wall (-26.5%; wake lag 226 ms; 3,526 overview hidden behind parallel 9,855 watchOuts) | re-measure (C3) | 6,976 ms wall (6,712 ms pipeline: 28 parse, 1,405 embed, 5,230 overview parallel w/ 1,763 watchOuts) |
+| Upload → READY, 10-page scanned PDF | 31,936 ms wall (29,729 ms pipeline: 20,940 vision 10pp, 1,514 embed, 4,126 overview, 2,992 watchOuts) | 24,729 ms wall (-22.6%; vision stage 12,370 ms = 1.69x faster; wake lag 1 ms) | re-measure (C3) | 26,520 ms wall (26,389 ms pipeline: 12,319 vision 10pp on `gemini-3.1-flash-lite`, 1,447 embed, 12,531 overview parallel w/ 1,334 watchOuts) |
+| v2 upload: chunks embedded or reused | 10/10 embedded, 0 reused (11,313 ms wall; 10,038 ms pipeline; 8,264 ms summarizing+diff sequential) | 10/10 embedded, 0 reused (12,376 ms wall before thinking=0 tuning; 1,273 overview + 3,441 diff hidden behind parallel 10,543 watchOuts) | re-measure (C3) | — (F1 v2 swap in eval: 3/3 changes caught) |
+| Follow-up question time to first token p50 | 4,743 ms (3 follow-ups: 3,132 / 4,743 / 4,843 ms; initial 1,239 ms; rewrite 792–3,511 ms, embed ~420 ms, sql 8–15 ms) | 4,672 ms before thinking=0 tuning. No follow-up measurement after tuning (eval Q1–Q9 were first questions, 552–1,401 ms). | measure, then fix (C2) | 1,702 ms p50 (1,702 / 1,715 / 1,656 ms on Q27–Q29; first-question p50 1,243 ms across n=20 complete queries) |
+| `GET /workspace/tree` p95 and size (20 docs, 30 chats) | p50 19 ms / p95 23 ms; 38,532 bytes (37.6 KB) | p50 14 ms / p95 20 ms; 36,025 bytes (35.2 KB) | — | — |
+| Tree p95 with outdated cited answers | not measured | not measured | measure (C6) | — |
+| Requests per minute from one idle tab while processing | ~60 req/min on `/documents/[id]`; 20 req/min on workspace list | ~20 req/min (-66.7%) | — | — |
+| Thought tokens per ingestion | 0 observed (`thoughtsTokenCount: null`) | 0 with `thinkingBudget: 0` (explicit `-1` had caused 27,939 watch-out / 1,302 answer thought tokens) | — | 0 (`thoughtsTokenCount: 0` across all NIM ingestion/rewrite calls) |
+| Retrieval SQL | 8–15 ms | 4–11 ms | — | 3–9 ms |
+| PDF re-open (second load) | full re-download | 304 / cache (ETag, Range 206, immutable) | — | — |
+| Calls per full eval run | not logged | blocked mid-run by daily quota | log per model | 47 NIM (43 `nemotron-3-ultra`, 4 `nemotron-3-nano`, 0 429s) + Gemini (5 `gemini-3.1-flash-lite` transcribe + 36 `gemini-embedding-001` embed; 0 text gen) |
+| Eval | 20/20 answer/citation, F4 recall 11/11 | **Incomplete**: Q1–Q9 9/9, then blocked by the Gemini 500 RPD free-tier quota | full run (C1) | **100% Pass**: 23/23 answer/citation, 6/6 not-found (incl. Q23), 3/3 follow-ups (Q27–Q29), F1 3/3, F4 recall 11/11 (3/3 READY, 22 verified items) |

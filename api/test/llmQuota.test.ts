@@ -36,11 +36,17 @@ import { resetDb, signupUser } from "./helpers.js";
 describe("Part B & C — Gemma compatibility + Daily Quota 429 Guard", () => {
   const mutableEnv = env as unknown as {
     GEMINI_API_KEY: string;
+    LLM_PROVIDER_ANSWER: "gemini" | "openai";
+    LLM_PROVIDER_FAST: "gemini" | "openai";
+    LLM_PROVIDER_REWRITE: "gemini" | "openai";
     LLM_MODEL_REWRITE: string;
     LLM_MODEL_FAST: string;
     LLM_MODEL_ANSWER: string;
   };
   const origKey = env.GEMINI_API_KEY;
+  const origProvAnswer = env.LLM_PROVIDER_ANSWER;
+  const origProvFast = env.LLM_PROVIDER_FAST;
+  const origProvRewrite = env.LLM_PROVIDER_REWRITE;
   const origRewrite = env.LLM_MODEL_REWRITE;
   const origFast = env.LLM_MODEL_FAST;
   const origAnswer = env.LLM_MODEL_ANSWER;
@@ -49,6 +55,9 @@ describe("Part B & C — Gemma compatibility + Daily Quota 429 Guard", () => {
     await resetDb();
     vi.clearAllMocks();
     mutableEnv.GEMINI_API_KEY = "test-key";
+    mutableEnv.LLM_PROVIDER_ANSWER = "gemini";
+    mutableEnv.LLM_PROVIDER_FAST = "gemini";
+    mutableEnv.LLM_PROVIDER_REWRITE = "gemini";
     mutableEnv.LLM_MODEL_REWRITE = origRewrite;
     mutableEnv.LLM_MODEL_FAST = origFast;
     mutableEnv.LLM_MODEL_ANSWER = origAnswer;
@@ -56,6 +65,9 @@ describe("Part B & C — Gemma compatibility + Daily Quota 429 Guard", () => {
 
   afterAll(async () => {
     mutableEnv.GEMINI_API_KEY = origKey;
+    mutableEnv.LLM_PROVIDER_ANSWER = origProvAnswer;
+    mutableEnv.LLM_PROVIDER_FAST = origProvFast;
+    mutableEnv.LLM_PROVIDER_REWRITE = origProvRewrite;
     mutableEnv.LLM_MODEL_REWRITE = origRewrite;
     mutableEnv.LLM_MODEL_FAST = origFast;
     mutableEnv.LLM_MODEL_ANSWER = origAnswer;

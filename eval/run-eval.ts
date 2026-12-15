@@ -20,7 +20,15 @@ interface DocumentVersionSummary {
   versionNumber: number;
   status: string;
   stage: string | null;
+  errorCode?: string | null;
   errorMessage: string | null;
+}
+
+class QuotaAbortError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "QuotaAbortError";
+  }
 }
 
 interface DocumentSummary {
@@ -130,9 +138,12 @@ async function waitForAllReady(
     const { documents } = await client.json<{ documents: DocumentSummary[] }>("/api/documents");
     const failed = documents.find((d) => d.latestVersion?.status === "FAILED");
     if (failed) {
-      throw new Error(
-        `Document "${failed.title}" failed: ${failed.latestVersion?.errorMessage ?? "unknown"}`,
-      );
+      const errCode = failed.latestVersion?.errorCode ?? "";
+      const errMsg = failed.latestVersion?.errorMessage ?? "unknown";
+      if (errCode === "AI_QUOTA_EXCEEDED" || /daily limit|quota exceeded/i.test(errMsg)) {
+        throw new QuotaAbortError(`Ingestion "${failed.title}" hit quota: ${errMsg}`);
+      }
+      throw new Error(`Document "${failed.title}" failed: ${errMsg}`);
     }
 
     const ready =
@@ -194,6 +205,7 @@ async function askQuestion(
   let buf = "";
   let firstTokenMs: number | null = null;
   let finalPayload: FinalEventPayload | null = null;
+  let errorCode = "";
   let errorMsg: string | null = null;
 
   const processBlock = (block: string) => {
@@ -214,6 +226,7 @@ async function askQuestion(
     if (eventName === "final") {
       finalPayload = parsed as unknown as FinalEventPayload;
     } else if (eventName === "error") {
+      errorCode = String(parsed.code ?? "");
       errorMsg = String(parsed.message ?? "AI error");
     }
   };
@@ -236,6 +249,9 @@ async function askQuestion(
   const effectiveFirstToken = firstTokenMs ?? totalMs;
 
   if (errorMsg) {
+    if (errorCode === "AI_QUOTA_EXCEEDED" || /daily limit|quota exceeded/i.test(errorMsg)) {
+      throw new QuotaAbortError(`Chat hit quota (${errorCode || "429"}): ${errorMsg}`);
+    }
     return {
       conversationId: convId,
       firstTokenMs: effectiveFirstToken,
@@ -346,6 +362,8 @@ async function run() {
     body: JSON.stringify({ email, password }),
   });
 
+  let stage = "initial upload";
+  const results: EvalRowResult[] = [];
   try {
     const initialFiles = [
       "benefits-handbook.pdf",
@@ -364,15 +382,16 @@ async function run() {
     }
 
     console.log("Waiting for initial documents to reach READY...");
+    stage = "initial ingestion";
     await waitForAllReady(client, initialFiles.length);
 
-    const results: EvalRowResult[] = [];
     const preSwap = questions.filter((q) => !q.afterV2Swap);
     const postSwap = questions.filter((q) => q.afterV2Swap);
     const convByQuestionId = new Map<number, string>();
     const followUpTtfts: number[] = [];
 
     for (const q of preSwap) {
+      stage = `Q${q.id} (pre-swap)`;
       console.log(`[Q${q.id}] ${q.category}: ${q.question}`);
       const parentConvId = q.followUpOf !== undefined ? convByQuestionId.get(q.followUpOf) : undefined;
       const askRes = await askQuestion(client, q.question, parentConvId);
@@ -385,6 +404,7 @@ async function run() {
     }
 
     console.log("Uploading v2 benefits-handbook.pdf and waiting for swap...");
+    stage = "v2 upload & swap";
     await uploadFile(
       client,
       `/api/documents/${handbookDocId}/versions`,
@@ -439,6 +459,7 @@ async function run() {
     }
 
     for (const q of postSwap) {
+      stage = `Q${q.id} (post-swap)`;
       console.log(`[Q${q.id}] ${q.category}: ${q.question}`);
       const askRes = await askQuestion(client, q.question);
       results.push(evaluateRow(q, askRes.payload));
@@ -446,6 +467,7 @@ async function run() {
     }
 
     console.log("Uploading F4 watch-out benchmark docs (insurance policy + tenancy agreement)...");
+    stage = "F4 watch-out docs";
     const insDoc = await uploadFile(
       client,
       "/api/documents",
@@ -679,6 +701,15 @@ async function run() {
       console.log("Calls per model:");
       callsLines.forEach((l) => console.log(l));
     }
+  } catch (err) {
+    if (err instanceof QuotaAbortError) {
+      console.error(
+        `\n[QUOTA ABORT] Stopped immediately at stage="${stage}" (${results.length}/${questions.length} questions completed): ${err.message}`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    throw err;
   } finally {
     await client
       .request("/api/auth/account", {

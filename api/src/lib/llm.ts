@@ -4,6 +4,12 @@ import { env } from "../env.js";
 import { AppError } from "./errors.js";
 import { getGenAiClient, withIngestionLlmSlot } from "./geminiClient.js";
 import { logger } from "./logger.js";
+import {
+  chatJson,
+  chatStream,
+  chatText,
+  type OpenAiUsage,
+} from "./openaiCompat.js";
 
 const OVERVIEW_TIMEOUT_MS = 30_000;
 const WATCHOUTS_TIMEOUT_MS = 45_000;
@@ -49,6 +55,10 @@ export function isDailyQuotaError(err: unknown, depth = 0): boolean {
 
     const is429 = status === 429 || /"code"\s*:\s*429\b|\bstatus\s*[:=]\s*429\b/i.test(text);
     if (is429) {
+      const retryAfterSeconds = (err as { retryAfterSeconds?: unknown }).retryAfterSeconds;
+      if (typeof retryAfterSeconds === "number" && retryAfterSeconds > 60) {
+        return true;
+      }
       if (/\b(?:per[\s-]*day|requestsperday|daily\s+limit|GenerateRequestsPerDay)\b/i.test(text)) {
         return true;
       }
@@ -219,17 +229,31 @@ function logLlmUsage(
   );
 }
 
+function fromOpenAiUsage(usage?: OpenAiUsage): UsageMetaLike | undefined {
+  if (!usage) {
+    return undefined;
+  }
+  return {
+    promptTokenCount: usage.promptTokens,
+    candidatesTokenCount: usage.completionTokens,
+    thoughtsTokenCount: usage.reasoningTokens,
+  };
+}
+
+// PDF page transcription ALWAYS uses Gemini with LLM_MODEL_TRANSCRIBE (never LLM_MODEL_FAST or provider envs)
+// because NVIDIA NIM vision endpoints accept images, not raw application/pdf payloads.
 export async function transcribePage(pdfBase64: string): Promise<string> {
   const ai = getGenAiClient();
+  const model = env.LLM_MODEL_TRANSCRIBE;
   const startedAt = Date.now();
-  const { config } = buildModelConfig(env.LLM_MODEL_FAST, {
+  const { config } = buildModelConfig(model, {
     thinkingBudget: 0,
     abortSignal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
   });
   const response = await withIngestionLlmSlot(() =>
     withProviderRetry(() =>
       ai.models.generateContent({
-        model: env.LLM_MODEL_FAST,
+        model,
         contents: [
           {
             role: "user",
@@ -243,7 +267,7 @@ export async function transcribePage(pdfBase64: string): Promise<string> {
       }),
     ),
   );
-  logLlmUsage("transcribePage", env.LLM_MODEL_FAST, Date.now() - startedAt, response.usageMetadata);
+  logLlmUsage("transcribePage", model, Date.now() - startedAt, response.usageMetadata);
 
   const text = response.text?.trim() ?? "";
   if (!text) {
@@ -257,24 +281,50 @@ export async function generateOverview(input: {
   headings: string[];
   excerpt: string;
 }): Promise<DocumentOverview | null> {
-  if (!env.GEMINI_API_KEY) {
+  const isOpenAi = env.LLM_PROVIDER_FAST === "openai";
+  if ((isOpenAi && !env.OPENAI_API_KEY) || (!isOpenAi && !env.GEMINI_API_KEY)) {
     return null;
   }
 
-  const ai = getGenAiClient();
   const safeExcerpt = escapeDocumentTags(input.excerpt);
   const headingsBlock =
     input.headings.length > 0 ? input.headings.join("\n") : "(no explicit headings)";
 
-  const userPrompt = `${PROMPTS.generateOverview}
-
-<document title="${input.title.replace(/"/g, "'")}">
+  const docContent = `<document title="${input.title.replace(/"/g, "'")}">
 Headings:
 ${headingsBlock}
 
 Excerpt:
 ${safeExcerpt}
 </document>`;
+
+  if (isOpenAi) {
+    try {
+      const startedAt = Date.now();
+      const { data, usages } = await chatJson(
+        env.LLM_MODEL_FAST,
+        PROMPTS.generateOverview,
+        docContent,
+        overviewSchema,
+        {
+          timeoutMs: OVERVIEW_TIMEOUT_MS,
+          runCall: (fn) => withIngestionLlmSlot(() => withProviderRetry(fn)),
+        },
+      );
+      logLlmUsage(
+        "overview",
+        env.LLM_MODEL_FAST,
+        Date.now() - startedAt,
+        fromOpenAiUsage(usages[usages.length - 1]),
+      );
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  const ai = getGenAiClient();
+  const userPrompt = `${PROMPTS.generateOverview}\n\n${docContent}`;
 
   for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
     try {
@@ -342,27 +392,50 @@ export async function rewriteQuery(
   question: string,
   externalSignal?: AbortSignal,
 ): Promise<string> {
-  if (history.length === 0 || !env.GEMINI_API_KEY || externalSignal?.aborted) {
+  const isOpenAi = env.LLM_PROVIDER_REWRITE === "openai";
+  const hasKey = isOpenAi ? Boolean(env.OPENAI_API_KEY) : Boolean(env.GEMINI_API_KEY);
+  if (history.length === 0 || !hasKey || externalSignal?.aborted) {
     return question;
   }
 
   const combined = createCombinedAbortSignal(REWRITE_TIMEOUT_MS, externalSignal);
   try {
-    const ai = getGenAiClient();
     const historyLines = history
       .slice(-4)
       .map((turn) => `${turn.role}: ${turn.content}`)
       .join("\n");
+    const basePrompt = `Conversation:\n${historyLines}\n\nFollow-up question: ${question}`;
+    const startedAt = Date.now();
 
+    if (isOpenAi) {
+      const result = await chatText(
+        env.LLM_MODEL_REWRITE,
+        PROMPTS.rewriteQuery,
+        basePrompt,
+        {
+          timeoutMs: REWRITE_TIMEOUT_MS,
+          abortSignal: combined.signal,
+          runCall: (fn) => withProviderRetry(fn),
+        },
+      );
+      logLlmUsage(
+        "rewriteQuery",
+        env.LLM_MODEL_REWRITE,
+        Date.now() - startedAt,
+        fromOpenAiUsage(result.usage),
+      );
+      const rewritten = cleanRewriteOutput(result.text);
+      return rewritten.length > 0 ? rewritten : question;
+    }
+
+    const ai = getGenAiClient();
     const { isGemma, config } = buildModelConfig(env.LLM_MODEL_REWRITE, {
       systemInstruction: PROMPTS.rewriteQuery,
       thinkingBudget: 0,
       abortSignal: combined.signal,
     });
-    const basePrompt = `Conversation:\n${historyLines}\n\nFollow-up question: ${question}`;
     const contents = isGemma ? `${PROMPTS.rewriteQuery}\n\n${basePrompt}` : basePrompt;
 
-    const startedAt = Date.now();
     const response = await withProviderRetry(() =>
       ai.models.generateContent({
         model: env.LLM_MODEL_REWRITE,
@@ -388,6 +461,10 @@ const changeTitleSchema = z.object({
 });
 
 const changeTitlesArraySchema = z.array(changeTitleSchema);
+const changeTitlesResponseSchema = z.union([
+  changeTitlesArraySchema,
+  z.object({ items: changeTitlesArraySchema }).transform((v) => v.items),
+]);
 
 export interface SummarizeChangeInput {
   id: string;
@@ -409,7 +486,6 @@ export async function summarizeVersionChanges(
   if (diffs.length === 0) {
     return [];
   }
-  const ai = getGenAiClient();
   const payload = diffs.map((d) => ({
     id: d.id,
     kind: d.kind,
@@ -420,11 +496,35 @@ export async function summarizeVersionChanges(
     numberNew: d.numberNew,
   }));
   const safeJson = JSON.stringify(payload).replace(/<\/changes>/gi, "<\\/changes>");
-  const prompt = `${PROMPTS.summarizeVersionChanges}\n\n<changes>\n${safeJson}\n</changes>`;
+  const changesDoc = `<changes>\n${safeJson}\n</changes>`;
+
+  if (env.LLM_PROVIDER_REWRITE === "openai") {
+    const startedAt = Date.now();
+    const { data, usages } = await chatJson(
+      env.LLM_MODEL_REWRITE,
+      `${PROMPTS.summarizeVersionChanges}\n\nJSON object mode is active: return {"items": [...]} where "items" holds the JSON array.`,
+      changesDoc,
+      changeTitlesResponseSchema,
+      {
+        timeoutMs: OVERVIEW_TIMEOUT_MS,
+        runCall: (fn) => withIngestionLlmSlot(() => withProviderRetry(fn)),
+      },
+    );
+    logLlmUsage(
+      "summarizeVersionChanges",
+      env.LLM_MODEL_REWRITE,
+      Date.now() - startedAt,
+      fromOpenAiUsage(usages[usages.length - 1]),
+    );
+    return data ?? [];
+  }
+
+  const ai = getGenAiClient();
+  const prompt = `${PROMPTS.summarizeVersionChanges}\n\n${changesDoc}`;
 
   for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
     const startedAt = Date.now();
-    const { config } = buildModelConfig(env.LLM_MODEL_FAST, {
+    const { config } = buildModelConfig(env.LLM_MODEL_REWRITE, {
       responseMimeType: "application/json",
       thinkingBudget: 0,
       abortSignal: AbortSignal.timeout(OVERVIEW_TIMEOUT_MS),
@@ -432,7 +532,7 @@ export async function summarizeVersionChanges(
     const response = await withIngestionLlmSlot(() =>
       withProviderRetry(() =>
         ai.models.generateContent({
-          model: env.LLM_MODEL_FAST,
+          model: env.LLM_MODEL_REWRITE,
           contents: prompt,
           config,
         }),
@@ -440,7 +540,7 @@ export async function summarizeVersionChanges(
     );
     logLlmUsage(
       "summarizeVersionChanges",
-      env.LLM_MODEL_FAST,
+      env.LLM_MODEL_REWRITE,
       Date.now() - startedAt,
       response.usageMetadata,
     );
@@ -498,10 +598,36 @@ export async function extractWatchOuts(input: {
   if (!input.body.trim()) {
     return [];
   }
-  const ai = getGenAiClient();
   const safeBody = escapeDocumentTags(input.body);
   const safeTitle = input.title.replace(/"/g, "'");
-  const prompt = `${PROMPTS.extractWatchOuts}\n\n<document title="${safeTitle}">\n${safeBody}\n</document>`;
+  const docPrompt = `<document title="${safeTitle}">\n${safeBody}\n</document>`;
+
+  if (env.LLM_PROVIDER_FAST === "openai") {
+    const startedAt = Date.now();
+    const { data, usages } = await chatJson(
+      env.LLM_MODEL_FAST,
+      `${PROMPTS.extractWatchOuts}\n\nJSON object mode is active: return {"items": [...]} where "items" holds the watch-out JSON array (or {"items": []} if none).`,
+      docPrompt,
+      rawWatchOutsResponseSchema,
+      {
+        timeoutMs: WATCHOUTS_TIMEOUT_MS,
+        runCall: (fn) => withIngestionLlmSlot(() => withProviderRetry(fn)),
+      },
+    );
+    logLlmUsage(
+      "extractWatchOuts",
+      env.LLM_MODEL_FAST,
+      Date.now() - startedAt,
+      fromOpenAiUsage(usages[usages.length - 1]),
+    );
+    if (data) {
+      return data;
+    }
+    throw new AppError(503, "AI_UNAVAILABLE", "Watch-outs are temporarily unavailable.");
+  }
+
+  const ai = getGenAiClient();
+  const prompt = `${PROMPTS.extractWatchOuts}\n\n${docPrompt}`;
 
   for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
     const startedAt = Date.now();
@@ -551,26 +677,45 @@ export async function streamAnswer(params: {
   onToken: (text: string) => void;
   signal?: AbortSignal;
 }): Promise<string> {
-  const ai = getGenAiClient();
-  const contents = [
-    ...params.history.slice(-4).map((turn) => ({
-      role: turn.role === "USER" ? ("user" as const) : ("model" as const),
-      parts: [{ text: turn.content }],
-    })),
-    {
-      role: "user" as const,
-      parts: [
-        {
-          text: `${params.sourcesBlock}\n\n<question>\n${params.question.replace(/<\/?(question|sources?)>/gi, "")}\n</question>`,
-        },
-      ],
-    },
-  ];
-
+  const userMessageText = `${params.sourcesBlock}\n\n<question>\n${params.question.replace(/<\/?(question|sources?)>/gi, "")}\n</question>`;
   let emittedAny = false;
   let fullText = "";
 
-  const runStream = async () => {
+  const runOpenAiStream = async () => {
+    const startedAt = Date.now();
+    const result = await chatStream(
+      env.LLM_MODEL_ANSWER,
+      PROMPTS.answer,
+      params.history,
+      userMessageText,
+      (token) => {
+        emittedAny = true;
+        fullText += token;
+        params.onToken(token);
+      },
+      params.signal,
+      ANSWER_TIMEOUT_MS,
+    );
+    logLlmUsage(
+      "answer",
+      env.LLM_MODEL_ANSWER,
+      Date.now() - startedAt,
+      fromOpenAiUsage(result.usage),
+    );
+  };
+
+  const runGeminiStream = async () => {
+    const ai = getGenAiClient();
+    const contents = [
+      ...params.history.slice(-4).map((turn) => ({
+        role: turn.role === "USER" ? ("user" as const) : ("model" as const),
+        parts: [{ text: turn.content }],
+      })),
+      {
+        role: "user" as const,
+        parts: [{ text: userMessageText }],
+      },
+    ];
     const startedAt = Date.now();
     let usageMeta: UsageMetaLike | undefined;
     const combined = createCombinedAbortSignal(ANSWER_TIMEOUT_MS, params.signal);
@@ -616,6 +761,8 @@ export async function streamAnswer(params: {
       combined.cleanup();
     }
   };
+
+  const runStream = env.LLM_PROVIDER_ANSWER === "openai" ? runOpenAiStream : runGeminiStream;
 
   let lastError: unknown;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {

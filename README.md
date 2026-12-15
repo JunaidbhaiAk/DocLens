@@ -168,6 +168,29 @@ Observed results from [eval/results.md](eval/results.md) (25 questions across PD
 
 ---
 
+## Switching AI providers
+
+By default, all operations run on Google Gemini (`LLM_PROVIDER_*=gemini`). To offload text LLM operations (`answer`, `overview`, `watch-outs`, `rewrite`, `version diffs`) to an OpenAI-compatible endpoint such as NVIDIA NIM while keeping Gemini for embeddings (`EMBEDDING_MODEL`) and inline PDF page transcription (`LLM_MODEL_TRANSCRIBE`), set these variables in `.env`:
+
+```env
+GEMINI_API_KEY=your-gemini-key
+
+LLM_PROVIDER_ANSWER=openai
+LLM_PROVIDER_FAST=openai
+LLM_PROVIDER_REWRITE=openai
+OPENAI_BASE_URL=https://integrate.api.nvidia.com/v1
+OPENAI_API_KEY=your-openai-compatible-key
+
+LLM_MODEL_TRANSCRIBE=gemini-3.1-flash-lite
+LLM_MODEL_ANSWER=nvidia/nemotron-3-ultra-550b-a55b
+LLM_MODEL_FAST=nvidia/nemotron-3-ultra-550b-a55b
+LLM_MODEL_REWRITE=nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+```
+
+> Free NVIDIA NIM endpoints are for development and testing only (NVIDIA API Trial terms) — test with sample documents only.
+
+---
+
 ## AI Workflow & Setup
 
 - [REQUIREMENTS.md](REQUIREMENTS.md) — product specification and acceptance criteria
