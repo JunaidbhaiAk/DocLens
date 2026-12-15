@@ -5,6 +5,8 @@ import {
 import { getLiveTextsByVersionIds } from "../chat/retrieval.js";
 import type { StoredPendingDiffs } from "../ingestion/changeSummary.js";
 import { type VerifiedChangeItem, verifyGeneratedChanges } from "../ingestion/versionDiff.js";
+import { wakeIngestionWorker } from "../ingestion/worker.js";
+import { enqueueJob, findLatestJob, type JobDto } from "../jobs/jobStore.js";
 import { AppError } from "../lib/errors.js";
 import { summarizeVersionChanges } from "../lib/llm.js";
 import { prisma } from "../lib/prisma.js";
@@ -37,6 +39,7 @@ export interface VersionChangesResponseDto {
     changed: AffectedAnswerDto[];
     unchanged: AffectedAnswerDto[];
   };
+  retryJob: JobDto | null;
 }
 
 export async function getVersionChangesDetail(
@@ -142,6 +145,8 @@ export async function getVersionChangesDetail(
     }
   }
 
+  const retryJob = await findLatestJob(userId, "CHANGE_SUMMARY", summary.toVersionId);
+
   return {
     summary: {
       id: summary.id,
@@ -158,14 +163,15 @@ export async function getVersionChangesDetail(
       createdAt: summary.createdAt,
     },
     answersAffected: { changed, unchanged },
+    retryJob,
   };
 }
 
-export async function retryVersionChanges(
+export async function requestVersionChangesRetry(
   userId: string,
   documentId: string,
   versionId: string,
-): Promise<VersionChangesResponseDto> {
+): Promise<JobDto> {
   const existing = await prisma.versionChangeSummary.findFirst({
     where: { userId, documentId, toVersionId: versionId },
     select: {
@@ -179,8 +185,32 @@ export async function retryVersionChanges(
     throw new AppError(404, "NOT_FOUND", "Change summary not found.");
   }
 
-  if (existing.status === "READY") {
-    return getVersionChangesDetail(userId, documentId, versionId);
+  if (existing.status !== "READY" && !existing.pendingDiffs) {
+    throw new AppError(503, "AI_UNAVAILABLE", "Change summary data is unavailable.");
+  }
+
+  const { job, created } = await enqueueJob(userId, "CHANGE_SUMMARY", versionId);
+  if (created) {
+    wakeIngestionWorker();
+  }
+  return job;
+}
+
+export async function executeChangeSummaryRetry(
+  userId: string,
+  versionId: string,
+): Promise<void> {
+  const existing = await prisma.versionChangeSummary.findFirst({
+    where: { userId, toVersionId: versionId },
+    select: {
+      id: true,
+      status: true,
+      pendingDiffs: true,
+    },
+  });
+
+  if (!existing || existing.status === "READY") {
+    return;
   }
 
   const pending = existing.pendingDiffs as unknown as StoredPendingDiffs | null;
@@ -206,6 +236,4 @@ export async function retryVersionChanges(
       pendingDiffs: Prisma.DbNull,
     },
   });
-
-  return getVersionChangesDetail(userId, documentId, versionId);
 }

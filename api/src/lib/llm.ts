@@ -10,6 +10,9 @@ import {
   chatText,
   type OpenAiUsage,
 } from "./openaiCompat.js";
+import { isDailyQuotaError, isRetryableProviderError } from "./retryPolicy.js";
+
+export { isDailyQuotaError, isRetryableProviderError };
 
 const OVERVIEW_TIMEOUT_MS = 30_000;
 const WATCHOUTS_TIMEOUT_MS = 45_000;
@@ -35,94 +38,6 @@ export type DocumentOverview = z.infer<typeof overviewSchema>;
 export interface ChatTurn {
   role: "USER" | "ASSISTANT";
   content: string;
-}
-
-export function isDailyQuotaError(err: unknown, depth = 0): boolean {
-  if (err instanceof AppError) {
-    return err.code === "AI_QUOTA_EXCEEDED";
-  }
-  if (typeof err === "object" && err !== null) {
-    const status =
-      (err as { status?: unknown }).status ?? (err as { statusCode?: unknown }).statusCode;
-    const message = (err as { message?: unknown }).message;
-    const details = (err as { details?: unknown }).details;
-    const text = [
-      typeof message === "string" ? message : "",
-      details !== undefined ? JSON.stringify(details) : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
-
-    const is429 = status === 429 || /"code"\s*:\s*429\b|\bstatus\s*[:=]\s*429\b/i.test(text);
-    if (is429) {
-      const retryAfterSeconds = (err as { retryAfterSeconds?: unknown }).retryAfterSeconds;
-      if (typeof retryAfterSeconds === "number" && retryAfterSeconds > 60) {
-        return true;
-      }
-      if (/\b(?:per[\s-]*day|requestsperday|daily\s+limit|GenerateRequestsPerDay)\b/i.test(text)) {
-        return true;
-      }
-      const secMatch = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i.exec(text);
-      if (secMatch?.[1] && Number(secMatch[1]) > 60) {
-        return true;
-      }
-      const retryInMatch = /retry in\s+(?:(\d+)h)?(?:(\d+)m)?(\d+(?:\.\d+)?)s/i.exec(text);
-      if (retryInMatch) {
-        const hours = Number(retryInMatch[1] ?? 0);
-        const mins = Number(retryInMatch[2] ?? 0);
-        const secs = Number(retryInMatch[3] ?? 0);
-        if (hours * 3600 + mins * 60 + secs > 60) {
-          return true;
-        }
-      }
-    }
-
-    const cause = (err as { cause?: unknown }).cause;
-    if (depth < 2 && cause && isDailyQuotaError(cause, depth + 1)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function isRetryableProviderError(err: unknown, depth = 0): boolean {
-  if (isDailyQuotaError(err)) {
-    return false;
-  }
-  if (err instanceof AppError) {
-    if (err.code === "AI_UNAVAILABLE") {
-      return false;
-    }
-    return err.statusCode === 429 || err.statusCode >= 500;
-  }
-  if (typeof err === "object" && err !== null) {
-    const status = (err as { status?: unknown }).status;
-    if (typeof status === "number" && (status === 429 || status >= 500)) {
-      return true;
-    }
-    const name = (err as { name?: unknown }).name;
-    if (name === "AbortError" || name === "TimeoutError" || name === "FetchError") {
-      return true;
-    }
-    const message = (err as { message?: unknown }).message;
-    if (name === "TypeError" && typeof message === "string" && /fetch failed/i.test(message)) {
-      return true;
-    }
-    const code = (err as { code?: unknown }).code;
-    if (
-      typeof code === "string" &&
-      ["ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET"].includes(
-        code,
-      )
-    ) {
-      return true;
-    }
-    const cause = (err as { cause?: unknown }).cause;
-    if (depth < 2 && cause && isRetryableProviderError(cause, depth + 1)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 export async function withProviderRetry<T>(fn: () => Promise<T>): Promise<T> {

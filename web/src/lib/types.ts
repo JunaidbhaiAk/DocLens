@@ -59,11 +59,24 @@ export interface VersionChangeMetaDto {
   createdAt: string;
 }
 
+export interface JobDto {
+  id: string;
+  type: "WATCH_OUTS" | "CHANGE_SUMMARY";
+  targetId: string;
+  status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+  attempts: number;
+  runAfter: string | null;
+  errorCode: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface VersionSummaryDto {
   id: string;
   versionNumber: number;
   status: VersionStatus;
   stage: string | null;
+  runAfter?: string | null;
   mimeType: string;
   pageCount: number | null;
   readyAt: string | null;
@@ -117,6 +130,7 @@ export interface VersionChangesResponseDto {
     changed: AffectedAnswerDto[];
     unchanged: AffectedAnswerDto[];
   };
+  retryJob?: JobDto | null;
 }
 
 export interface DocumentListDto {
@@ -167,6 +181,8 @@ export interface DocumentDetailDto {
   conversations: ConversationDto[];
   currentVersionId: string | null;
   citedMessageCount: number;
+  watchOutsJob?: JobDto | null;
+  changeSummaryJob?: JobDto | null;
   createdAt: string;
   updatedAt: string;
   versions: DocumentVersionDetailDto[];

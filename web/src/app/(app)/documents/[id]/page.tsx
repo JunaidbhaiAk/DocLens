@@ -46,6 +46,7 @@ import type {
   ConversationDto,
   DocumentDetailDto,
   DocumentListDto,
+  JobDto,
 } from "@/lib/types";
 import { validateClientUploadFile } from "@/lib/uploadLimits";
 
@@ -108,6 +109,19 @@ export default function DocumentDetailPage() {
   useEffect(() => {
     void loadDetail();
   }, [loadDetail, docEntrySignature]);
+
+  const watchOutsJobActive = Boolean(
+    doc?.watchOutsJob &&
+      (doc.watchOutsJob.status === "QUEUED" || doc.watchOutsJob.status === "RUNNING"),
+  );
+
+  useEffect(() => {
+    if (!watchOutsJobActive) return;
+    const timer = window.setInterval(() => {
+      void loadDetail();
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [watchOutsJobActive, loadDetail]);
 
   const hasPending = Boolean(
     doc?.versions.some((v) => v.status === "QUEUED" || v.status === "PROCESSING"),
@@ -302,10 +316,11 @@ export default function DocumentDetailPage() {
   const watchOutCount = watchOutsData?.status === "READY" ? watchOutsData.items.length : 0;
 
   async function handleGenerateWatchOuts() {
-    if (!doc || generatingWatchOuts) return;
+    if (!doc || generatingWatchOuts || watchOutsJobActive) return;
     setGeneratingWatchOuts(true);
     try {
-      await apiPost(`/documents/${doc.id}/watch-outs`);
+      const job = await apiPost<JobDto>(`/documents/${doc.id}/watch-outs`);
+      setDoc((prev) => (prev ? { ...prev, watchOutsJob: job } : prev));
       await Promise.all([loadDetail(), refreshTree()]);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Watch-outs unavailable.");
@@ -484,7 +499,7 @@ export default function DocumentDetailPage() {
               <WatchOutsSection
                 watchOuts={watchOutsData}
                 processing={hasPending}
-                generating={generatingWatchOuts}
+                generating={generatingWatchOuts || watchOutsJobActive}
                 asking={asking}
                 onGenerate={() => void handleGenerateWatchOuts()}
                 onAskQuestion={(q) => void handleAskQuestion(q)}

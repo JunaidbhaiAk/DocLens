@@ -72,6 +72,7 @@ export function DocumentTable({ documents, showFolder = false }: DocumentTablePr
                 <StatusBadge
                   status={displayVersion?.status ?? "QUEUED"}
                   stage={displayVersion?.stage ?? null}
+                  runAfter={displayVersion?.runAfter ?? null}
                   errorMessage={displayVersion?.errorMessage ?? null}
                 />
                 {folderName ? (

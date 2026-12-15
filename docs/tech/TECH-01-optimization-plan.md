@@ -222,7 +222,10 @@ merge.
 
 ### Phase 3: Ops hygiene (about half a day, no migrations)
 
-> Gate note: *(agent fills this in before starting)*
+> Gate note (checked on `tech/phase2-reliability`, 2026-12-15):
+> - `doclens-web:latest` image currently weighs **1.3GB** (`web/Dockerfile` copies all `deps` `node_modules` and runs `npm run start` without `output: "standalone"`).
+> - `api/Dockerfile` (`CMD`) runs `npx prisma migrate deploy && node dist/server.js` on every container start instead of a one-shot `migrate` service, `docker-compose.yml` lacks a `healthcheck` on `api` (`web` uses plain `depends_on: [api]`), and `DATABASE_URL` omits `connection_limit`.
+> - Ready for Phase 3 (`3.1–3.4`) when approved (`"start phase 3"`).
 
 - **3.1 Web image (F-15).** Set `output: "standalone"` in `next.config.ts`. The runtime stage
   copies only `.next/standalone`, `.next/static` and `public`, and runs `node server.js`. Check

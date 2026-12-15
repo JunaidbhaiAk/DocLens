@@ -97,15 +97,15 @@ export function WatchOutsSection({
         }
       />
 
-      {processing && !watchOuts ? (
-        <p className="mt-4 text-[13px] text-muted-foreground">Looking for watch-outs…</p>
+      {(processing && !watchOuts) || (generating && (!watchOuts || watchOuts.status === "UNAVAILABLE")) ? (
+        <p className="mt-4 text-[13px] text-muted-foreground">Finding watch-outs…</p>
       ) : !watchOuts ? (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <p className="text-[13px] text-muted-foreground">
             Scan this document for exclusions, fees, deadlines, renewals, and obligations.
           </p>
           <Button type="button" variant="outline" size="sm" disabled={generating} onClick={onGenerate}>
-            {generating ? "Looking for watch-outs…" : "Find watch-outs"}
+            Find watch-outs
           </Button>
         </div>
       ) : watchOuts.status === "UNAVAILABLE" ? (

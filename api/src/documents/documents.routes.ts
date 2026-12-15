@@ -134,8 +134,8 @@ documentsRouter.post(
   asyncHandler(async (req, res) => {
     const userId = getAuthUserId(req);
     const { id, versionId } = versionIdParamsSchema.parse(req.params);
-    const result = await versionChangesService.retryVersionChanges(userId, id, versionId);
-    res.status(200).json(result);
+    const job = await versionChangesService.requestVersionChangesRetry(userId, id, versionId);
+    res.status(202).json(job);
   }),
 );
 
@@ -144,7 +144,7 @@ documentsRouter.post(
   asyncHandler(async (req, res) => {
     const userId = getAuthUserId(req);
     const { id } = documentIdParamsSchema.parse(req.params);
-    const result = await watchOutsService.generateDocumentWatchOutsOnDemand(userId, id);
-    res.status(200).json(result);
+    const job = await watchOutsService.requestDocumentWatchOutsGeneration(userId, id);
+    res.status(202).json(job);
   }),
 );
