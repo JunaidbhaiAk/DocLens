@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { env } from "../env.js";
 import { asyncHandler } from "../lib/errors.js";
 import { askRateLimit } from "../middleware/rateLimits.js";
 import { getAuthUserId, requireAuth } from "../middleware/requireAuth.js";
@@ -96,6 +97,14 @@ chatRouter.post(
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
+    // A slow first token used to leave the stream silent; the Next rewrite proxy cut it after ~30 s
+    // and the browser then waited forever. An SSE comment line keeps it alive; clients ignore it.
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded && !abortController.signal.aborted) {
+        res.write(": keep-alive\n\n");
+      }
+    }, env.SSE_HEARTBEAT_MS);
+
     try {
       await chatService.answerQuestionStream(
         userId,
@@ -106,6 +115,7 @@ chatRouter.post(
         reaskMessageId,
       );
     } finally {
+      clearInterval(heartbeat);
       res.off("close", onClose);
       if (!res.writableEnded) {
         res.end();
