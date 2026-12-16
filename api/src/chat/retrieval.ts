@@ -170,6 +170,52 @@ export async function retrieveChunks(
   };
 }
 
+/**
+ * Every current chunk of the scoped documents, when together they fit in `maxTokens`.
+ * Null means "use normal retrieval": no explicit scope (library-wide chat), too big, or nothing
+ * found. Needs no embedding, so it works even when every embedding provider is down.
+ */
+export async function getSmallScopeChunks(
+  userId: string,
+  scopeDocumentIds: string[],
+  maxTokens: number,
+): Promise<RetrievedChunk[] | null> {
+  if (scopeDocumentIds.length === 0) {
+    return null;
+  }
+
+  const totals = await prisma.$queryRaw<Array<{ tokens: number | null }>>`
+    SELECT COALESCE(SUM(c."tokenCount"), 0)::int AS tokens
+    FROM "Chunk" c
+    JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
+    WHERE c."userId" = ${userId}::uuid
+      AND c."documentId" = ANY(${scopeDocumentIds}::uuid[])
+  `;
+  const tokens = totals[0]?.tokens ?? 0;
+  if (tokens === 0 || tokens > maxTokens) {
+    return null;
+  }
+
+  return prisma.$queryRaw<RetrievedChunk[]>`
+    SELECT
+      c.id AS "chunkId",
+      c."documentId",
+      c."versionId",
+      d.title AS "documentTitle",
+      dv."versionNumber",
+      c.content,
+      c."sectionPath",
+      c."pageStart",
+      c."pageEnd"
+    FROM "Chunk" c
+    JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
+    JOIN "DocumentVersion" dv ON dv.id = c."versionId"
+    WHERE c."userId" = ${userId}::uuid
+      AND c."documentId" = ANY(${scopeDocumentIds}::uuid[])
+    ORDER BY c."documentId" ASC, c."chunkIndex" ASC
+  `;
+}
+
 export async function getVersionChunksForDiff(userId: string, versionId: string) {
   return prisma.chunk.findMany({
     where: { versionId, userId },

@@ -164,7 +164,7 @@ On failure anywhere: the version becomes FAILED with `errorCode` and a user-safe
    - Some scoped documents are still processing → continue, and include a `notice` in the final event: "2 documents are still processing and weren't searched."
 2. **Rewrite** (only when there are earlier messages): the fast model gets the last 4 messages plus the question and returns a standalone search query. The rewrite is used for retrieval only.
 3. **Retrieve** (`retrieval.ts`), §7.2.
-4. **Not-found gate:** if the best similarity is below `MIN_RELEVANCE` **and** keyword search returned 0 rows, save and stream the not-found message without calling the LLM.
+4. **Not-found gate:** if the best similarity is below `MIN_RELEVANCE` **and** keyword search returned 0 rows, save and stream the not-found message without calling the LLM. Exception (TECH-04): when the chat has an explicit scope (documents or a folder) whose current chunks total at most `SMALL_SCOPE_MAX_TOKENS` (3000), send all of them as sources and skip this gate; the answer prompt and the citation validator still produce NOT_FOUND when the sources don't answer. Library-wide chats are unchanged.
 5. **Generate** with `LLM_MODEL_ANSWER` and `PROMPTS.answer`, streaming tokens.
 6. **Validate citations** (§7.3). Save the assistant message and citations. Send the `final` event.
 7. The first question sets the conversation title (first 60 characters).
@@ -210,7 +210,7 @@ event: error   data: {"code","message"}
 | --------------- | ------------------------------------------------- | --------------------------------------------------------------------------- |
 | `understanding` | follow-ups only, after the query is rewritten     | `{ query }` (the rewritten search query, max 200 chars)                     |
 | `searching`     | before retrieval                                  | none                                                                        |
-| `found`         | retrieval passed the relevance threshold          | `{ passages, documents: [{id,title}], pages: [{documentId,title,page}] }` (at most 6 pages) |
+| `found`         | retrieval passed the relevance threshold, or the small scope was sent whole | `{ passages, documents: [{id,title}], pages: [{documentId,title,page}] }` (at most 6 pages) |
 | `notFound`      | below threshold, before the not-found `token` + `final` | `{ documentsSearched }`                                              |
 | `writing`       | before the answer streams                         | none                                                                        |
 | `verifying`     | after the answer streams, before citation checks  | none                                                                        |

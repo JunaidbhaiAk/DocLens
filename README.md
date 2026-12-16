@@ -82,6 +82,7 @@ flowchart LR
 
 - If the conversation has prior messages, `rewriteQuery` resolves follow-up pronouns using the last 4 turns before retrieval.
 - **Not-found gate:** if no chunks match or `bestSimilarity < MIN_RELEVANCE` (`0.35`) **and** keyword search returned 0 rows, DocLens skips the LLM call and returns `"I couldn't find this in your documents."`
+- **Small scope exception (`SMALL_SCOPE_MAX_TOKENS`, default `3000`):** a chat scoped to specific documents or a folder whose current chunks total at most that many tokens sends the whole scope as sources and skips the similarity gate, because questions *about* a document ("who sent this?") score low against its text. The answer prompt (exact not-found reply) and `validateCitations` (no valid citation -> NOT_FOUND) still decide. Library-wide chats and larger scopes keep the gate.
 - Otherwise `streamAnswer` validates total prompt context (`history + <sources> + <question> <= MAX_CONTEXT_TOKENS` = `6000`) and streams tokens over SSE (`event: token`) through the Next.js `/api` rewrite (`Cache-Control: no-transform`, `res.flushHeaders()`).
 - After generation, pure `validateCitations` strips out-of-range `[n]` markers, replaces answers with 0 valid markers with `"I couldn't find this in your documents."`, stores `MessageCitation` snapshots (title, version, pages, 300-char quote), and sends `event: final` so the UI displays the exact validated text.
 

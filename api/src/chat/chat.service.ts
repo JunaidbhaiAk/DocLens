@@ -18,7 +18,13 @@ import { NOT_FOUND_MESSAGE, validateCitations, type CitationSourceInput } from "
 import { buildOutdatedInfoByMessageId, getOutdatedConversationIds } from "./outdatedAnswers.js";
 import { formatSourcesBlock } from "./prompts.js";
 import { foundDetail, understandingDetail } from "./chatSteps.js";
-import { retrieveChunks } from "./retrieval.js";
+import { getSmallScopeChunks, retrieveChunks, type RetrievedChunk } from "./retrieval.js";
+
+// Retrieval-ranked chunks first so the most relevant passages get the lowest marker numbers.
+function rankedFirst(ranked: RetrievedChunk[], all: RetrievedChunk[]): RetrievedChunk[] {
+  const seen = new Set(ranked.map((c) => c.chunkId));
+  return [...ranked, ...all.filter((c) => !seen.has(c.chunkId))];
+}
 
 export type SseEmitter = (event: "token" | "status" | "final" | "error", data: unknown) => void;
 
@@ -271,9 +277,24 @@ export async function answerQuestionStream(
       return;
     }
 
+    // A small explicit scope is read whole: the model reads the document and the answer prompt plus
+    // validateCitations decide, instead of a similarity score that is low for questions ABOUT a
+    // document ("who sent this?"). Library-wide chats keep the threshold gate (TECH-04).
+    const wholeScope = await getSmallScopeChunks(
+      userId,
+      scope.readyIds,
+      env.SMALL_SCOPE_MAX_TOKENS,
+    );
+    if (signal?.aborted) {
+      return;
+    }
+    const scopeMode = wholeScope ? "whole" : "retrieved";
+    const chunks = wholeScope ? rankedFirst(retrieval.chunks, wholeScope) : retrieval.chunks;
+
     const belowThreshold =
-      retrieval.chunks.length === 0 ||
-      (retrieval.bestSimilarity < retrieval.minRelevance && retrieval.keywordCount === 0);
+      !wholeScope &&
+      (retrieval.chunks.length === 0 ||
+        (retrieval.bestSimilarity < retrieval.minRelevance && retrieval.keywordCount === 0));
 
     if (belowThreshold) {
       // An empty readyIds means "whole library", so count the ready documents instead.
@@ -301,6 +322,7 @@ export async function answerQuestionStream(
           conversationId,
           messageId: savedNotFound.messageId,
           status: "NOT_FOUND",
+          scopeMode,
           isFollowUp: history.length > 0,
           rewriteMs,
           retrievalMode: retrieval.retrievalMode,
@@ -317,10 +339,10 @@ export async function answerQuestionStream(
     emit("status", {
       stage: "found",
       text: "Found relevant passages",
-      detail: foundDetail(retrieval.chunks),
+      detail: foundDetail(chunks),
     });
 
-    const sources: CitationSourceInput[] = retrieval.chunks.map((chunk, idx) => ({
+    const sources: CitationSourceInput[] = chunks.map((chunk, idx) => ({
       markerId: idx + 1,
       documentId: chunk.documentId,
       versionId: chunk.versionId,
@@ -403,7 +425,8 @@ export async function answerQuestionStream(
         messageId: saved.messageId,
         status: saved.status,
         isFollowUp: history.length > 0,
-        chunkCount: retrieval.chunks.length,
+        chunkCount: chunks.length,
+        scopeMode,
         rewriteMs,
         retrievalMode: retrieval.retrievalMode,
         embedMs: retrieval.timing.embedMs,
