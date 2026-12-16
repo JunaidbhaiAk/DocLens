@@ -474,3 +474,17 @@ Pages whose raster images cover at least `VISION_IMAGE_COVERAGE` (0.25) of the p
 
 Runs: the real-stack check (four uploads of the owner file) and two full evals. The first eval stopped at Q2 with the NIM streaming body timeout (`UND_ERR_BODY_TIMEOUT`, no result written, the same flake as in TECH-03 Phase B); the rerun is the recorded result. In this run Gemini served embeddings and vision, so call counts differ from TECH-04 (14 `gemini-3.1-flash-lite`, 4 `gemini-3.5-flash`, 32 `nemotron-3-ultra`, 4 `nemotron-3-nano`).
 
+
+### TECH-06 results (2026-12-16, Gemini key restored: Gemini embeddings and vision, NIM text, `tech/content-fidelity`)
+
+Nine content-fidelity fixes (F2 heading lines in chunks, F1 Word images, F3 PDF form values, F4 small whole-library chat, F6 + F7 unread-page retry and notice, F12 context trimming, F14 text normalization, F15 hard split, F19 rejected-chunk embeddings). Spec: `docs/tech/TECH-06-content-fidelity.md`.
+
+| Check | Result |
+|-------|--------|
+| `cd api && npm run typecheck && npm test` | typecheck clean, 33 files / 225 tests passed; `cd web && npm run typecheck` clean |
+| `docx-image.docx` (typed intro + a 59 KB PNG of a security-policy page), own test user, scoped chat | READY, `visionPages: [1]`, `visionProviders: {gemini: 1}`, no base64. "How long must employee account passwords be?" and "How often must privileged service credentials rotate?" answered `COMPLETE` with a citation (14 characters; 90 days: both only in the image); "What is the annual leave policy?" `NOT_FOUND` |
+| `pdf-invoice.pdf` | READY; "What is the total amount due?" `COMPLETE`, "GBP 4,512.80", citation quote "TOTAL DUE: GBP 4,512.80", page 1 (was `NOT_FOUND`) |
+| `pdf-form.pdf` | READY; applicant's full name "Priya Shah" and move-in date "1 March 2024" answered `COMPLETE` with a page-1 citation whose text has each value beside its label |
+| Library-wide chat (no scope) with one small document (`pdf-invoice.pdf`) | "what is this document about?" `COMPLETE` with 2 citations (invoice INV-20931 from Northwind Supplies); "What is the annual leave policy?" `NOT_FOUND` |
+| `pdf-12scanned.pdf` (12 blank-text scan pages) | READY, `visionPages` 1-10, `skippedVisionPages: [11, 12]`, `unreadPages: []`, `visionPageLimit: 10` in the document detail DTO. Rendered the web app with headless Chrome (own test user, light and dark): the warning banner "Pages 11–12 look scanned or image-heavy and weren't read (limit of 10 per document)." shows under the title in both themes |
+| Full eval (`eval/run-eval.ts`) | **not completed**: both approved runs stopped with the NIM streaming body timeout (`UND_ERR_BODY_TIMEOUT`; run 1 at Q2-Q3, run 2 at Q4; API logs show NIM overview/watch-out calls timing out and the breaker marking NIM down in that window), no `eval/results.md` was written. A third run was not made (quota). The eval's chats are library-wide over four documents, far above `SMALL_SCOPE_MAX_TOKENS`, so F4 does not apply to them; F2/F14 change chunk text and boundaries, so the comparison with TECH-05 (23/23, 6/6, 3/3, F1 3/3, F4 11/11) is still owed |
