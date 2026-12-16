@@ -19,7 +19,7 @@ const envSchema = z.object({
   MAX_CONTEXT_TOKENS: z.coerce.number().int().positive().default(6000),
   RETRIEVAL_TOP_K: z.coerce.number().int().positive().default(8),
   MIN_RELEVANCE: z.coerce.number().min(0).max(1).default(0.35),
-  MIN_RELEVANCE_ALT: z.coerce.number().min(0).max(1).default(0.4),
+  MIN_RELEVANCE_ALT: z.coerce.number().min(0).max(1).default(0.3),
   GEMINI_API_KEY: z.string().default(""),
   LLM_PROVIDER_ANSWER: z.enum(["gemini", "openai"]).default("gemini"),
   LLM_PROVIDER_FAST: z.enum(["gemini", "openai"]).default("gemini"),

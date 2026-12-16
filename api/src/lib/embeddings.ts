@@ -87,6 +87,17 @@ async function altBatch(
   return vectors.map(l2Normalize);
 }
 
+/**
+ * Providers worth calling now. The breaker marks are guesses (a 429 burst marks NIM down for 60 s),
+ * so when EVERY configured provider is marked down, try them all: a call that may fail beats
+ * failing without a call.
+ */
+function usableProviders(order: Provider[]): Provider[] {
+  const configured = order.filter(isProviderConfigured);
+  const healthy = configured.filter((p) => !isDown(p));
+  return healthy.length > 0 ? healthy : configured;
+}
+
 /** Embed chunks with ONE provider (no breaker, no fallback). The backfill job uses this directly. */
 export async function embedDocumentsWith(provider: Provider, texts: string[]): Promise<number[][]> {
   const batchSize = provider === "gemini" ? EMBED_BATCH_SIZE : ALT_EMBED_BATCH_SIZE;
@@ -112,8 +123,9 @@ export async function embedDocuments(texts: string[]): Promise<DocumentEmbedding
     return { primary: [], alt: [] };
   }
 
+  const usable = usableProviders(["gemini", "openai"]);
   const run = async (provider: Provider): Promise<number[][] | null> => {
-    if (!isProviderConfigured(provider) || isDown(provider)) {
+    if (!usable.includes(provider)) {
       return null;
     }
     try {
@@ -127,6 +139,12 @@ export async function embedDocuments(texts: string[]): Promise<DocumentEmbedding
   };
 
   const [gemini, alt] = await Promise.allSettled([run("gemini"), run("openai")]);
+  if (gemini.status === "rejected" && alt.status === "fulfilled" && alt.value) {
+    logProviderFallback("embedDocuments", "gemini", "openai", gemini.reason);
+  }
+  if (alt.status === "rejected" && gemini.status === "fulfilled" && gemini.value) {
+    logProviderFallback("embedDocuments", "openai", "gemini", alt.reason);
+  }
   const primary = gemini.status === "fulfilled" ? gemini.value : null;
   const altVectors = alt.status === "fulfilled" ? alt.value : null;
   if (primary === null && altVectors === null) {
@@ -148,7 +166,7 @@ export async function embedQuery(
   text: string,
 ): Promise<{ column: EmbeddingColumn; vector: number[] } | null> {
   const order: Provider[] = env.EMBEDDING_PRIMARY === "alt" ? ["openai", "gemini"] : ["gemini", "openai"];
-  const candidates = order.filter((p) => isProviderConfigured(p) && !isDown(p));
+  const candidates = usableProviders(order);
 
   for (const [index, provider] of candidates.entries()) {
     try {

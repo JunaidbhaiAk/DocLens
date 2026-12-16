@@ -165,6 +165,8 @@ export function startHourlyCleanup(): void {
   }
   cleanupTimer = setInterval(() => {
     void sweepOrphanFiles().catch(() => undefined);
+    // Heals gaps left by a provider outage without waiting for a restart.
+    void enqueueEmbedBackfills().catch(() => undefined);
     void cleanupExpiredSessions().catch(() => undefined);
   }, HOURLY_INTERVAL_MS);
   cleanupTimer.unref();

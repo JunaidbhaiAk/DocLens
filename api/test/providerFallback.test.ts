@@ -349,6 +349,23 @@ describe("TECH-03 A2/A3 — provider fallback on the real llm.ts and embeddings.
     expect(mockEmbedContent).toHaveBeenCalledTimes(2);
   });
 
+  it("when BOTH providers are marked down, embedding still tries them (the marks are guesses)", async () => {
+    markDown("gemini", 600_000);
+    markDown("openai", 60_000);
+    mockEmbedContent.mockResolvedValueOnce({ embeddings: [{ values: [3, 4, 0, 0] }] });
+    mockFetch.mockResolvedValueOnce(jsonResponse({ data: [{ index: 0, embedding: [0, 0, 3, 4] }] }));
+    const docs = await embedDocuments(["chunk"]);
+    expect(docs.primary).not.toBeNull();
+    expect(docs.alt).not.toBeNull();
+
+    markDown("openai", 60_000);
+    markDown("gemini", 600_000);
+    mockEmbedContent.mockRejectedValueOnce(Object.assign(new Error("PERMISSION_DENIED"), { status: 403 }));
+    mockFetch.mockResolvedValueOnce(jsonResponse({ data: [{ index: 0, embedding: [0, 0, 3, 4] }] }));
+    const query = await embedQuery("question");
+    expect(query?.column).toBe("embeddingAlt");
+  });
+
   it("embedDocuments: throws only when both providers fail", async () => {
     mockEmbedContent.mockRejectedValueOnce(Object.assign(new Error("PERMISSION_DENIED"), { status: 403 }));
     mockFetch.mockResolvedValueOnce(new Response("bad key", { status: 401 }));

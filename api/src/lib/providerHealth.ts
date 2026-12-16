@@ -30,7 +30,9 @@ export function isDown(provider: Provider): boolean {
 export function markDownForError(provider: Provider, err: unknown): void {
   const status = getErrorStatus(err);
   const longOutage = status === 401 || status === 403 || isTerminalQuotaError(err);
-  markDown(provider, longOutage ? LONG_DOWN_MS : TRANSIENT_DOWN_MS);
+  const downMs = longOutage ? LONG_DOWN_MS : TRANSIENT_DOWN_MS;
+  markDown(provider, downMs);
+  logger.warn({ provider, status, downMs }, "Provider marked down");
 }
 
 export function resetProviderHealth(): void {
