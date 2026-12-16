@@ -3,6 +3,7 @@ import {
   executeWatchOutsForVersion,
   markWatchOutsUnavailableIfNull,
 } from "../documents/watchOuts.service.js";
+import { executeEmbedBackfill } from "../ingestion/embedBackfill.js";
 import { AppError } from "../lib/errors.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
@@ -32,6 +33,8 @@ export async function executeJob(jobId: string): Promise<void> {
   try {
     if (job.type === "WATCH_OUTS") {
       await executeWatchOutsForVersion(job.userId, job.targetId);
+    } else if (job.type === "EMBED_BACKFILL") {
+      await executeEmbedBackfill(job.userId, job.targetId);
     } else {
       await executeChangeSummaryRetry(job.userId, job.targetId);
     }

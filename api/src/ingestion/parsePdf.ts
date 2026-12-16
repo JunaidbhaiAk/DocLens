@@ -3,6 +3,8 @@ import { PDFDocument } from "pdf-lib";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { env } from "../env.js";
 import { isDailyQuotaError, transcribePage } from "../lib/llm.js";
+import { isDown, LONG_DOWN_MS, markDown, markDownForError } from "../lib/providerHealth.js";
+import { shouldFallback } from "../lib/retryPolicy.js";
 import { IngestionError, type ParsedDocument, type ParsedPage } from "./types.js";
 
 interface PositionedItem {
@@ -237,12 +239,20 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
           if (pageNum === undefined) continue;
           const pageEntry = pages[pageNum - 1];
           if (!pageEntry) continue;
+          // Gemini is the only vision provider (Phase B adds NVIDIA): while it is down the
+          // page keeps its text layer instead of failing the whole document.
+          if (isDown("gemini")) {
+            outcomes.set(pageNum, false);
+            continue;
+          }
           try {
             pageEntry.markdown = await transcribeSinglePdfPage(srcPdf, pageNum - 1);
             outcomes.set(pageNum, true);
           } catch (err) {
             if (isDailyQuotaError(err)) {
-              throw err;
+              markDown("gemini", LONG_DOWN_MS);
+            } else if (shouldFallback(err)) {
+              markDownForError("gemini", err);
             }
             outcomes.set(pageNum, false);
           }

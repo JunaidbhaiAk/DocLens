@@ -18,7 +18,7 @@ vi.mock("@google/genai", () => ({
 }));
 
 import { env } from "../src/env.js";
-import { embedDocuments, embedQuery } from "../src/lib/embeddings.js";
+import { embedDocumentsWith, embedQuery } from "../src/lib/embeddings.js";
 import {
   extractWatchOuts,
   generateOverview,
@@ -253,10 +253,11 @@ describe("TECH-02 — OpenAI-compatible NIM provider & routing", () => {
     mockEmbedContent
       .mockResolvedValueOnce({ embeddings: [{ values: [3, 4, 0, 0] }] })
       .mockResolvedValueOnce({ embeddings: [{ values: [0, 0, 3, 4] }] });
-    const docVecs = await embedDocuments(["chunk 1"]);
+    const docVecs = await embedDocumentsWith("gemini", ["chunk 1"]);
     const qVec = await embedQuery("question");
     expect(docVecs[0]?.[0]).toBeCloseTo(0.6);
-    expect(qVec[3]).toBeCloseTo(0.8);
+    expect(qVec?.column).toBe("embedding");
+    expect(qVec?.vector[3]).toBeCloseTo(0.8);
     expect(mockFetch).not.toHaveBeenCalled();
     expect(mockEmbedContent).toHaveBeenCalledWith(
       expect.objectContaining({ model: "gemini-embedding-001" }),

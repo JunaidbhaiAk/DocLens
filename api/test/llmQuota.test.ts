@@ -31,16 +31,19 @@ import {
   withProviderRetry,
 } from "../src/lib/llm.js";
 import { prisma } from "../src/lib/prisma.js";
+import { resetProviderHealth } from "../src/lib/providerHealth.js";
 import { resetDb, signupUser } from "./helpers.js";
 
 describe("Part B & C — Gemma compatibility + Daily Quota 429 Guard", () => {
   const mutableEnv = env as unknown as {
     GEMINI_API_KEY: string;
+    OPENAI_API_KEY: string;
     LLM_MODEL_REWRITE: string;
     LLM_MODEL_FAST: string;
     LLM_MODEL_ANSWER: string;
   };
   const origKey = env.GEMINI_API_KEY;
+  const origOpenAiKey = env.OPENAI_API_KEY;
   const origRewrite = env.LLM_MODEL_REWRITE;
   const origFast = env.LLM_MODEL_FAST;
   const origAnswer = env.LLM_MODEL_ANSWER;
@@ -49,6 +52,8 @@ describe("Part B & C — Gemma compatibility + Daily Quota 429 Guard", () => {
     await resetDb();
     vi.clearAllMocks();
     mutableEnv.GEMINI_API_KEY = "test-key";
+    // Gemini-only here: with a NIM key the alt embedding column would make real network calls.
+    mutableEnv.OPENAI_API_KEY = "";
     mutableEnv.LLM_MODEL_REWRITE = origRewrite;
     mutableEnv.LLM_MODEL_FAST = origFast;
     mutableEnv.LLM_MODEL_ANSWER = origAnswer;
@@ -56,6 +61,7 @@ describe("Part B & C — Gemma compatibility + Daily Quota 429 Guard", () => {
 
   afterAll(async () => {
     mutableEnv.GEMINI_API_KEY = origKey;
+    mutableEnv.OPENAI_API_KEY = origOpenAiKey;
     mutableEnv.LLM_MODEL_REWRITE = origRewrite;
     mutableEnv.LLM_MODEL_FAST = origFast;
     mutableEnv.LLM_MODEL_ANSWER = origAnswer;
@@ -188,6 +194,8 @@ describe("Part B & C — Gemma compatibility + Daily Quota 429 Guard", () => {
     await expect(withProviderRetry(shortFn)).resolves.toBe("recovered");
     expect(shortFn).toHaveBeenCalledTimes(2);
 
+    // The stream failure above tripped the Gemini breaker; the ingestion check needs a live provider.
+    resetProviderHealth();
     // Ingestion daily-quota 429 sets AI_QUOTA_EXCEEDED without retrying
     const user = await signupUser("quota-ingest@example.com");
     const upload = await request(app)

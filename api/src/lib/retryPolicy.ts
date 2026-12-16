@@ -184,7 +184,7 @@ export function computeBackoffDelayMs(attempts: number, err: unknown): number {
 }
 
 /** openaiCompat aborts a slow call with a plain Error("Timeout"); Gemini uses TimeoutError/AbortError. */
-function isTimeoutError(err: unknown, depth = 0): boolean {
+export function isTimeoutError(err: unknown, depth = 0): boolean {
   if (typeof err !== "object" || err === null) {
     return false;
   }
@@ -212,6 +212,52 @@ export function isRetryableAsyncError(err: unknown): boolean {
       err.statusCode === 429 ||
       err.statusCode >= 500
     );
+  }
+  return isTransientProviderError(err);
+}
+
+/** Our own limits are not provider outages; another provider would hit the same limit. */
+const OWN_LIMIT_CODES = new Set(["CONTEXT_LIMIT_EXCEEDED", "TOO_MANY_PAGES", "NO_TEXT"]);
+
+/** HTTP status of a provider error, looking through `cause` (undici wraps some failures). */
+export function getErrorStatus(err: unknown, depth = 0): number | null {
+  if (typeof err !== "object" || err === null) {
+    return null;
+  }
+  if (err instanceof AppError) {
+    return err.statusCode;
+  }
+  const status =
+    (err as { status?: unknown }).status ?? (err as { statusCode?: unknown }).statusCode;
+  if (typeof status === "number") {
+    return status;
+  }
+  const cause = (err as { cause?: unknown }).cause;
+  return depth < 2 && cause ? getErrorStatus(cause, depth + 1) : null;
+}
+
+/**
+ * Should the other provider take over after this failure? Not the same as "retry":
+ * a 403 is never retried, but it is exactly when the fallback is needed.
+ * `callerSignal` is the user's own abort (stop button): never fall back for that.
+ */
+export function shouldFallback(err: unknown, callerSignal?: AbortSignal): boolean {
+  if (callerSignal?.aborted) {
+    return false;
+  }
+  const code = typeof err === "object" && err !== null ? (err as { code?: unknown }).code : null;
+  if (typeof code === "string" && OWN_LIMIT_CODES.has(code)) {
+    return false;
+  }
+  if (code === "AI_UNAVAILABLE" || code === "EMBEDDING_FAILED") {
+    return true;
+  }
+  if (isTerminalQuotaError(err) || isTimeoutError(err)) {
+    return true;
+  }
+  const status = getErrorStatus(err);
+  if (status !== null) {
+    return [401, 403, 404, 429].includes(status) || status >= 500;
   }
   return isTransientProviderError(err);
 }

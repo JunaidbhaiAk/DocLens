@@ -25,7 +25,7 @@ safe for user data and honest in answers**, and record it in `docs/decisions.md`
 - **web:** Next.js (App Router), TypeScript, Tailwind CSS, `shadcn/ui`, `react-markdown` + `remark-gfm`, `react-pdf`
 - **api:** Express, TypeScript (ESM), **Prisma** + PostgreSQL 16 with **pgvector**, zod, argon2, multer, pino
 - **Parsing:** `pdfjs-dist` (text per page), `pdf-lib` (split single pages), `mammoth` + `turndown` + `turndown-plugin-gfm` (DOCX → Markdown)
-- **AI:** Google Gemini via `@google/genai` (`gemini-2.5-flash`) for answers, query rewriting, overviews, and PDF page transcription (PDF pages passed inline as `application/pdf`). Gemini `gemini-embedding-001` with `outputDimensionality: 1536` (L2-normalized; `taskType` `RETRIEVAL_DOCUMENT` for chunks, `RETRIEVAL_QUERY` for questions) for embeddings.
+- **AI:** Google Gemini via `@google/genai` (`gemini-2.5-flash`) for answers, query rewriting, overviews, and PDF page transcription (PDF pages passed inline as `application/pdf`). Gemini `gemini-embedding-001` with `outputDimensionality: 1536` (L2-normalized; `taskType` `RETRIEVAL_DOCUMENT` for chunks, `RETRIEVAL_QUERY` for questions) for embeddings. **Fallback (TECH-03):** the other provider (NVIDIA NIM `nvidia/nemotron-3.5-embed-1b`, 2048 dims) takes over when one is down; see `docs/tech/TECH-03-provider-fallback.md`.
 - **Run:** `docker compose up --build` starts db, api (API + worker in one process), and web.
 
 ### Deliberately NOT used (don't add them)
@@ -55,7 +55,7 @@ monorepo tooling or a shared package, a reranker, LangChain/LlamaIndex, React Qu
 See `api/prisma/schema.prisma`. Key points:
 
 - `Document` (logical doc) → many `DocumentVersion` → many `Chunk`. `Document.currentVersionId` points to the live version.
-- `Chunk.embedding` is `Unsupported("vector(1536)")`. It's written and read **only via raw SQL**.
+- `Chunk.embedding` is `Unsupported("vector(1536)")?` (Gemini) and `Chunk.embeddingAlt` is `Unsupported("vector(2048)")?` (NIM fallback). Both are nullable, because a provider can be down at upload time; a backfill job fills the gap. They're written and read **only via raw SQL**, and a question searches the column of the provider that embedded it.
 - Chunks of a **pending** version exist before the swap but are invisible, because retrieval joins on `currentVersionId`.
 - `MessageCitation` stores a snapshot (title, version number, pages, quote) so the UI can render history without joins. All of it is purged when the source is deleted.
 - Emails are stored lowercase and trimmed.

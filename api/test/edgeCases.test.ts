@@ -9,15 +9,20 @@ const { mockStreamAnswer, mockEmbedDocuments } = vi.hoisted(() => ({
     onToken(answer);
     return answer;
   }),
-  mockEmbedDocuments: vi.fn<(...args: [string[]]) => Promise<number[][]>>(),
+  mockEmbedDocuments: vi.fn<
+    (...args: [string[]]) => Promise<{ primary: number[][] | null; alt: number[][] | null }>
+  >(),
 }));
 
 vi.mock("../src/lib/embeddings.js", async () => {
-  const { fakeEmbedText } = await import("./fakes.js");
-  mockEmbedDocuments.mockImplementation(async (texts: string[]) => texts.map(fakeEmbedText));
+  const { fakeEmbedText, fakeEmbedAlt } = await import("./fakes.js");
+  mockEmbedDocuments.mockImplementation(async (texts: string[]) => ({
+    primary: texts.map(fakeEmbedText),
+    alt: texts.map(fakeEmbedAlt),
+  }));
   return {
     embedDocuments: mockEmbedDocuments,
-    embedQuery: vi.fn(async (text: string) => fakeEmbedText(text)),
+    embedQuery: vi.fn(async (text: string) => ({ column: "embedding" as const, vector: fakeEmbedText(text) })),
     l2Normalize: (vec: number[]) => vec,
   };
 });
@@ -112,8 +117,8 @@ describe("Edge Cases (§10)", () => {
         .delete(`/api/documents/${docId}`)
         .set("Origin", env.WEB_ORIGIN)
         .set("Cookie", user.cookies);
-      const { fakeEmbedText } = await import("./fakes.js");
-      return texts.map(fakeEmbedText);
+      const { fakeEmbedText, fakeEmbedAlt } = await import("./fakes.js");
+      return { primary: texts.map(fakeEmbedText), alt: texts.map(fakeEmbedAlt) };
     });
 
     await runIngestionPipeline(v1Id);

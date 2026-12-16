@@ -170,7 +170,7 @@ Observed results from [eval/results.md](eval/results.md) (25 questions across PD
 
 ## Switching AI providers
 
-By default, all operations run on Google Gemini (`LLM_PROVIDER_*=gemini`). To offload text LLM operations (`answer`, `overview`, `watch-outs`, `rewrite`, `version diffs`) to an OpenAI-compatible endpoint such as NVIDIA NIM while keeping Gemini for embeddings (`EMBEDDING_MODEL`) and inline PDF page transcription (`LLM_MODEL_TRANSCRIBE`), set these variables in `.env`:
+By default, all operations run on Google Gemini (`LLM_PROVIDER_*=gemini`). To offload text LLM operations (`answer`, `overview`, `watch-outs`, `rewrite`, `version diffs`) to an OpenAI-compatible endpoint such as NVIDIA NIM while keeping Gemini for inline PDF page transcription (`LLM_MODEL_TRANSCRIBE`), set these variables in `.env`:
 
 ```env
 GEMINI_API_KEY=your-gemini-key
@@ -188,6 +188,15 @@ LLM_MODEL_REWRITE=nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 ```
 
 > Free NVIDIA NIM endpoints are for development and testing only (NVIDIA API Trial terms) — test with sample documents only.
+
+### Provider fallback (TECH-03)
+
+One provider being down (suspended key, quota, outage) does not stop uploads or chat. The other provider takes over.
+
+- **Text:** set `LLM_FALLBACK_MODEL_ANSWER`, `LLM_FALLBACK_MODEL_FAST` and `LLM_FALLBACK_MODEL_REWRITE` to a model on the *other* provider (examples in `.env.example`). A failing call (401/403/404/429/5xx/timeout/empty output) runs once on the fallback, and the failed provider is skipped for 60 s (10 min for auth or quota errors). A streamed answer only falls back before its first token. Empty value, or a missing key for the other provider, turns the fallback off for that role.
+- **Embeddings:** vectors from different models cannot be compared, so every chunk stores two: `embedding` (Gemini, 1536 dims) and `embeddingAlt` (`EMBEDDING_ALT_MODEL` on the OpenAI-compatible endpoint, 2048 dims, off when `OPENAI_API_KEY` is empty). A question searches the column of whichever provider embedded it (`EMBEDDING_PRIMARY` picks the first try), with its own not-found threshold (`MIN_RELEVANCE` / `MIN_RELEVANCE_ALT`). If both are down, search falls back to keywords only.
+- **Backfill:** a version uploaded while one provider was down finishes `READY` and an `EMBED_BACKFILL` job fills the missing column. On every API start, documents with a missing column get a job too, so existing documents gain the new vectors with no re-upload.
+- **PDF vision** stays Gemini-only. While Gemini is down, scanned pages keep their extracted text layer.
 
 ---
 

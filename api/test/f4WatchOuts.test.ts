@@ -12,10 +12,13 @@ const { mockExtractWatchOuts, mockStreamAnswer } = vi.hoisted(() => ({
 }));
 
 vi.mock("../src/lib/embeddings.js", async () => {
-  const { fakeEmbedText } = await import("./fakes.js");
+  const { fakeEmbedText, fakeEmbedAlt } = await import("./fakes.js");
   return {
-    embedDocuments: vi.fn(async (texts: string[]) => texts.map(fakeEmbedText)),
-    embedQuery: vi.fn(async (text: string) => fakeEmbedText(text)),
+    embedDocuments: vi.fn(async (texts: string[]) => ({
+      primary: texts.map(fakeEmbedText),
+      alt: texts.map(fakeEmbedAlt),
+    })),
+    embedQuery: vi.fn(async (text: string) => ({ column: "embedding" as const, vector: fakeEmbedText(text) })),
     l2Normalize: (vec: number[]) => vec,
   };
 });
