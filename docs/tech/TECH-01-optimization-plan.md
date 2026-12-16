@@ -410,3 +410,27 @@ unless the breaker marks it down (every Gemini call returned 401).
 
 Runs: probe, one eval at 0.30 (22/23), one eval at 0.25 that stopped at Q24 with a NIM streaming
 body timeout (`UND_ERR_BODY_TIMEOUT`, no result written), and the final eval at 0.25.
+
+### TECH-04 results (2026-12-16, Gemini key suspended, NIM text + embeddings, `tech/vision-fallback`)
+
+Chats scoped to documents or a folder whose current chunks total at most `SMALL_SCOPE_MAX_TOKENS` (3000)
+now send the whole scope as sources and skip the similarity gate. The not-found guarantee stays with the
+answer prompt and `validateCitations`. Spec: `docs/tech/TECH-04-small-scope-answering.md`.
+
+| Check | Result |
+|-------|--------|
+| `api/test/smallScope.test.ts` (8 tests) | 4 of them fail on the old `chat.service.ts` (tests 1, 2, 3, 6), pass with the change; tests 4, 5, 7, 7b pin the unchanged paths |
+| `scansmpl.pdf` (1 page, 1 chunk), scoped chat, 3 questions that were refused | all 3 `COMPLETE` with a `[1]` citation (company: THE SLEREXE COMPANY LIMITED; "what is this doc about?"; "Who is the letter from?" answered P.J. Cross, Group Leader - Facsimile Research); logs show `scopeMode: "whole"`, no `notFound` status |
+| Same chat, "What is the annual leave policy?" | `NOT_FOUND`, no citation (the model replied with the exact not-found sentence) |
+| Scoped probe over the eval's unanswerable set (Q18-Q23, incl. the injection) against `untrusted-notes.md` and `benefits-handbook.pdf` | 12/12 `NOT_FOUND`, `notFound` status never emitted (so the whole-scope path ran and the model/validator refused) |
+| Full eval (`eval/run-eval.ts`) | **23/23** answer and citation, **6/6** not-found (incl. Q23), **3/3** follow-ups (Q27-Q29, TTFT p50 1,785 ms), F1 3/3, F4 recall 11/11 (3/3 READY, 23 verified items), F2 false alarm 1/23 (same as Phase B) |
+
+The eval's chats are created with `{}` (no scope), so the full eval exercises the unchanged library-wide
+path; it proves no regression there, not the new path. The scoped path is covered by the tests and the
+real-stack and scoped-probe rows above.
+
+Runs: two full evals. The first had all chat metrics at 100% but F4 `benefits-handbook.pdf` v2 ended
+`UNAVAILABLE` (a NIM watch-out extraction error after the v2 swap, 2/3 READY, recall 9/11; a background job,
+not part of chat). The rerun is the recorded result. In it F1 listed 19 changes (1 number change plus
+added/removed headings) because NIM vision read the two benefits-handbook versions slightly differently; all
+three expected number changes were still reported as caught.
