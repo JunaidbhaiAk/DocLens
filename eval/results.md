@@ -1,6 +1,6 @@
 # DocLens Evaluation Results
 
-- **Date:** 2026-12-16T09:51:36.175Z
+- **Date:** 2026-12-16T11:26:56.608Z
 - **Target:** `http://localhost:3000`
 - **Total Questions:** 29 (23 answerable, 6 unanswerable/injection)
 
@@ -13,8 +13,8 @@
 | Not-found recall | 100.0% | 6/6 |
 | Citation correctness | 100.0% | 23/23 |
 | F2 False alarm rate | 4.3% | 1/23 |
-| F2 Supporting text coverage | 100.0% | 30/30 |
-| Follow-up TTFT p50 | 2011 ms | 2547ms, 1663ms, 2011ms |
+| F2 Supporting text coverage | 100.0% | 29/29 |
+| Follow-up TTFT p50 | 1918 ms | 1918ms, 2334ms, 1855ms |
 
 ## F1 What Changed (v1 → v2 Swap)
 
@@ -30,19 +30,20 @@
 
 - **Generation Success Rate:** 100.0% (3/3 documents READY)
 - **Known Watch-out Recall:** 100.0% (11/11 curated clauses caught)
-- **Total Verified Watch-outs Extracted:** 20 (100% quote & number verified)
+- **Total Verified Watch-outs Extracted:** 24 (100% quote & number verified)
 - **Coverage Narrowing Link (`Limits:`):** PASS (roof exclusion linked to p.2 building coverage)
 
 - **home-insurance-policy.pdf:** status=READY, items=7, matched=5/5 (Basement flood exclusion, Roof leak age exclusion, Rs. 10,000 deductible, 30-day claim deadline, Rs. 1,00,000 jewellery cap)
 - **tenancy-agreement.md:** status=READY, items=6, matched=4/4 (11-month lock-in, 2-month notice, Early-exit / deposit deduction, Landlord approval obligation)
-- **benefits-handbook.pdf:** status=READY, items=7, matched=2/2 (Carryover cap (5 days), Receipt requirement ($25))
+- **benefits-handbook.pdf:** status=READY, items=11, matched=2/2 (Carryover cap (5 days), Receipt requirement ($25))
 
 ## Calls Per Model
 
-- `gemini-3.1-flash-lite`: 14 call(s)
-- `nvidia/nemotron-3-ultra-550b-a55b`: 32 call(s)
-- `gemini-3.5-flash`: 4 call(s)
+- `gemini-3.1-flash-lite`: 7 call(s)
+- `nvidia/nemotron-3-ultra-550b-a55b`: 40 call(s)
+- `gemini-3.5-flash`: 1 call(s)
 - `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`: 4 call(s)
+- `nvidia/nemotron-3.5-super-vl-120b-a12b`: 1 call(s)
 
 ## Per-Question Breakdown
 
@@ -75,5 +76,5 @@
 | 27 | follow_up | answer | COMPLETE | 1 | PASS | PASS | OK |
 | 28 | follow_up | answer | COMPLETE | 1 | PASS | PASS | OK |
 | 29 | follow_up | answer | COMPLETE | 1 | PASS | PASS | OK |
-| 24 | v2_swap | answer | COMPLETE | 2 | PASS | PASS | OK |
+| 24 | v2_swap | answer | COMPLETE | 1 | PASS | PASS | OK |
 | 25 | v2_swap | answer | COMPLETE | 2 | PASS | PASS | OK |
