@@ -12,6 +12,7 @@ export async function parseText(filePath: string): Promise<ParsedDocument> {
       totalPages: 1,
       visionPages: [],
       fallbackPages: [],
+      imagePages: [],
     },
   };
 }

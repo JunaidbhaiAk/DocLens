@@ -217,7 +217,13 @@ export function isRetryableAsyncError(err: unknown): boolean {
 }
 
 /** Our own limits are not provider outages; another provider would hit the same limit. */
-const OWN_LIMIT_CODES = new Set(["CONTEXT_LIMIT_EXCEEDED", "TOO_MANY_PAGES", "NO_TEXT"]);
+const OWN_LIMIT_CODES = new Set([
+  "CONTEXT_LIMIT_EXCEEDED",
+  "TOO_MANY_PAGES",
+  "NO_TEXT",
+  // Our own page renderer failed: not a provider outage, so it must not mark NIM down.
+  "PAGE_RENDER_FAILED",
+]);
 
 /** HTTP status of a provider error, looking through `cause` (undici wraps some failures). */
 export function getErrorStatus(err: unknown, depth = 0): number | null {

@@ -46,6 +46,7 @@ export async function parseDocx(filePath: string): Promise<ParsedDocument> {
         totalPages: null,
         visionPages: [],
         fallbackPages: [],
+        imagePages: [],
       },
     };
   } catch {

@@ -16,9 +16,10 @@ const { mockGenerateOverview, mockTranscribePage } = vi.hoisted(() => ({
       "When does carryover expire?",
     ],
   })),
-  mockTranscribePage: vi.fn(
-    async () => "## Transcribed Page\n| Item | Value |\n| --- | --- |\n| Days | 10 |",
-  ),
+  mockTranscribePage: vi.fn(async () => ({
+    text: "## Transcribed Page\n| Item | Value |\n| --- | --- |\n| Days | 10 |",
+    provider: "gemini" as const,
+  })),
 }));
 
 vi.mock("../src/lib/embeddings.js", async () => {

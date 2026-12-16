@@ -11,7 +11,7 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 4. **NEVER** commit secrets. New env vars go in `env.ts` (zod) and `.env.example` (placeholder).
 5. **NEVER** use `$queryRawUnsafe` or `$executeRawUnsafe`, and never build SQL with string concatenation. Use tagged `$queryRaw` and `Prisma.sql`.
 6. Other users' resources return **404**, never 403.
-7. Every prompt string lives in `api/src/chat/prompts.ts`. Every LLM call goes through `lib/llm.ts`, and every embedding call through `lib/embeddings.ts`.
+7. Every prompt string lives in `api/src/chat/prompts.ts`. Every LLM call goes through `lib/llm.ts`, and every embedding call through `lib/embeddings.ts` (they use the transport clients `lib/geminiClient.ts` and `lib/openaiCompat.ts`; nothing else calls a provider).
 8. Work one milestone at a time. Run `npm run typecheck && npm test` before every commit. Keep commits small.
 
 ## 1. Don't Over-Engineer
@@ -66,9 +66,11 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 
 ## 6. RAG / LLM Code
 
-- `llm.ts` and `embeddings.ts` are the only files that call the AI provider (Google Gemini via `@google/genai`, using `GEMINI_API_KEY` from env).
-- `llm.ts` exports small named functions only: `streamAnswer`, `rewriteQuery`, `generateOverview`, `transcribePage`. Model names come from env (`LLM_MODEL_ANSWER`, `LLM_MODEL_FAST`). `transcribePage` sends single PDF pages inline as `application/pdf`.
-- `embeddings.ts` uses `EMBEDDING_MODEL` (`gemini-embedding-001`) with `outputDimensionality: env.EMBEDDING_DIM` (`1536`), `taskType: "RETRIEVAL_DOCUMENT"` for chunks and `"RETRIEVAL_QUERY"` for questions, and L2-normalizes every vector (dimensions below 3072 are not normalized by default).
+- `llm.ts` and `embeddings.ts` are the only modules that call AI providers. Two providers, keys from env only: Google Gemini (`@google/genai` via `geminiClient.ts`, `GEMINI_API_KEY`) and an OpenAI-compatible endpoint (NVIDIA NIM by default, `openaiCompat.ts`, `OPENAI_BASE_URL` + `OPENAI_API_KEY`).
+- **No single provider outage may stop the product: add a fallback, never replace a provider** (TECH-03). Every text call goes through `withTextFallback` (`textFallback.ts`); the provider per role comes from `LLM_PROVIDER_ANSWER|FAST|REWRITE` + `LLM_MODEL_*`, and the model on the other provider from `LLM_FALLBACK_MODEL_*`. `providerHealth.ts` is the circuit breaker. A streamed answer may fall back only before its first token, and the user's stop never triggers a fallback.
+- `llm.ts` exports small named functions only: `streamAnswer`, `rewriteQuery`, `generateOverview`, `transcribePage`, `summarizeVersionChanges`, `extractWatchOuts`. Model names come from env. `transcribePage` sends a single PDF page inline as `application/pdf` to Gemini, and the page rendered to PNG to the NIM vision fallback (`LLM_MODEL_VISION_FALLBACK`).
+- `embeddings.ts` writes two vector columns per chunk: `embedding` (Gemini `EMBEDDING_MODEL`, `outputDimensionality: EMBEDDING_DIM` = 1536, `taskType` `RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY`) and `embeddingAlt` (NIM `EMBEDDING_ALT_MODEL`, `EMBEDDING_ALT_DIM` = 2048, `input_type` `passage` / `query`). L2-normalize every vector. **Never compare vectors from different models**: a question searches the column of the provider that embedded it, with that column's threshold (`MIN_RELEVANCE` / `MIN_RELEVANCE_ALT`). A missing column is filled by the `EMBED_BACKFILL` job, never by re-upload.
+- NIM free endpoints are under NVIDIA API Trial terms: development and testing only, sample documents only.
 - LLM JSON output is parsed with zod. If parsing fails, retry once, then degrade gracefully (for example, no overview). Never crash ingestion over an overview.
 - The citation validator and chunker are **pure functions** with unit tests. Keep them free of I/O.
 - Don't add answer features that bypass the validator, such as "answer from general knowledge".
@@ -113,13 +115,13 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 
 ## 10. Dependency Allowlist
 
-**api:** express, helmet, cookie-parser, express-rate-limit, multer, zod, @prisma/client, prisma, argon2, pino, pino-http, @google/genai, pdfjs-dist, pdf-lib, mammoth, turndown, turndown-plugin-gfm, file-type · dev: typescript, tsx, vitest, supertest, @types/_
+**api:** express, helmet, cookie-parser, express-rate-limit, multer, zod, @prisma/client, prisma, argon2, pino, pino-http, @google/genai, pdfjs-dist, pdf-lib, @napi-rs/canvas (PDF page rendering for the vision fallback only), mammoth, turndown, turndown-plugin-gfm, file-type · dev: typescript, tsx, vitest, supertest, @types/_
 **web:** next, react, react-dom, tailwindcss, @tailwindcss/postcss, react-markdown, remark-gfm, react-pdf, cn (clsx + tailwind-merge), class-variance-authority, lucide-react, radix-ui, sonner, next-themes · dev: typescript, @types/*, shadcn, tw-animate-css
 
 ## 11. Known Gotchas (read before M0, M3, M4)
 
 - `file-type` is ESM-only, so the api must be ESM.
-- pdfjs in Node: import `pdfjs-dist/legacy/build/pdf.mjs`. Don't render canvases on the server; only extract text.
+- pdfjs in Node: import `pdfjs-dist/legacy/build/pdf.mjs`. Only extract text, except the vision fallback, which may render a page to PNG with `@napi-rs/canvas` (pages capped by `MAX_VISION_PAGES`, rendered one at a time, never written to disk).
 - `react-pdf` needs its worker configured (`pdfjs.GlobalWorkerOptions.workerSrc`) and must be loaded client-side only (`dynamic(..., { ssr: false })`).
 - Prisma can't write `Unsupported` columns. Insert chunks and embeddings with `$executeRaw`.
 - Next.js `rewrites` are computed at **build time**. Pass `API_INTERNAL_URL` as a Docker build arg (see docker-compose).

@@ -391,3 +391,63 @@ Threshold tuning (full eval each time, NIM quota approved by the owner):
 
 Chosen default: `MIN_RELEVANCE_ALT=0.30` (margin 0.11 above the highest unanswerable, 0.03 below the
 lowest answerable; the Gemini value `MIN_RELEVANCE=0.35` is unchanged).
+
+### TECH-03 Phase B results (2026-12-16, Gemini key suspended, NIM vision fallback, docker compose, sample docs, `tech/vision-fallback`)
+
+PDF pages that need vision (scanned, or table-like) are now read by `nvidia/nemotron-3.5-super-vl-120b-a12b`
+from a 1600 px PNG (`@napi-rs/canvas`, rendered inside the Node 20 api image). Gemini is tried first
+unless the breaker marks it down (every Gemini call returned 401).
+
+| Metric | Result |
+|--------|--------|
+| Probe (benefits-handbook p.1, one call) | 200, `image_url` data URI accepted, 1,908 ms, 2,098 prompt + 113 completion tokens, heading, paragraph and the 4-row table returned as correct GFM |
+| Vision latency per page (NIM, 3 pages in parallel) | 1.2-3.6 s per call across 19 logged calls; typical 1.5-2.5 s. `visionDurationMs`: 1,639 ms for 2 pages, 2,838 ms for 3 pages (benefits-handbook, 2 vision pages) |
+| Page render (Node 20, in the container) | 812 ms for the first page including the pdfjs cold start; 241-262 ms locally |
+| `scanned-sample.pdf` (2 image-only pages, 94 KB) | upload to READY in 8-11 s; `parseStats.visionProviders` = `{ gemini: 0, openai: 2 }`, no fallback pages; P1 acknowledge SLA question COMPLETE with a page-2 citation (15 minutes); P2 escalation target COMPLETE with a citation; the combined P1 + audit-log-retention question COMPLETE (15 minutes, 365 days) |
+| Full eval, `MIN_RELEVANCE_ALT=0.30` | 22/23 answer and citation, 6/6 not-found, 3/3 follow-ups: Q3 returned `NOT_FOUND` (vision-read table chunk similarity 0.266 against 0.30) |
+| Full eval, `MIN_RELEVANCE_ALT=0.25` (new default) | **23/23** answer and citation, **6/6** not-found (incl. Q23), **3/3** follow-ups (Q27-Q29), F1 3/3, F4 recall 11/11 (3/3 READY, 22 verified items), F2 false alarm 1/23 (Q26 `unverified=1`; it was 0/23 in the Phase A run) |
+| Calls per model, final eval | 5 `nemotron-3.5-super-vl` (vision), 38 `nemotron-3-ultra`, 4 `nemotron-3-nano`; 0 Gemini calls that succeeded |
+
+Runs: probe, one eval at 0.30 (22/23), one eval at 0.25 that stopped at Q24 with a NIM streaming
+body timeout (`UND_ERR_BODY_TIMEOUT`, no result written), and the final eval at 0.25.
+
+### TECH-04 results (2026-12-16, Gemini key suspended, NIM text + embeddings, `tech/vision-fallback`)
+
+Chats scoped to documents or a folder whose current chunks total at most `SMALL_SCOPE_MAX_TOKENS` (3000)
+now send the whole scope as sources and skip the similarity gate. The not-found guarantee stays with the
+answer prompt and `validateCitations`. Spec: `docs/tech/TECH-04-small-scope-answering.md`.
+
+| Check | Result |
+|-------|--------|
+| `api/test/smallScope.test.ts` (8 tests) | 4 of them fail on the old `chat.service.ts` (tests 1, 2, 3, 6), pass with the change; tests 4, 5, 7, 7b pin the unchanged paths |
+| `scansmpl.pdf` (1 page, 1 chunk), scoped chat, 3 questions that were refused | all 3 `COMPLETE` with a `[1]` citation (company: THE SLEREXE COMPANY LIMITED; "what is this doc about?"; "Who is the letter from?" answered P.J. Cross, Group Leader - Facsimile Research); logs show `scopeMode: "whole"`, no `notFound` status |
+| Same chat, "What is the annual leave policy?" | `NOT_FOUND`, no citation (the model replied with the exact not-found sentence) |
+| Scoped probe over the eval's unanswerable set (Q18-Q23, incl. the injection) against `untrusted-notes.md` and `benefits-handbook.pdf` | 12/12 `NOT_FOUND`, `notFound` status never emitted (so the whole-scope path ran and the model/validator refused) |
+| Full eval (`eval/run-eval.ts`) | **23/23** answer and citation, **6/6** not-found (incl. Q23), **3/3** follow-ups (Q27-Q29, TTFT p50 1,785 ms), F1 3/3, F4 recall 11/11 (3/3 READY, 23 verified items), F2 false alarm 1/23 (same as Phase B) |
+
+The eval's chats are created with `{}` (no scope), so the full eval exercises the unchanged library-wide
+path; it proves no regression there, not the new path. The scoped path is covered by the tests and the
+real-stack and scoped-probe rows above.
+
+Runs: two full evals. The first had all chat metrics at 100% but F4 `benefits-handbook.pdf` v2 ended
+`UNAVAILABLE` (a NIM watch-out extraction error after the v2 swap, 2/3 READY, recall 9/11; a background job,
+not part of chat). The rerun is the recorded result. In it F1 listed 19 changes (1 number change plus
+added/removed headings) because NIM vision read the two benefits-handbook versions slightly differently; all
+three expected number changes were still reported as caught.
+
+### TECH-05 results (2026-12-16, Gemini key restored: Gemini embeddings and vision, NIM text, `tech/vision-fallback`)
+
+Pages whose raster images cover at least `VISION_IMAGE_COVERAGE` (0.25) of the page now go to vision even when their text layer looks fine. Spec: `docs/tech/TECH-05-image-pages-vision.md`.
+
+| Check | Result |
+|-------|--------|
+| Owner upload `Microsoft Word - 1.1.3.doc.pdf` (1 page, 41 text characters, one 342 x 452 pt image) | `getOperatorList` shows one `paintImageXObject` under `342.48 0 0 452.1 134.7 224.34 cm` on a 612 x 792 page: coverage 0.319 (by hand: 154,839 / 484,704). Before: `visionPages: []`. After, in the container: READY with `visionPages: [1]`, `imagePages: [1]` |
+| Same file, scoped chat (own test user), 3 questions | all `COMPLETE` with a page-1 citation: certified to Dr. O.D. Shakila (Associate Professor of Chemistry, K.L.N. College of Engineering); date 24.05.2013; signed by Dr. K. Shanthi (Chairman, Faculty of S&H, Anna University) |
+| Same chat, "What is the annual leave policy?" | `NOT_FOUND`, no citation |
+| Vision provider for that page | one of four uploads was read by Gemini (`visionProviders` `{gemini: 1}`, its answers were not captured), three by NIM (`{openai: 1}`; the answers above are from NIM-read uploads): a stale failed document retried at startup got a Gemini 429 and the shared breaker marked Gemini down for 60 s, which those uploads hit |
+| `imageCoverage` timing, `getOperatorList` per page | text pages 0.8-2.1 ms mean (eval PDFs, 50-page text PDF built from them: 0.9 ms mean, 8 ms max); scanned-sample 4.0 ms; mixed fixture 1.0 ms; the owner page 38-93 ms (decoding its 1264 x 1408 JPEG), above the 30 ms guide. Only pages the text rule passed pay it |
+| Eval PDFs `visionPages` candidates before / after | benefits-handbook [1, 3] / [1, 3]; home-insurance-policy [] / []; security-policy [2] / [2]; `imagePages` empty on all, maximum image coverage 0.000 |
+| Full eval (`eval/run-eval.ts`) | **23/23** answer and citation, **6/6** not-found (incl. Q23), **3/3** follow-ups (Q27-Q29, TTFT p50 2,011 ms), F1 3/3, F4 recall 11/11 (3/3 READY, 20 verified items), F2 false alarm 1/23 (Q26, same as TECH-04). Same as TECH-04 |
+
+Runs: the real-stack check (four uploads of the owner file) and two full evals. The first eval stopped at Q2 with the NIM streaming body timeout (`UND_ERR_BODY_TIMEOUT`, no result written, the same flake as in TECH-03 Phase B); the rerun is the recorded result. In this run Gemini served embeddings and vision, so call counts differ from TECH-04 (14 `gemini-3.1-flash-lite`, 4 `gemini-3.5-flash`, 32 `nemotron-3-ultra`, 4 `nemotron-3-nano`).
+

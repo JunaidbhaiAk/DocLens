@@ -8,9 +8,10 @@ import {
   chatJson,
   chatStream,
   chatText,
+  chatVision,
   type OpenAiUsage,
 } from "./openaiCompat.js";
-import { isProviderConfigured } from "./providerHealth.js";
+import { isProviderConfigured, type Provider } from "./providerHealth.js";
 import { isDailyQuotaError, isRetryableProviderError } from "./retryPolicy.js";
 import { InvalidModelOutputError, withTextFallback } from "./textFallback.js";
 
@@ -157,40 +158,83 @@ function fromOpenAiUsage(usage?: OpenAiUsage): UsageMetaLike | undefined {
   };
 }
 
-// PDF page transcription ALWAYS uses Gemini with LLM_MODEL_TRANSCRIBE (never LLM_MODEL_FAST or provider envs)
-// because NVIDIA NIM vision endpoints accept images, not raw application/pdf payloads.
-export async function transcribePage(pdfBase64: string): Promise<string> {
-  const ai = getGenAiClient();
-  const model = env.LLM_MODEL_TRANSCRIBE;
-  const startedAt = Date.now();
-  const { config } = buildModelConfig(model, {
-    thinkingBudget: 0,
-    abortSignal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
-  });
-  const response = await withIngestionLlmSlot(() =>
-    withProviderRetry(() =>
-      ai.models.generateContent({
-        model,
-        contents: [
-          {
-            role: "user",
-            parts: [
-              { text: PROMPTS.transcribePage },
-              { inlineData: { mimeType: "application/pdf", data: pdfBase64 } },
-            ],
-          },
-        ],
-        config,
-      }),
-    ),
-  );
-  logLlmUsage("transcribePage", model, Date.now() - startedAt, response.usageMetadata);
+export interface TranscribePageInput {
+  pdfBase64: string;
+  /** Lazy: the page is rendered to a PNG only when the NIM vision fallback actually runs. */
+  renderPng: () => Promise<string>;
+}
 
-  const text = response.text?.trim() ?? "";
-  if (!text) {
-    throw new AppError(503, "AI_UNAVAILABLE", "Empty transcription response.");
-  }
-  return text;
+export interface TranscribePageResult {
+  text: string;
+  provider: Provider;
+}
+
+// Gemini reads the single-page PDF inline with LLM_MODEL_TRANSCRIBE. NIM vision endpoints take images,
+// not application/pdf, so the fallback (LLM_MODEL_VISION_FALLBACK) gets the page rendered to PNG.
+export async function transcribePage(input: TranscribePageInput): Promise<TranscribePageResult> {
+  let provider: Provider = "gemini";
+
+  const runGemini = async (model: string): Promise<string> => {
+    const ai = getGenAiClient();
+    const startedAt = Date.now();
+    const { config } = buildModelConfig(model, {
+      thinkingBudget: 0,
+      abortSignal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
+    });
+    const response = await withIngestionLlmSlot(() =>
+      withProviderRetry(() =>
+        ai.models.generateContent({
+          model,
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { text: PROMPTS.transcribePage },
+                { inlineData: { mimeType: "application/pdf", data: input.pdfBase64 } },
+              ],
+            },
+          ],
+          config,
+        }),
+      ),
+    );
+    logLlmUsage("transcribePage", model, Date.now() - startedAt, response.usageMetadata);
+    const text = response.text?.trim() ?? "";
+    if (!text) {
+      throw new AppError(503, "AI_UNAVAILABLE", "Empty transcription response.");
+    }
+    return text;
+  };
+
+  const runOpenAi = async (model: string): Promise<string> => {
+    let png: string;
+    try {
+      png = await input.renderPng();
+    } catch (err) {
+      logger.warn({ errName: err instanceof Error ? err.name : "UnknownError" }, "PDF page render failed");
+      throw new AppError(500, "PAGE_RENDER_FAILED", "Could not render the PDF page.");
+    }
+    const startedAt = Date.now();
+    const result = await withIngestionLlmSlot(() =>
+      chatVision(model, PROMPTS.transcribePage, png, {
+        timeoutMs: TRANSCRIBE_TIMEOUT_MS,
+        runCall: (fn) => withProviderRetry(fn),
+      }),
+    );
+    logLlmUsage("transcribePage", model, Date.now() - startedAt, fromOpenAiUsage(result.usage));
+    if (!result.text) {
+      throw new InvalidModelOutputError();
+    }
+    provider = "openai";
+    return result.text;
+  };
+
+  const text = await withTextFallback("transcribePage", "gemini", {
+    primaryModel: env.LLM_MODEL_TRANSCRIBE,
+    fallbackModel: env.LLM_MODEL_VISION_FALLBACK,
+    run: { gemini: runGemini, openai: runOpenAi },
+  });
+  return { text, provider };
 }
 
 export async function generateOverview(input: {
