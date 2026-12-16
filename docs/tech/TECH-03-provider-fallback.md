@@ -150,3 +150,75 @@ Applies to `generateOverview`, `rewriteQuery`, `summarizeVersionChanges`, `extra
    - record numbers in TECH-01 §8.
 
 Sample documents only (NIM trial terms). Effort: about 1.5–2 days. One migration.
+
+---
+
+## Phase B: NIM vision fallback for PDF pages (approved 2026-12-16)
+
+Goal: when Gemini vision is unavailable, scanned and table pages are read by NIM vision instead of
+falling back to the (often empty or garbled) PDF text layer. Gemini stays the primary.
+
+### Dependency (RULES §10, approved)
+
+`@napi-rs/canvas`: prebuilt binaries for Windows and `node:20-slim` (glibc), so no native build step.
+It renders a page with the existing `pdfjs-dist`. Add a one-line entry to `docs/decisions.md`.
+RULES §10 and §11 already list it, with these limits: render only for the vision fallback, one page
+at a time, pages capped by `MAX_VISION_PAGES`, never written to disk.
+
+### Design
+
+- **`api/src/ingestion/renderPage.ts` (new):**
+  - `renderPdfPageToPng(pdfBuffer, pageIndex): Promise<string>` returns base64 PNG.
+  - Use `pdfjs-dist/legacy/build/pdf.mjs` with a canvas from `@napi-rs/canvas`.
+  - Scale so the long side is about 1600 px (cap it; keep tokens and memory bounded). White background.
+  - Known risk: pdfjs 4.x's built-in Node canvas factory expects the `canvas` package. Pass a custom
+    `canvasFactory`, or render into an `@napi-rs/canvas` context, and polyfill `Path2D` / `ImageData`
+    on `globalThis` only if pdfjs needs them.
+  - Must work under **Node 20** (the Docker image), not only the local Node 26
+    (see `docs/ai-log.md`, 2026-12-10 pdfjs entry).
+- **`llm.ts`, `transcribePage`:**
+  - New signature `transcribePage(input: { pdfBase64: string; renderPng: () => Promise<string> })`.
+    `renderPng` is lazy: render only when the fallback is actually needed.
+  - Primary: Gemini as today.
+  - Fallback: `chat/completions` on `LLM_MODEL_VISION_FALLBACK` (default
+    `nvidia/nemotron-3.5-super-vl-120b-a12b`; empty disables it). Send the same `PROMPTS.transcribePage`
+    text plus an `image_url` with `data:image/png;base64,...`, reasoning off, and the existing
+    transcribe timeout.
+  - Use the TECH-03 rules: `shouldFallback`, breaker (Gemini marked down → go straight to NIM),
+    `logProviderFallback("transcribePage", ...)`.
+  - Update the "ALWAYS uses Gemini" comment.
+- **`parsePdf.ts`:**
+  - `transcribeSinglePdfPage` passes `renderPng: () => renderPdfPageToPng(buffer, pageIndex)`.
+  - While Gemini is down, call `transcribePage` (which goes straight to NIM). Don't skip vision any more.
+  - If both providers fail, the page keeps its text layer (unchanged).
+  - `parseStats` records which provider read each vision page (for example `visionProvider` counts).
+- **Env and docs:**
+  - `LLM_MODEL_VISION_FALLBACK` in `env.ts`, `.env.example`, `docker-compose.yml`, README.
+  - REQUIREMENTS: one line where PDF transcription is described.
+
+### Probe first (owner-approved quota)
+
+Before wiring everything, render one page of `eval/docs/benefits-handbook.pdf`. Send it to the VL
+model and confirm it accepts `image_url` data URIs, the latency per page, and that the output is
+sensible Markdown. If the model rejects it or is unusable, stop and report; do not switch to another
+model without saying so.
+
+### Tests (definition of done)
+
+1. **Real render test, no mocks:** render page 1 of an `eval/docs` PDF. The result is a valid PNG
+   (signature check), long side ≤ 1600 px, non-blank.
+2. **Fixture:** generate `api/test/fixtures/scanned-sample.pdf`, an image-only PDF (render pages of
+   `eval/docs/security-policy.pdf` to PNG and embed them with `pdf-lib`), and commit it if it is
+   small (< 300 KB). It has no text layer, so the pages need vision.
+3. **Fallback tests with mocked providers:**
+   - Gemini 403 → NIM called with an `image_url` part;
+   - Gemini marked down → NIM called without trying Gemini;
+   - both fail → page keeps its text layer, document still READY;
+   - `renderPng` is not called when Gemini succeeds.
+4. `cd api && npm run typecheck && npm test` green; `cd web && npm run typecheck` green.
+5. **Real stack, Gemini still suspended:**
+   - `docker compose up -d --build api` (proves the dependency and rendering work on Node 20 in the image);
+   - upload the scanned fixture: READY, pages read by NIM vision (logs plus `parseStats`), and a
+     question about its content answered with a citation;
+   - re-run the full eval: no regression from the TECH-03 results;
+   - record the per-page vision latency in TECH-01 §8.
