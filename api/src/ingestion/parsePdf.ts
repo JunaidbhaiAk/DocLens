@@ -6,16 +6,9 @@ import { isDailyQuotaError, transcribePage } from "../lib/llm.js";
 import { LONG_DOWN_MS, markDown, markDownForError, type Provider } from "../lib/providerHealth.js";
 import { shouldFallback } from "../lib/retryPolicy.js";
 import { imageCoverage } from "./imageCoverage.js";
+import { annotationItems, type PositionedItem } from "./pdfAnnotations.js";
 import { renderPdfPageToPng } from "./renderPage.js";
 import { IngestionError, type ParsedDocument, type ParsedPage } from "./types.js";
-
-interface PositionedItem {
-  str: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
 
 interface ExtractedLine {
   y: number;
@@ -116,7 +109,10 @@ function classifyPage(
   return totalTokens >= 6 && numericTokens / totalTokens > 0.4;
 }
 
-function extractPageText(rawItems: unknown[]): { markdown: string; needsVision: boolean } {
+function extractPageText(
+  rawItems: unknown[],
+  annotations: unknown[],
+):{ markdown: string; needsVision: boolean } {
   const items: PositionedItem[] = [];
   for (const raw of rawItems) {
     if (typeof raw !== "object" || raw === null || !("str" in raw)) {
@@ -143,14 +139,19 @@ function extractPageText(rawItems: unknown[]): { markdown: string; needsVision: 
     items.push({ str, x, y, width, height });
   }
 
-  if (items.length === 0) {
-    return { markdown: "", needsVision: true };
-  }
-
   const medianHeight = median(
     items.map((item) => item.height),
     12,
   );
+  // Filled form fields and free-text notes are not in the text layer: add them as text items.
+  items.push(
+    ...annotationItems(annotations, medianHeight, items.map((item) => item.str).join(" ")),
+  );
+
+  if (items.length === 0) {
+    return { markdown: "", needsVision: true };
+  }
+
   const charWidths = items
     .filter((item) => item.str.trim().length > 0 && item.width > 0)
     .map((item) => item.width / item.str.length);
@@ -228,7 +229,8 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
     for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
       const page = await pdfDoc.getPage(pageNum);
       const textContent = await page.getTextContent();
-      const extracted = extractPageText(textContent.items);
+      const annotations = await page.getAnnotations().catch(() => []);
+      const extracted = extractPageText(textContent.items, annotations);
       pages.push({ page: pageNum, markdown: extracted.markdown });
       if (extracted.needsVision) {
         visionCandidates.push(pageNum);
