@@ -113,3 +113,100 @@ describe("chunkDocument", () => {
     expect(chunks[1]?.content).toContain(lastSentenceWord);
   });
 });
+
+describe("heading lines in chunk content (TECH-06 F2)", () => {
+  it("keeps a trailing big-font line such as an invoice total", () => {
+    const chunks = chunkDocument({
+      title: "Invoice",
+      pages: [
+        {
+          page: 1,
+          markdown: [
+            "Invoice INV-1 issued by Northwind.",
+            "Payment within thirty days.",
+            "## TOTAL DUE: GBP 4,512.80",
+          ].join("\n"),
+        },
+      ],
+    });
+    expect(chunks.map((c) => c.content).join("\n")).toContain("TOTAL DUE: GBP 4,512.80");
+  });
+
+  it("keeps every consecutive same-level heading line", () => {
+    const chunks = chunkDocument({
+      title: "Letter",
+      pages: [
+        {
+          page: 1,
+          markdown: [
+            "## Northwind Supplies Ltd",
+            "## 9 Mill Lane, Bristol",
+            "## Tel 0117 496 0000",
+            "Dear customer, thanks for your order.",
+          ].join("\n"),
+        },
+      ],
+    });
+    const all = chunks.map((c) => c.content).join("\n");
+    expect(all).toContain("Northwind Supplies Ltd");
+    expect(all).toContain("9 Mill Lane, Bristol");
+    expect(all).toContain("Tel 0117 496 0000");
+    expect(chunks[0]?.content.startsWith("Northwind Supplies Ltd")).toBe(true);
+  });
+
+  it("emits a heading with no text after it as its own chunk, on its own page", () => {
+    const chunks = chunkDocument({
+      title: "Doc",
+      pages: [
+        { page: 1, markdown: ["# Terms", "The notice period is sixty days."].join("\n") },
+        { page: 2, markdown: "# Appendix A" },
+      ],
+    });
+    expect(chunks[chunks.length - 1]).toMatchObject({
+      kind: "TEXT",
+      content: "Appendix A",
+      pageStart: 2,
+      pageEnd: 2,
+      sectionPath: "Appendix A",
+    });
+  });
+
+  it("puts the section heading on top of the chunk text, on the heading page", () => {
+    const chunks = chunkDocument({
+      title: "Handbook",
+      pages: [
+        { page: 1, markdown: "# Leave" },
+        { page: 2, markdown: "Employees get 20 days of annual leave." },
+      ],
+    });
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]).toMatchObject({
+      content: "Leave\n\nEmployees get 20 days of annual leave.",
+      pageStart: 1,
+      pageEnd: 2,
+    });
+  });
+
+  it("adds no chunk for a heading that sits directly above a table", () => {
+    const chunks = chunkDocument({
+      title: "Prices",
+      pages: [{ page: 1, markdown: ["# Pricing", "| A | B |", "| --- | --- |", "| 1 | 2 |"].join("\n") }],
+    });
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]?.kind).toBe("TABLE");
+  });
+
+  it("still emits a superseded heading before a table", () => {
+    const chunks = chunkDocument({
+      title: "Prices",
+      pages: [
+        {
+          page: 1,
+          markdown: ["## Old plans", "## Current plans", "| A | B |", "| --- | --- |", "| 1 | 2 |"].join("\n"),
+        },
+      ],
+    });
+    expect(chunks.map((c) => c.kind)).toEqual(["TEXT", "TABLE"]);
+    expect(chunks[0]?.content).toBe("Old plans");
+  });
+});
