@@ -1,15 +1,16 @@
 "use client";
 
-import { ArrowDown, ArrowRight, Loader2 } from "lucide-react";
+import { ArrowDown, ArrowRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AssistantMessage } from "@/components/chat/AssistantMessage";
+import { ChatSteps } from "@/components/chat/ChatSteps";
 import { Button } from "@/components/ui/button";
-import type { CitationDto, MessageDto } from "@/lib/types";
+import type { CitationDto, MessageDto, SseStatusPayload } from "@/lib/types";
 
 interface MessageListProps {
   messages: MessageDto[];
   streamingText: string | null;
-  streamStatus: string | null;
+  streamSteps: SseStatusPayload[];
   activeCitationId: string | null;
   inlinePreviewCitation?: CitationDto | null;
   inlinePreviewMessageId?: string | null;
@@ -30,7 +31,7 @@ interface RenderTurn {
 export function MessageList({
   messages,
   streamingText,
-  streamStatus,
+  streamSteps,
   activeCitationId,
   inlinePreviewCitation = null,
   inlinePreviewMessageId = null,
@@ -60,7 +61,7 @@ export function MessageList({
     if (nearBottomRef.current) {
       bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
-  }, [messages.length, streamingText, streamStatus]);
+  }, [messages.length, streamingText, streamSteps]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -224,12 +225,7 @@ export function MessageList({
 
           {streamingText !== null ? (
             <div className="mt-4 space-y-2">
-              {streamStatus ? (
-                <p className="inline-flex items-center gap-1.5 font-sans text-xs text-muted-foreground">
-                  <Loader2 className="size-3 animate-spin" />
-                  <span>{streamStatus}</span>
-                </p>
-              ) : null}
+              <ChatSteps steps={streamSteps} />
               {streamingText.length > 0 ? (
                 <div className="font-serif text-[17px] leading-[1.7] text-foreground whitespace-pre-wrap">
                   {streamingText}

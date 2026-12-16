@@ -107,7 +107,9 @@ describe("Chat & Retrieval API", () => {
 
     expect(statusEvents.map((e) => (e.data as { stage: string }).stage)).toEqual([
       "searching",
+      "found",
       "writing",
+      "verifying",
     ]);
     expect(tokenEvents.length).toBeGreaterThanOrEqual(2);
     expect(finalEvent).toBeDefined();

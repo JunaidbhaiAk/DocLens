@@ -24,7 +24,7 @@ import {
 import { ApiError, apiGet, apiPatch } from "@/lib/api";
 import { formatDisplayName } from "@/lib/format";
 import { streamChatQuestion } from "@/lib/stream";
-import type { CitationDto, ConversationDto, MessageDto } from "@/lib/types";
+import type { CitationDto, ConversationDto, MessageDto, SseStatusPayload } from "@/lib/types";
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
 
@@ -63,7 +63,7 @@ export default function ChatDetailPage() {
   const { tree, allDocuments, refreshTree } = useWorkspace();
   const [messages, setMessages] = useState<MessageDto[]>([]);
   const [streamingText, setStreamingText] = useState<string | null>(null);
-  const [streamStatus, setStreamStatus] = useState<string | null>(null);
+  const [streamSteps, setStreamSteps] = useState<SseStatusPayload[]>([]);
   const [selectedCitation, setSelectedCitation] = useState<CitationDto | null>(null);
   const [pdfModal, setPdfModal] = useState<{
     documentId: string;
@@ -123,18 +123,18 @@ export default function ChatDetailPage() {
       };
       setMessages((prev) => [...prev, tempUserMsg]);
       setStreamingText("");
-      setStreamStatus("Searching your documents…");
+      setStreamSteps([]);
 
       try {
         await streamChatQuestion(
           params.id,
           question,
           {
-            onStatus: (payload) => setStreamStatus(payload.text),
+            onStatus: (payload) => setStreamSteps((prev) => [...prev, payload]),
             onToken: (text) => setStreamingText((prev) => `${prev ?? ""}${text}`),
             onFinal: (payload) => {
               setStreamingText(null);
-              setStreamStatus(null);
+              setStreamSteps([]);
               const finalMessage: MessageDto = {
                 id: payload.messageId,
                 role: "ASSISTANT",
@@ -158,7 +158,7 @@ export default function ChatDetailPage() {
             },
             onError: (msg) => {
               setStreamingText(null);
-              setStreamStatus(null);
+              setStreamSteps([]);
               setError(msg);
               void loadMessages();
             },
@@ -169,12 +169,12 @@ export default function ChatDetailPage() {
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
           setStreamingText(null);
-          setStreamStatus(null);
+          setStreamSteps([]);
           toast.info("Generation stopped");
           return;
         }
         setStreamingText(null);
-        setStreamStatus(null);
+        setStreamSteps([]);
         setError(err instanceof ApiError ? err.message : "Failed to send message.");
       } finally {
         if (abortControllerRef.current === controller) {
@@ -367,7 +367,7 @@ export default function ChatDetailPage() {
         <MessageList
           messages={messages}
           streamingText={streamingText}
-          streamStatus={streamStatus}
+          streamSteps={streamSteps}
           activeCitationId={
             viewportMode === "desktop"
               ? (desktopActiveCitation?.id ?? null)
