@@ -18,7 +18,7 @@ import { NOT_FOUND_MESSAGE, validateCitations, type CitationSourceInput } from "
 import { buildOutdatedInfoByMessageId, getOutdatedConversationIds } from "./outdatedAnswers.js";
 import { formatSourcesBlock } from "./prompts.js";
 import { foundDetail, understandingDetail } from "./chatSteps.js";
-import { getSmallScopeChunks, retrieveChunks, type RetrievedChunk } from "./retrieval.js";
+import { getSmallLibraryChunks, getSmallScopeChunks, retrieveChunks, type RetrievedChunk } from "./retrieval.js";
 
 // Retrieval-ranked chunks first so the most relevant passages get the lowest marker numbers.
 function rankedFirst(ranked: RetrievedChunk[], all: RetrievedChunk[]): RetrievedChunk[] {
@@ -277,14 +277,14 @@ export async function answerQuestionStream(
       return;
     }
 
-    // A small explicit scope is read whole: the model reads the document and the answer prompt plus
+    // A small scope is read whole: the model reads the documents and the answer prompt plus
     // validateCitations decide, instead of a similarity score that is low for questions ABOUT a
-    // document ("who sent this?"). Library-wide chats keep the threshold gate (TECH-04).
-    const wholeScope = await getSmallScopeChunks(
-      userId,
-      scope.readyIds,
-      env.SMALL_SCOPE_MAX_TOKENS,
-    );
+    // document ("who sent this?"). Explicit scope (TECH-04) and a whole library that is itself
+    // small (TECH-06 F4) qualify; anything bigger keeps the threshold gate.
+    const wholeScope =
+      scope.readyIds.length > 0
+        ? await getSmallScopeChunks(userId, scope.readyIds, env.SMALL_SCOPE_MAX_TOKENS)
+        : await getSmallLibraryChunks(userId, env.SMALL_SCOPE_MAX_TOKENS);
     if (signal?.aborted) {
       return;
     }

@@ -30,7 +30,7 @@ vi.mock("../src/lib/llm.js", () => ({
 
 import { app } from "../src/app.js";
 import { NOT_FOUND_MESSAGE } from "../src/chat/citations.js";
-import { getSmallScopeChunks } from "../src/chat/retrieval.js";
+import { getSmallLibraryChunks, getSmallScopeChunks } from "../src/chat/retrieval.js";
 import { env } from "../src/env.js";
 import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
@@ -193,7 +193,8 @@ describe("TECH-04 small scoped documents are answered from the whole document", 
     expect(stagesOf(res.text)).toContain("notFound");
   });
 
-  it("5. library-wide chat (no scope) -> old behaviour, the threshold gate refuses", async () => {
+  it("5. library-wide chat over SMALL_SCOPE_MAX_TOKENS -> old behaviour, the threshold gate refuses", async () => {
+    mutableEnv.SMALL_SCOPE_MAX_TOKENS = 1;
     const user = await signupUser("ss5@example.com");
     await uploadAndIngest(user.cookies, LETTER);
     const ask = await startChat(user.cookies, []);
@@ -203,6 +204,56 @@ describe("TECH-04 small scoped documents are answered from the whole document", 
     expect(mockStreamAnswer).not.toHaveBeenCalled();
     expect(finalOf(res.text).status).toBe("NOT_FOUND");
     expect(stagesOf(res.text)).toContain("notFound");
+  });
+
+  it("5b. TECH-06 F4: library-wide chat with one small document answers a low-similarity question", async () => {
+    const user = await signupUser("ss5b@example.com");
+    await uploadAndIngest(user.cookies, LETTER);
+    const ask = await startChat(user.cookies, []);
+
+    const res = await ask(LOW_SIMILARITY_QUESTION);
+    const final = finalOf(res.text);
+
+    expect(mockStreamAnswer).toHaveBeenCalledTimes(1);
+    const call = mockStreamAnswer.mock.calls[0]?.[0] as { sourcesBlock: string };
+    expect(call.sourcesBlock).toContain("Acme Corp writes about facsimile");
+    expect(final.status).toBe("COMPLETE");
+    expect(final.citations).toHaveLength(1);
+    expect(stagesOf(res.text)).not.toContain("notFound");
+  });
+
+  it("5c. library-wide small library: an answer without a valid citation is still NOT_FOUND", async () => {
+    answerWith("It is from Acme Corp.");
+    const user = await signupUser("ss5c@example.com");
+    await uploadAndIngest(user.cookies, LETTER);
+    const ask = await startChat(user.cookies, []);
+
+    const final = finalOf((await ask(LOW_SIMILARITY_QUESTION)).text);
+
+    expect(mockStreamAnswer).toHaveBeenCalledTimes(1);
+    expect(final.status).toBe("NOT_FOUND");
+    expect(final.content).toBe(NOT_FOUND_MESSAGE);
+  });
+
+  it("5d. library-wide small library never sends another user's documents", async () => {
+    const alice = await signupUser("ss5d-a@example.com");
+    const bob = await signupUser("ss5d-b@example.com");
+    await uploadAndIngest(alice.cookies, LETTER);
+    await uploadAndIngest(bob.cookies, "# Secret\n\nBob private payroll figures are confidential.", "bob.md");
+    const ask = await startChat(alice.cookies, []);
+
+    await ask(LOW_SIMILARITY_QUESTION);
+
+    const call = mockStreamAnswer.mock.calls[0]?.[0] as { sourcesBlock: string };
+    expect(call.sourcesBlock).toContain("Acme Corp");
+    expect(call.sourcesBlock).not.toContain("payroll");
+    const own = await getSmallLibraryChunks(alice.id, 3000);
+    expect(own).toHaveLength(1);
+    expect(own?.map((c) => c.content).join(" ")).not.toContain("payroll");
+    expect(await getSmallLibraryChunks(alice.id, 1)).toBeNull();
+    const bobOnly = await getSmallLibraryChunks(bob.id, 3000);
+    expect(bobOnly).toHaveLength(1);
+    expect(bobOnly?.[0]?.content).toContain("payroll");
   });
 
   it("6. every embedding provider down + small scope -> still answers", async () => {
