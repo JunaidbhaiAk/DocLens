@@ -61,7 +61,7 @@ flowchart LR
 
 ### 1. Ingestion (`api/src/ingestion/`)
 
-- **Upload validation:** `multer` writes uploads to a temp file (`MAX_FILE_MB=10`), `file-type` verifies magic bytes for PDF/DOCX, and `.txt`/`.md` files require valid UTF-8 with no null bytes. Files move to `UPLOAD_DIR/{userId}/{versionId}` (never using user filenames) and start `QUEUED`. (`MAX_DOCS_PER_USER=20`, `MAX_PAGES=50`, `MAX_VISION_PAGES=10`, `MAX_CHUNKS_PER_DOC=100`.)
+- **Upload validation:** `multer` writes uploads to a temp file (`MAX_FILE_MB=10`), `file-type` verifies magic bytes for PDF/DOCX, and `.txt`/`.md` files require valid UTF-8 with no null bytes. Files move to `UPLOAD_DIR/{userId}/{versionId}` (never using user filenames) and start `QUEUED`. (`MAX_DOCS_PER_USER=20`, `MAX_PAGES=50`, `MAX_VISION_PAGES=10`, `VISION_IMAGE_COVERAGE=0.25`, `MAX_CHUNKS_PER_DOC=100`.)
 - **Worker & recovery:** A DB-polling worker inside the `api` process claims up to 2 concurrent `QUEUED` jobs every 2 seconds via `UPDATE ... FOR UPDATE SKIP LOCKED`. At startup, `cleanup.ts` resets interrupted `PROCESSING` jobs (`attempts < 3` → `QUEUED`, `attempts >= 3` → `FAILED` `INTERRUPTED`), deletes partial chunks, and sweeps orphan files (repeated hourly with expired-session cleanup).
 - **Parsing:**
   - **PDF (`parsePdf.ts`):** `pdfjs-dist` (`4.10.38` for Node 20) extracts text per page and marks headings (`>= 1.25×` median font height). Scanned (`< 20` non-space chars) or table-like pages (`>= 4` multi-gap lines or `> 40%` numeric tokens) are extracted with `pdf-lib` and sent inline as `application/pdf` to Gemini (`PROMPTS.transcribePage`). If Gemini is unavailable the page is rendered to PNG and read by NIM vision instead, and only if both fail does it fall back to the extracted text.

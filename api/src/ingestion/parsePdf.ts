@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { PDFDocument } from "pdf-lib";
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { env } from "../env.js";
 import { isDailyQuotaError, transcribePage } from "../lib/llm.js";
 import { LONG_DOWN_MS, markDown, markDownForError, type Provider } from "../lib/providerHealth.js";
 import { shouldFallback } from "../lib/retryPolicy.js";
+import { imageCoverage } from "./imageCoverage.js";
 import { renderPdfPageToPng } from "./renderPage.js";
 import { IngestionError, type ParsedDocument, type ParsedPage } from "./types.js";
 
@@ -221,6 +222,8 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
 
     const pages: ParsedPage[] = [];
     const visionCandidates: number[] = [];
+    // Pages sent to vision only because a big image covers them (their text layer looked fine).
+    const imageCandidates = new Set<number>();
 
     for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
       const page = await pdfDoc.getPage(pageNum);
@@ -229,6 +232,14 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
       pages.push({ page: pageNum, markdown: extracted.markdown });
       if (extracted.needsVision) {
         visionCandidates.push(pageNum);
+        continue;
+      }
+      // A little real text above a big scan passes the text rule, so also look at the images.
+      // Skipped for pages already headed to vision: getOperatorList is the costly part.
+      const { fnArray, argsArray } = await page.getOperatorList();
+      if (imageCoverage(fnArray, argsArray, OPS, page.view) >= env.VISION_IMAGE_COVERAGE) {
+        visionCandidates.push(pageNum);
+        imageCandidates.add(pageNum);
       }
     }
 
@@ -275,6 +286,7 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
         }
       }
     }
+    const imagePages = targets.filter((pageNum) => imageCandidates.has(pageNum));
     const visionDurationMs = targets.length > 0 ? Date.now() - visionStart : 0;
 
     return {
@@ -284,6 +296,7 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
         totalPages,
         visionPages,
         fallbackPages,
+        imagePages,
         visionDurationMs,
         visionProviders,
       },

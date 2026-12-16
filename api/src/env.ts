@@ -15,6 +15,8 @@ const envSchema = z.object({
   MAX_DOCS_PER_USER: z.coerce.number().int().positive().default(20),
   MAX_PAGES: z.coerce.number().int().positive().default(50),
   MAX_VISION_PAGES: z.coerce.number().int().positive().default(10),
+  // A PDF page whose images cover at least this fraction of it is read by vision (TECH-05).
+  VISION_IMAGE_COVERAGE: z.coerce.number().min(0).max(1).default(0.25),
   MAX_CHUNKS_PER_DOC: z.coerce.number().int().positive().default(100),
   MAX_CONTEXT_TOKENS: z.coerce.number().int().positive().default(6000),
   SMALL_SCOPE_MAX_TOKENS: z.coerce.number().int().positive().default(3000),
