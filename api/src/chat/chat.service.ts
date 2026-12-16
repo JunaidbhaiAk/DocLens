@@ -16,7 +16,7 @@ import {
 import type { VerificationSummary } from "./numberCheck.js";
 import { NOT_FOUND_MESSAGE, validateCitations, type CitationSourceInput } from "./citations.js";
 import { buildOutdatedInfoByMessageId, getOutdatedConversationIds } from "./outdatedAnswers.js";
-import { formatSourcesBlock } from "./prompts.js";
+import { fitContext } from "./contextFit.js";
 import { foundDetail, understandingDetail } from "./chatSteps.js";
 import { getSmallLibraryChunks, getSmallScopeChunks, retrieveChunks, type RetrievedChunk } from "./retrieval.js";
 
@@ -336,13 +336,34 @@ export async function answerQuestionStream(
       return;
     }
 
+    // Too much context is trimmed, not refused: weakest sources first, then oldest turns (F12).
+    const fitted = fitContext({
+      chunks,
+      history,
+      question,
+      maxTokens: env.MAX_CONTEXT_TOKENS,
+    });
+    if (!fitted) {
+      const limitMsg = `This question is too long to answer with the ${env.MAX_CONTEXT_TOKENS}-token limit. Shorten your question or narrow your document scope.`;
+      await saveAssistantReply({
+        userId,
+        conversationId,
+        content: limitMsg,
+        status: "ERROR",
+        notice: scope.notice,
+      });
+      emit("error", { code: "CONTEXT_TOO_LARGE", message: limitMsg });
+      return;
+    }
+    const { trimmedSources, trimmedTurns } = fitted;
+
     emit("status", {
       stage: "found",
       text: "Found relevant passages",
-      detail: foundDetail(chunks),
+      detail: foundDetail(fitted.chunks),
     });
 
-    const sources: CitationSourceInput[] = chunks.map((chunk, idx) => ({
+    const sources: CitationSourceInput[] = fitted.chunks.map((chunk, idx) => ({
       markerId: idx + 1,
       documentId: chunk.documentId,
       versionId: chunk.versionId,
@@ -355,43 +376,11 @@ export async function answerQuestionStream(
       content: chunk.content,
     }));
 
-    const sourcesBlock = formatSourcesBlock(
-      sources.map((s) => ({
-        id: s.markerId,
-        documentTitle: s.documentTitle,
-        versionNumber: s.versionNumber,
-        pageStart: s.pageStart,
-        pageEnd: s.pageEnd,
-        sectionPath: s.sectionPath,
-        content: s.content,
-      })),
-    );
-
-    const historyTokens = history.reduce(
-      (sum, turn) => sum + Math.ceil(turn.content.length / 4),
-      0,
-    );
-    const totalContextTokens =
-      Math.ceil(sourcesBlock.length / 4) + Math.ceil(question.length / 4) + historyTokens;
-
-    if (totalContextTokens > env.MAX_CONTEXT_TOKENS) {
-      const limitMsg = `Selected context (${totalContextTokens} tokens) exceeds the ${env.MAX_CONTEXT_TOKENS}-token limit. Narrow your document scope or shorten your question.`;
-      await saveAssistantReply({
-        userId,
-        conversationId,
-        content: limitMsg,
-        status: "ERROR",
-        notice: scope.notice,
-      });
-      emit("error", { code: "CONTEXT_TOO_LARGE", message: limitMsg });
-      return;
-    }
-
     emit("status", { stage: "writing", text: "Writing…" });
     let firstTokenMs: number | null = null;
     const rawAnswer = await streamAnswer({
-      sourcesBlock,
-      history,
+      sourcesBlock: fitted.sourcesBlock,
+      history: fitted.history,
       question,
       onToken: (text) => {
         if (firstTokenMs === null) {
@@ -425,7 +414,9 @@ export async function answerQuestionStream(
         messageId: saved.messageId,
         status: saved.status,
         isFollowUp: history.length > 0,
-        chunkCount: chunks.length,
+        chunkCount: fitted.chunks.length,
+        trimmedSources,
+        trimmedTurns,
         scopeMode,
         rewriteMs,
         retrievalMode: retrieval.retrievalMode,
