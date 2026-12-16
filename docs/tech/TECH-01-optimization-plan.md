@@ -391,3 +391,22 @@ Threshold tuning (full eval each time, NIM quota approved by the owner):
 
 Chosen default: `MIN_RELEVANCE_ALT=0.30` (margin 0.11 above the highest unanswerable, 0.03 below the
 lowest answerable; the Gemini value `MIN_RELEVANCE=0.35` is unchanged).
+
+### TECH-03 Phase B results (2026-12-16, Gemini key suspended, NIM vision fallback, docker compose, sample docs, `tech/vision-fallback`)
+
+PDF pages that need vision (scanned, or table-like) are now read by `nvidia/nemotron-3.5-super-vl-120b-a12b`
+from a 1600 px PNG (`@napi-rs/canvas`, rendered inside the Node 20 api image). Gemini is tried first
+unless the breaker marks it down (every Gemini call returned 401).
+
+| Metric | Result |
+|--------|--------|
+| Probe (benefits-handbook p.1, one call) | 200, `image_url` data URI accepted, 1,908 ms, 2,098 prompt + 113 completion tokens, heading, paragraph and the 4-row table returned as correct GFM |
+| Vision latency per page (NIM, 3 pages in parallel) | 1.2-3.6 s per call across 19 logged calls; typical 1.5-2.5 s. `visionDurationMs`: 1,639 ms for 2 pages, 2,838 ms for 3 pages (benefits-handbook, 2 vision pages) |
+| Page render (Node 20, in the container) | 812 ms for the first page including the pdfjs cold start; 241-262 ms locally |
+| `scanned-sample.pdf` (2 image-only pages, 94 KB) | upload to READY in 8-11 s; `parseStats.visionProviders` = `{ gemini: 0, openai: 2 }`, no fallback pages; P1 acknowledge SLA question COMPLETE with a page-2 citation (15 minutes); P2 escalation target COMPLETE with a citation; the combined P1 + audit-log-retention question COMPLETE (15 minutes, 365 days) |
+| Full eval, `MIN_RELEVANCE_ALT=0.30` | 22/23 answer and citation, 6/6 not-found, 3/3 follow-ups: Q3 returned `NOT_FOUND` (vision-read table chunk similarity 0.266 against 0.30) |
+| Full eval, `MIN_RELEVANCE_ALT=0.25` (new default) | **23/23** answer and citation, **6/6** not-found (incl. Q23), **3/3** follow-ups (Q27-Q29), F1 3/3, F4 recall 11/11 (3/3 READY, 22 verified items), F2 false alarm 1/23 (Q26 `unverified=1`; it was 0/23 in the Phase A run) |
+| Calls per model, final eval | 5 `nemotron-3.5-super-vl` (vision), 38 `nemotron-3-ultra`, 4 `nemotron-3-nano`; 0 Gemini calls that succeeded |
+
+Runs: probe, one eval at 0.30 (22/23), one eval at 0.25 that stopped at Q24 with a NIM streaming
+body timeout (`UND_ERR_BODY_TIMEOUT`, no result written), and the final eval at 0.25.
