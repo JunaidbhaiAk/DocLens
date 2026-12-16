@@ -1,4 +1,6 @@
 import type { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { env } from "../env.js";
 import { parseStoredWatchOuts } from "../ingestion/watchOuts.js";
 import { getCitedCountsByDocument } from "./documentDeletion.js";
 
@@ -118,6 +120,30 @@ function extractSuggestedQuestions(overview: Prisma.JsonValue | null | undefined
     );
   }
   return [];
+}
+
+const pageList = z.array(z.number().int().positive()).catch([]);
+const readStatsSchema = z.object({
+  skippedVisionPages: pageList.optional().default([]),
+  unreadPages: pageList.optional().default([]),
+});
+
+export interface ReadNoticesDto {
+  /** Scanned or image pages over the per-document vision limit: never read. */
+  skippedVisionPages: number[];
+  /** Pages the AI service could not read (no text layer either). */
+  unreadPages: number[];
+  visionPageLimit: number;
+}
+
+/** What the document page tells the user about pages that were not read (TECH-06 F7). */
+export function readNoticesFromParseStats(parseStats: Prisma.JsonValue | null): ReadNoticesDto {
+  const parsed = readStatsSchema.safeParse(parseStats ?? {});
+  return {
+    skippedVisionPages: parsed.success ? parsed.data.skippedVisionPages : [],
+    unreadPages: parsed.success ? parsed.data.unreadPages : [],
+    visionPageLimit: env.MAX_VISION_PAGES,
+  };
 }
 
 function mapChangeMeta(

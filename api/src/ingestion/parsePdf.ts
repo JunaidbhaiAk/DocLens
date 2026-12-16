@@ -1,20 +1,22 @@
 import { readFile } from "node:fs/promises";
-import { PDFDocument } from "pdf-lib";
 import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { env } from "../env.js";
-import { isDailyQuotaError, transcribePage } from "../lib/llm.js";
-import { LONG_DOWN_MS, markDown, markDownForError, type Provider } from "../lib/providerHealth.js";
-import { shouldFallback } from "../lib/retryPolicy.js";
 import { imageCoverage } from "./imageCoverage.js";
-import { renderPdfPageToPng } from "./renderPage.js";
+import { annotationItems, type PositionedItem } from "./pdfAnnotations.js";
+import {
+  countNonSpace,
+  MIN_TEXT_CHARS,
+  readVisionPages,
+  type VisionCandidate,
+  type VisionReason,
+} from "./pdfVision.js";
 import { IngestionError, type ParsedDocument, type ParsedPage } from "./types.js";
 
-interface PositionedItem {
-  str: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+const UNREAD_MESSAGE = "Scanned pages couldn't be read right now. Please try again later.";
+
+export interface ParsePdfOptions {
+  /** Last background attempt: finish with what was read instead of asking for a retry. */
+  finalAttempt?: boolean;
 }
 
 interface ExtractedLine {
@@ -78,10 +80,9 @@ function classifyPage(
   lines: ExtractedLine[],
   medianCharWidth: number,
   markdownText: string,
-): boolean {
-  const nonSpaceChars = markdownText.replace(/\s+/g, "").length;
-  if (nonSpaceChars < 20) {
-    return true;
+): VisionReason | null {
+  if (countNonSpace(markdownText) < MIN_TEXT_CHARS) {
+    return "noText";
   }
 
   let gappedLines = 0;
@@ -110,13 +111,16 @@ function classifyPage(
     }
   }
 
-  if (gappedLines >= 4) {
-    return true;
+  if (gappedLines >= 4 || (totalTokens >= 6 && numericTokens / totalTokens > 0.4)) {
+    return "table";
   }
-  return totalTokens >= 6 && numericTokens / totalTokens > 0.4;
+  return null;
 }
 
-function extractPageText(rawItems: unknown[]): { markdown: string; needsVision: boolean } {
+function extractPageText(
+  rawItems: unknown[],
+  annotations: unknown[],
+): { markdown: string; vision: VisionReason | null } {
   const items: PositionedItem[] = [];
   for (const raw of rawItems) {
     if (typeof raw !== "object" || raw === null || !("str" in raw)) {
@@ -143,14 +147,19 @@ function extractPageText(rawItems: unknown[]): { markdown: string; needsVision: 
     items.push({ str, x, y, width, height });
   }
 
-  if (items.length === 0) {
-    return { markdown: "", needsVision: true };
-  }
-
   const medianHeight = median(
     items.map((item) => item.height),
     12,
   );
+  // Filled form fields and free-text notes are not in the text layer: add them as text items.
+  items.push(
+    ...annotationItems(annotations, medianHeight, items.map((item) => item.str).join(" ")),
+  );
+
+  if (items.length === 0) {
+    return { markdown: "", vision: "noText" };
+  }
+
   const charWidths = items
     .filter((item) => item.str.trim().length > 0 && item.width > 0)
     .map((item) => item.width / item.str.length);
@@ -166,30 +175,13 @@ function extractPageText(rawItems: unknown[]): { markdown: string; needsVision: 
   });
 
   const markdown = markdownLines.join("\n").trim();
-  const needsVision = classifyPage(lines, medianCharWidth, markdown);
-  return { markdown, needsVision };
+  return { markdown, vision: classifyPage(lines, medianCharWidth, markdown) };
 }
 
-async function transcribeSinglePdfPage(
-  srcPdf: PDFDocument,
-  buffer: Buffer,
-  pageIndex: number,
-): Promise<{ text: string; provider: Provider }> {
-  const singlePageDoc = await PDFDocument.create();
-  const [copied] = await singlePageDoc.copyPages(srcPdf, [pageIndex]);
-  if (!copied) {
-    throw new Error("Missing page during extraction");
-  }
-  singlePageDoc.addPage(copied);
-  const base64 = await singlePageDoc.saveAsBase64();
-  // The PNG is rendered only if the NIM fallback runs (Gemini down or failed).
-  return transcribePage({
-    pdfBase64: base64,
-    renderPng: () => renderPdfPageToPng(buffer, pageIndex),
-  });
-}
-
-export async function parsePdf(filePath: string): Promise<ParsedDocument> {
+export async function parsePdf(
+  filePath: string,
+  options: ParsePdfOptions = {},
+): Promise<ParsedDocument> {
   const buffer = await readFile(filePath);
   const loadingTask = getDocument({
     data: new Uint8Array(buffer),
@@ -221,84 +213,50 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
     }
 
     const pages: ParsedPage[] = [];
-    const visionCandidates: number[] = [];
-    // Pages sent to vision only because a big image covers them (their text layer looked fine).
-    const imageCandidates = new Set<number>();
+    const visionCandidates: VisionCandidate[] = [];
 
     for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
       const page = await pdfDoc.getPage(pageNum);
       const textContent = await page.getTextContent();
-      const extracted = extractPageText(textContent.items);
+      const annotations = await page.getAnnotations().catch(() => []);
+      const extracted = extractPageText(textContent.items, annotations);
       pages.push({ page: pageNum, markdown: extracted.markdown });
-      if (extracted.needsVision) {
-        visionCandidates.push(pageNum);
+      if (extracted.vision) {
+        visionCandidates.push({ page: pageNum, reason: extracted.vision });
         continue;
       }
       // A little real text above a big scan passes the text rule, so also look at the images.
       // Skipped for pages already headed to vision: getOperatorList is the costly part.
       const { fnArray, argsArray } = await page.getOperatorList();
       if (imageCoverage(fnArray, argsArray, OPS, page.view) >= env.VISION_IMAGE_COVERAGE) {
-        visionCandidates.push(pageNum);
-        imageCandidates.add(pageNum);
+        visionCandidates.push({ page: pageNum, reason: "image" });
       }
     }
 
-    const visionPages: number[] = [];
-    const visionProviders = { gemini: 0, openai: 0 };
-    const fallbackPages: number[] = [];
-    const targets = visionCandidates.slice(0, env.MAX_VISION_PAGES);
-    const visionStart = Date.now();
-
-    if (targets.length > 0) {
-      const srcPdf = await PDFDocument.load(buffer, { ignoreEncryption: true });
-      const outcomes = new Map<number, boolean>();
-      let cursor = 0;
-      const concurrency = Math.min(3, targets.length);
-      const workers = Array.from({ length: concurrency }, async () => {
-        while (cursor < targets.length) {
-          const pageNum = targets[cursor++];
-          if (pageNum === undefined) continue;
-          const pageEntry = pages[pageNum - 1];
-          if (!pageEntry) continue;
-          // transcribePage tries Gemini, then NIM vision, and skips a provider the breaker marks down.
-          // If both fail the page keeps its text layer instead of failing the whole document.
-          try {
-            const result = await transcribeSinglePdfPage(srcPdf, buffer, pageNum - 1);
-            pageEntry.markdown = result.text;
-            visionProviders[result.provider]++;
-            outcomes.set(pageNum, true);
-          } catch (err) {
-            if (isDailyQuotaError(err)) {
-              markDown("gemini", LONG_DOWN_MS);
-            } else if (shouldFallback(err)) {
-              markDownForError("gemini", err);
-            }
-            outcomes.set(pageNum, false);
-          }
-        }
-      });
-      await Promise.all(workers);
-      for (const pageNum of targets) {
-        if (outcomes.get(pageNum) === true) {
-          visionPages.push(pageNum);
-        } else if (outcomes.get(pageNum) === false) {
-          fallbackPages.push(pageNum);
-        }
+    const vision = await readVisionPages(buffer, pages, visionCandidates);
+    if (vision.unreadPages.length > 0) {
+      // Pages with no text layer failed on both providers. An outage usually clears, so ask the
+      // pipeline for another attempt; on the last one keep what was read, or fail honestly.
+      if (vision.retryLater && !options.finalAttempt) {
+        throw new IngestionError("VISION_UNAVAILABLE", UNREAD_MESSAGE);
+      }
+      if (!pages.some((p) => countNonSpace(p.markdown) >= MIN_TEXT_CHARS)) {
+        throw new IngestionError("VISION_UNAVAILABLE", UNREAD_MESSAGE);
       }
     }
-    const imagePages = targets.filter((pageNum) => imageCandidates.has(pageNum));
-    const visionDurationMs = targets.length > 0 ? Date.now() - visionStart : 0;
 
     return {
       pageCount: totalPages,
       pages,
       parseStats: {
         totalPages,
-        visionPages,
-        fallbackPages,
-        imagePages,
-        visionDurationMs,
-        visionProviders,
+        visionPages: vision.visionPages,
+        fallbackPages: vision.fallbackPages,
+        imagePages: vision.imagePages,
+        skippedVisionPages: vision.skippedVisionPages,
+        unreadPages: vision.unreadPages,
+        visionDurationMs: vision.durationMs,
+        visionProviders: vision.visionProviders,
       },
     };
   } finally {

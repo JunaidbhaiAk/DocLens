@@ -182,19 +182,24 @@ describe("TECH-03 Phase B: NIM vision fallback", () => {
       }
     });
 
-    it("both providers fail -> the page keeps its text layer", async () => {
+    it("both providers fail -> the page keeps its text layer and is listed as unread (last attempt)", async () => {
       mockGenerateContent.mockRejectedValue(forbidden());
       mockFetch.mockImplementation(async () => new Response("denied", { status: 403 }));
       const pdf = await PDFDocument.create();
       const font = await pdf.embedFont(StandardFonts.Helvetica);
-      pdf.addPage([595, 842]).drawText("p1", { x: 50, y: 750, size: 12, font });
+      pdf
+        .addPage([595, 842])
+        .drawText("This page has a normal text layer of plain prose.", { x: 50, y: 750, size: 12, font });
+      pdf.addPage([595, 842]).drawText("p2", { x: 50, y: 750, size: 12, font });
       await mkdir(env.UPLOAD_DIR, { recursive: true });
       const path = join(env.UPLOAD_DIR, "vision-both-fail.pdf");
       await writeFile(path, Buffer.from(await pdf.save()));
 
-      const parsed = await parsePdf(path);
-      expect(parsed.pages[0]?.markdown).toBe("p1");
-      expect(parsed.parseStats.fallbackPages).toEqual([1]);
+      // TECH-06 F6: before the last attempt this would ask for a retry instead.
+      const parsed = await parsePdf(path, { finalAttempt: true });
+      expect(parsed.pages[1]?.markdown).toBe("p2");
+      expect(parsed.parseStats.fallbackPages).toEqual([2]);
+      expect(parsed.parseStats.unreadPages).toEqual([2]);
       expect(parsed.parseStats.visionPages).toEqual([]);
       expect(parsed.parseStats.visionProviders).toEqual({ gemini: 0, openai: 0 });
     });

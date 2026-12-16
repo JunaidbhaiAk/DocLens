@@ -147,8 +147,13 @@ describe("Chat status steps (UI-01)", () => {
   });
 
   it("not found emits searching then notFound, before the not-found token and final", async () => {
+    // A library this small is read whole (TECH-06 F4); lower the cap so the threshold gate runs.
+    const mutableEnv = env as unknown as { SMALL_SCOPE_MAX_TOKENS: number };
+    const origCap = env.SMALL_SCOPE_MAX_TOKENS;
+    mutableEnv.SMALL_SCOPE_MAX_TOKENS = 1;
     const { ask } = await setup("steps3@example.com");
     const res = await ask("zebra quantum giraffe volcano");
+    mutableEnv.SMALL_SCOPE_MAX_TOKENS = origCap;
     const events = parseSseEvents(res.text);
 
     expect(events.map((e) => e.event)).toEqual(["status", "status", "token", "final"]);

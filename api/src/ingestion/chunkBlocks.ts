@@ -91,11 +91,41 @@ export function parsePageBlocks(page: ParsedPage): BlockEvent[] {
   return events;
 }
 
+// A piece leaves room for the overlap tail the next chunk starts with, so even a chunk made only of
+// hard-split pieces stays within TARGET_TEXT_TOKENS.
+const HARD_SPLIT_CHARS = (TARGET_TEXT_TOKENS - OVERLAP_TOKENS - 1) * 4;
+
+/** Cuts text with no usable break (minified JSON, a CSV line, CJK without spaces) by length. */
+function hardSplit(text: string): string[] {
+  const pieces: string[] = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + HARD_SPLIT_CHARS, text.length);
+    // Never cut between the two halves of a surrogate pair (an emoji or rare CJK character).
+    const code = text.charCodeAt(end);
+    if (end < text.length && code >= 0xdc00 && code <= 0xdfff) {
+      end--;
+    }
+    pieces.push(text.slice(start, end));
+    start = end;
+  }
+  return pieces;
+}
+
 function splitLongSentence(sentence: string): string[] {
   const words = sentence.split(/\s+/).filter(Boolean);
   const parts: string[] = [];
   let wordBuf = "";
   for (const word of words) {
+    if (estimateTokens(word) > TARGET_TEXT_TOKENS) {
+      // Its own pieces: gluing one to a neighbour would put a space inside the long string.
+      if (wordBuf) {
+        parts.push(wordBuf);
+        wordBuf = "";
+      }
+      parts.push(...hardSplit(word));
+      continue;
+    }
     const next = wordBuf ? `${wordBuf} ${word}` : word;
     if (estimateTokens(next) > TARGET_TEXT_TOKENS && wordBuf) {
       parts.push(wordBuf);

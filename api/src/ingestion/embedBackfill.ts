@@ -26,7 +26,7 @@ async function fillColumn(provider: Provider, userId: string, rows: MissingRow[]
     // Throwing hands the wait to the normal job retry/backoff instead of hammering a dead key.
     throw new AppError(503, "AI_UNAVAILABLE", "Embedding provider is temporarily unavailable.");
   }
-  let vectors: number[][];
+  let vectors: Array<number[] | null>;
   try {
     vectors = await embedDocumentsWith(
       provider,
@@ -40,15 +40,15 @@ async function fillColumn(provider: Provider, userId: string, rows: MissingRow[]
   }
   for (let i = 0; i < rows.length; i += UPDATE_BATCH) {
     const batch = rows.slice(i, i + UPDATE_BATCH);
-    await prisma.$transaction(
-      batch.map((row, offset) => {
-        const vector = vectors[i + offset];
-        if (!vector) {
-          throw new AppError(503, "EMBEDDING_FAILED", "Embedding count mismatch from AI provider.");
-        }
-        return updateVector(provider, userId, row.id, vector);
-      }),
-    );
+    const updates = batch.flatMap((row, offset) => {
+      const vector = vectors[i + offset];
+      if (vector === undefined) {
+        throw new AppError(503, "EMBEDDING_FAILED", "Embedding count mismatch from AI provider.");
+      }
+      // null: the provider refused this chunk's content; it stays without a vector in this column.
+      return vector === null ? [] : [updateVector(provider, userId, row.id, vector)];
+    });
+    await prisma.$transaction(updates);
   }
 }
 

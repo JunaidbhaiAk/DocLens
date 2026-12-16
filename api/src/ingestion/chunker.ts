@@ -24,6 +24,7 @@ export interface ChunkOutput {
 interface HeadingEntry {
   level: number;
   text: string;
+  page: number | null;
 }
 
 interface ParagraphUnit {
@@ -47,6 +48,9 @@ export function chunkDocument(input: { title: string; pages: ParsedPage[] }): Ch
   const headingStack: HeadingEntry[] = [];
   let pendingParagraphs: ParagraphUnit[] = [];
   let carryOverlap: ParagraphUnit | null = null;
+  // Heading lines seen since the last chunk. They go on top of the next chunk's content: the stack
+  // only feeds sectionPath, so consecutive or trailing headings would otherwise vanish from the text.
+  let pendingHeadings: HeadingEntry[] = [];
 
   const getSectionPath = (): string | null =>
     headingStack.length > 0 ? headingStack.map((h) => h.text).join(" > ") : null;
@@ -81,6 +85,33 @@ export function chunkDocument(input: { title: string; pages: ParsedPage[] }): Ch
     return emitted;
   };
 
+  const takePendingHeadingUnit = (): ParagraphUnit | null => {
+    if (pendingHeadings.length === 0) {
+      return null;
+    }
+    const unit = {
+      text: pendingHeadings.map((h) => h.text).join("\n"),
+      page: pendingHeadings[0]?.page ?? null,
+    };
+    pendingHeadings = [];
+    return unit;
+  };
+
+  // Headings with no text after them (before a table, or at the end of the document) become a
+  // small chunk of their own instead of being dropped. A heading still on the stack before a
+  // table is already in the table's sectionPath, so only superseded ones need this.
+  const flushOrphanHeadings = (beforeTable: boolean) => {
+    const orphans = beforeTable
+      ? pendingHeadings.filter((h) => !headingStack.includes(h))
+      : pendingHeadings;
+    pendingHeadings = [];
+    if (orphans.length === 0) {
+      return;
+    }
+    const text = orphans.map((h) => h.text).join("\n");
+    emitUnits([{ text, page: orphans[0]?.page ?? null }], getSectionPath());
+  };
+
   const flushTextBuffer = (resetOverlap: boolean) => {
     if (pendingParagraphs.length === 0) {
       if (resetOverlap) {
@@ -90,7 +121,9 @@ export function chunkDocument(input: { title: string; pages: ParsedPage[] }): Ch
     }
 
     const sectionPath = getSectionPath();
-    const atomicUnits = pendingParagraphs.flatMap((para) =>
+    const headingUnit = takePendingHeadingUnit();
+    const units = headingUnit ? [headingUnit, ...pendingParagraphs] : pendingParagraphs;
+    const atomicUnits = units.flatMap((para) =>
       splitLongParagraph(para.text).map((piece) => ({ text: piece, page: para.page })),
     );
 
@@ -130,12 +163,15 @@ export function chunkDocument(input: { title: string; pages: ParsedPage[] }): Ch
         ) {
           headingStack.pop();
         }
-        headingStack.push({ level: block.level, text: block.text });
+        const entry = { level: block.level, text: block.text, page: block.page };
+        headingStack.push(entry);
+        pendingHeadings.push(entry);
         continue;
       }
 
       if (block.type === "table") {
         flushTextBuffer(true);
+        flushOrphanHeadings(true);
         const sectionPath = getSectionPath();
         for (const part of splitTableIntoParts(block.text, block.caption ?? null)) {
           pushChunk("TABLE", part, sectionPath, block.page, block.page);
@@ -148,5 +184,6 @@ export function chunkDocument(input: { title: string; pages: ParsedPage[] }): Ch
   }
 
   flushTextBuffer(true);
+  flushOrphanHeadings(false);
   return chunks;
 }

@@ -10,7 +10,8 @@ import {
   markDownForError,
   type Provider,
 } from "./providerHealth.js";
-import { shouldFallback } from "./retryPolicy.js";
+import { logger } from "./logger.js";
+import { isContentRejectedError, shouldFallback } from "./retryPolicy.js";
 
 const EMBED_BATCH_SIZE = 100;
 const ALT_EMBED_BATCH_SIZE = 32;
@@ -22,9 +23,12 @@ export type EmbeddingColumn = "embedding" | "embeddingAlt";
 
 export interface DocumentEmbeddings {
   /** Gemini vectors (`embedding` column); null if that provider was skipped or failed. */
-  primary: number[][] | null;
-  /** NIM vectors (`embeddingAlt` column); null if that provider was skipped or failed. */
-  alt: number[][] | null;
+  primary: Array<number[] | null> | null;
+  /**
+   * NIM vectors (`embeddingAlt` column); null if that provider was skipped or failed. An entry is
+   * null when NIM refused that one chunk's content (422): it keeps no alt vector, nothing else.
+   */
+  alt: Array<number[] | null> | null;
 }
 
 export function l2Normalize(vec: number[]): number[] {
@@ -98,17 +102,51 @@ function usableProviders(order: Provider[]): Provider[] {
   return healthy.length > 0 ? healthy : configured;
 }
 
-/** Embed chunks with ONE provider (no breaker, no fallback). The backfill job uses this directly. */
-export async function embedDocumentsWith(provider: Provider, texts: string[]): Promise<number[][]> {
+/**
+ * One NIM batch. If the provider refuses the batch's content (422), embed it one chunk at a time and
+ * leave the refused chunks null, so a single bad chunk cannot fail the whole document. A 422 is not
+ * retried and says nothing about the service, so the breaker is untouched.
+ */
+async function altDocumentBatch(batch: string[]): Promise<Array<number[] | null>> {
+  try {
+    return await altBatch(batch, "passage", true);
+  } catch (err) {
+    if (!isContentRejectedError(err)) {
+      throw err;
+    }
+    if (batch.length === 1) {
+      return [null];
+    }
+  }
+  const results: Array<number[] | null> = [];
+  for (const text of batch) {
+    results.push((await altDocumentBatch([text]))[0] ?? null);
+  }
+  return results;
+}
+
+/**
+ * Embed chunks with ONE provider (no breaker, no fallback). The backfill job uses this directly.
+ * An entry is null only when NIM refused that chunk's content.
+ */
+export async function embedDocumentsWith(
+  provider: Provider,
+  texts: string[],
+): Promise<Array<number[] | null>> {
   const batchSize = provider === "gemini" ? EMBED_BATCH_SIZE : ALT_EMBED_BATCH_SIZE;
-  const results: number[][] = [];
+  const results: Array<number[] | null> = [];
   for (let i = 0; i < texts.length; i += batchSize) {
     const batch = texts.slice(i, i + batchSize);
-    const vectors =
-      provider === "gemini"
+    results.push(
+      ...(provider === "gemini"
         ? await geminiBatch(batch, "RETRIEVAL_DOCUMENT", true)
-        : await altBatch(batch, "passage", true);
-    results.push(...vectors);
+        : await altDocumentBatch(batch)),
+    );
+  }
+  const rejected = results.filter((vector) => vector === null).length;
+  if (rejected > 0) {
+    // A count only: never the chunk text.
+    logger.warn({ provider, rejected, total: texts.length }, "Embedding provider rejected chunk content");
   }
   return results;
 }
@@ -124,7 +162,7 @@ export async function embedDocuments(texts: string[]): Promise<DocumentEmbedding
   }
 
   const usable = usableProviders(["gemini", "openai"]);
-  const run = async (provider: Provider): Promise<number[][] | null> => {
+  const run = async (provider: Provider): Promise<Array<number[] | null> | null> => {
     if (!usable.includes(provider)) {
       return null;
     }

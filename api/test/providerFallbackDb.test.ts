@@ -83,8 +83,16 @@ async function nullCounts(versionId: string) {
 }
 
 describe("TECH-03 A3 — dual embedding columns, retrieval and backfill", () => {
-  const mutableEnv = env as unknown as { MIN_RELEVANCE: number; MIN_RELEVANCE_ALT: number };
-  const orig = { MIN_RELEVANCE: env.MIN_RELEVANCE, MIN_RELEVANCE_ALT: env.MIN_RELEVANCE_ALT };
+  const mutableEnv = env as unknown as {
+    MIN_RELEVANCE: number;
+    MIN_RELEVANCE_ALT: number;
+    SMALL_SCOPE_MAX_TOKENS: number;
+  };
+  const orig = {
+    MIN_RELEVANCE: env.MIN_RELEVANCE,
+    MIN_RELEVANCE_ALT: env.MIN_RELEVANCE_ALT,
+    SMALL_SCOPE_MAX_TOKENS: env.SMALL_SCOPE_MAX_TOKENS,
+  };
 
   beforeEach(async () => {
     await resetDb();
@@ -186,6 +194,8 @@ describe("TECH-03 A3 — dual embedding columns, retrieval and backfill", () => 
   it("chat: the not-found gate uses the threshold of the column that answered", async () => {
     mutableEnv.MIN_RELEVANCE = 0;
     mutableEnv.MIN_RELEVANCE_ALT = 0.99;
+    // A library this small is read whole (TECH-06 F4) and skips the gate; this test is about the gate.
+    mutableEnv.SMALL_SCOPE_MAX_TOKENS = 1;
     const { user } = await uploadAndIngest("threshold@example.com");
     const convRes = await request(app)
       .post("/api/conversations")
@@ -275,6 +285,10 @@ describe("TECH-03 A4 — PDF vision degrades to the text layer", () => {
     const pdfDoc = await PDFDocument.create();
     const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
     pdfDoc.addPage([595, 842]).drawText("p1", { x: 50, y: 750, size: 12, font });
+    // A second page with a real text layer: the document still has readable content (TECH-06 F6).
+    pdfDoc
+      .addPage([595, 842])
+      .drawText("This page has a normal text layer of plain prose.", { x: 50, y: 750, size: 12, font });
     await mkdir(env.UPLOAD_DIR, { recursive: true });
     const path = join(env.UPLOAD_DIR, name);
     await writeFile(path, Buffer.from(await pdfDoc.save()));
@@ -289,8 +303,8 @@ describe("TECH-03 A4 — PDF vision degrades to the text layer", () => {
     mockTranscribePage.mockRejectedValue(Object.assign(new Error("per day limit"), { status: 429 }));
     const path = await scannedLikePdf("quota-vision.pdf");
 
-    const parsed = await parsePdf(path);
-    expect(parsed.pages).toHaveLength(1);
+    const parsed = await parsePdf(path, { finalAttempt: true });
+    expect(parsed.pages).toHaveLength(2);
     expect(parsed.pages[0]?.markdown).toBe("p1");
     expect(parsed.parseStats.fallbackPages).toEqual([1]);
     expect(parsed.parseStats.visionPages).toEqual([]);
@@ -319,6 +333,9 @@ describe("TECH-03 A4 — PDF vision degrades to the text layer", () => {
     const pdf = await PDFDocument.create();
     const font = await pdf.embedFont(StandardFonts.Helvetica);
     pdf.addPage([595, 842]).drawText("p1 short page", { x: 50, y: 750, size: 12, font });
+    pdf
+      .addPage([595, 842])
+      .drawText("This page has a normal text layer of plain prose.", { x: 50, y: 750, size: 12, font });
     const up = await request(app)
       .post("/api/documents")
       .set("Origin", env.WEB_ORIGIN)
@@ -326,6 +343,8 @@ describe("TECH-03 A4 — PDF vision degrades to the text layer", () => {
       .attach("file", Buffer.from(await pdf.save()), "scan.pdf");
     expect(up.status).toBe(201);
     const versionId = up.body.latestVersion.id as string;
+    // TECH-06 F6: before the last attempt an unreadable scanned page asks for a retry instead.
+    await prisma.documentVersion.update({ where: { id: versionId }, data: { attempts: 2 } });
 
     await runIngestionPipeline(versionId);
 

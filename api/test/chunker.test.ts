@@ -113,3 +113,146 @@ describe("chunkDocument", () => {
     expect(chunks[1]?.content).toContain(lastSentenceWord);
   });
 });
+
+describe("heading lines in chunk content (TECH-06 F2)", () => {
+  it("keeps a trailing big-font line such as an invoice total", () => {
+    const chunks = chunkDocument({
+      title: "Invoice",
+      pages: [
+        {
+          page: 1,
+          markdown: [
+            "Invoice INV-1 issued by Northwind.",
+            "Payment within thirty days.",
+            "## TOTAL DUE: GBP 4,512.80",
+          ].join("\n"),
+        },
+      ],
+    });
+    expect(chunks.map((c) => c.content).join("\n")).toContain("TOTAL DUE: GBP 4,512.80");
+  });
+
+  it("keeps every consecutive same-level heading line", () => {
+    const chunks = chunkDocument({
+      title: "Letter",
+      pages: [
+        {
+          page: 1,
+          markdown: [
+            "## Northwind Supplies Ltd",
+            "## 9 Mill Lane, Bristol",
+            "## Tel 0117 496 0000",
+            "Dear customer, thanks for your order.",
+          ].join("\n"),
+        },
+      ],
+    });
+    const all = chunks.map((c) => c.content).join("\n");
+    expect(all).toContain("Northwind Supplies Ltd");
+    expect(all).toContain("9 Mill Lane, Bristol");
+    expect(all).toContain("Tel 0117 496 0000");
+    expect(chunks[0]?.content.startsWith("Northwind Supplies Ltd")).toBe(true);
+  });
+
+  it("emits a heading with no text after it as its own chunk, on its own page", () => {
+    const chunks = chunkDocument({
+      title: "Doc",
+      pages: [
+        { page: 1, markdown: ["# Terms", "The notice period is sixty days."].join("\n") },
+        { page: 2, markdown: "# Appendix A" },
+      ],
+    });
+    expect(chunks[chunks.length - 1]).toMatchObject({
+      kind: "TEXT",
+      content: "Appendix A",
+      pageStart: 2,
+      pageEnd: 2,
+      sectionPath: "Appendix A",
+    });
+  });
+
+  it("puts the section heading on top of the chunk text, on the heading page", () => {
+    const chunks = chunkDocument({
+      title: "Handbook",
+      pages: [
+        { page: 1, markdown: "# Leave" },
+        { page: 2, markdown: "Employees get 20 days of annual leave." },
+      ],
+    });
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]).toMatchObject({
+      content: "Leave\n\nEmployees get 20 days of annual leave.",
+      pageStart: 1,
+      pageEnd: 2,
+    });
+  });
+
+  it("adds no chunk for a heading that sits directly above a table", () => {
+    const chunks = chunkDocument({
+      title: "Prices",
+      pages: [{ page: 1, markdown: ["# Pricing", "| A | B |", "| --- | --- |", "| 1 | 2 |"].join("\n") }],
+    });
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]?.kind).toBe("TABLE");
+  });
+
+  it("still emits a superseded heading before a table", () => {
+    const chunks = chunkDocument({
+      title: "Prices",
+      pages: [
+        {
+          page: 1,
+          markdown: ["## Old plans", "## Current plans", "| A | B |", "| --- | --- |", "| 1 | 2 |"].join("\n"),
+        },
+      ],
+    });
+    expect(chunks.map((c) => c.kind)).toEqual(["TEXT", "TABLE"]);
+    expect(chunks[0]?.content).toBe("Old plans");
+  });
+});
+
+describe("long text without spaces (TECH-06 F15)", () => {
+  const TARGET = 500;
+
+  it("splits a CSV-like line of 35k characters into chunks that are all within the target", () => {
+    const csv = Array.from({ length: 1500 }, (_, i) => `row${i},item${i},${(i * 3.7).toFixed(2)}`).join(";");
+    const chunks = chunkDocument({ title: "Prices", pages: [{ page: 1, markdown: `Price list:\n${csv}` }] });
+
+    expect(chunks.length).toBeGreaterThan(10);
+    for (const chunk of chunks) {
+      expect(estimateTokens(chunk.content)).toBeLessThanOrEqual(TARGET);
+    }
+    // Nothing lost and nothing inserted inside the long string: strip the overlap and compare.
+    const all = chunks.map((c) => c.content).join("");
+    expect(all).toContain("row1499,item1499,5546.30");
+    expect(all).not.toMatch(/row\d+, /);
+  });
+
+  it("splits CJK text without spaces or ASCII punctuation", () => {
+    const zh = "租户必须在租期结束前提前六十天书面通知房东".repeat(400);
+    const chunks = chunkDocument({ title: "Lease", pages: [{ page: 1, markdown: zh }] });
+
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      expect(estimateTokens(chunk.content)).toBeLessThanOrEqual(TARGET);
+    }
+  });
+
+  it("never cuts a surrogate pair in half", () => {
+    const text = "😀".repeat(3000);
+    const chunks = chunkDocument({ title: "Emoji", pages: [{ page: 1, markdown: text }] });
+
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      // A lone surrogate would make this round trip lossy.
+      expect(Buffer.from(chunk.content, "utf8").toString("utf8")).toBe(chunk.content);
+      expect(chunk.content).not.toContain("\uFFFD");
+    }
+  });
+
+  it("leaves ordinary paragraphs unchanged", () => {
+    const text = "Short paragraph with spaces. Another sentence follows here.";
+    const chunks = chunkDocument({ title: "Plain", pages: [{ page: 1, markdown: text }] });
+    expect(chunks.map((c) => c.content)).toEqual([text]);
+  });
+});

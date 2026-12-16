@@ -20,6 +20,8 @@ const envSchema = z.object({
   MAX_CHUNKS_PER_DOC: z.coerce.number().int().positive().default(100),
   MAX_CONTEXT_TOKENS: z.coerce.number().int().positive().default(6000),
   SMALL_SCOPE_MAX_TOKENS: z.coerce.number().int().positive().default(3000),
+  // SSE comment sent while an answer is open; must stay under proxy idle timeouts (Next rewrite ~30 s).
+  SSE_HEARTBEAT_MS: z.coerce.number().int().positive().default(15_000),
   RETRIEVAL_TOP_K: z.coerce.number().int().positive().default(8),
   MIN_RELEVANCE: z.coerce.number().min(0).max(1).default(0.35),
   MIN_RELEVANCE_ALT: z.coerce.number().min(0).max(1).default(0.25),

@@ -296,6 +296,29 @@ Options, decided after the C3 re-measure:
 
 The second option changes when users see watch-outs, so it needs product-owner sign-off.
 
+**4.7 Content-fidelity backlog (from the 2026-12-16 edge-case audit; P0 and most P1 items are in
+TECH-06 and the planned TECH-07).** Each item needs its own GO. Repro files were built in the audit
+scratchpad (`make*.mts` scripts); rebuild them when picking an item up.
+- **F18 Photo and scan uploads (PNG/JPG).** Out of scope per REQUIREMENTS §3 today. Owner decision
+  2026-12-16: backlog, not needed yet. Way in: wrap the image in a 1-page PDF (`pdf-lib`) and reuse
+  the vision path. HEIC would need a new dependency.
+- **F13** The per-document cap of 5 wastes retrieval slots when only one document is searched. Fill
+  the remaining top-K slots after the capped pass.
+- **F16** CJK text: add `。！？` to sentence splitting, estimate tokens as about one per character, and
+  add a keyword fallback for short CJK questions.
+- **F17** TXT encodings: decode a UTF-16 BOM, fall back to windows-1252 (built-in `TextDecoder`), and
+  allow `.txt` / `.md` files that start with `<?xml`.
+- **F20** Rotated text items (a landscape table on a portrait page) are glued without spaces. Group
+  them by x, or send the page to vision.
+- **F21** Markdown `#` comment lines inside code fences are treated as headings.
+- **F22** Very tall pages (receipts) render too small for vision at a 1600 px long side. Use a
+  minimum short-side scale, or tile the page.
+- **F23** Word equations (OMML) are dropped. Extract the `m:t` text.
+- **F24** Charts or screenshots under the 25% image-coverage line, and text drawn as vector
+  outlines, are not sent to vision.
+- **F25** NIM vision reads the same page differently between versions, which gives noisy change
+  summaries. Partly addressed by TECH-06 (F6).
+
 ---
 
 ### Phase 5: Scale-out (only when a trigger fires, needs product-owner approval)
@@ -451,3 +474,17 @@ Pages whose raster images cover at least `VISION_IMAGE_COVERAGE` (0.25) of the p
 
 Runs: the real-stack check (four uploads of the owner file) and two full evals. The first eval stopped at Q2 with the NIM streaming body timeout (`UND_ERR_BODY_TIMEOUT`, no result written, the same flake as in TECH-03 Phase B); the rerun is the recorded result. In this run Gemini served embeddings and vision, so call counts differ from TECH-04 (14 `gemini-3.1-flash-lite`, 4 `gemini-3.5-flash`, 32 `nemotron-3-ultra`, 4 `nemotron-3-nano`).
 
+
+### TECH-06 results (2026-12-16, Gemini key restored: Gemini embeddings and vision, NIM text, `tech/content-fidelity`)
+
+Nine content-fidelity fixes (F2 heading lines in chunks, F1 Word images, F3 PDF form values, F4 small whole-library chat, F6 + F7 unread-page retry and notice, F12 context trimming, F14 text normalization, F15 hard split, F19 rejected-chunk embeddings). Spec: `docs/tech/TECH-06-content-fidelity.md`.
+
+| Check | Result |
+|-------|--------|
+| `cd api && npm run typecheck && npm test` | typecheck clean, 34 files / 227 tests passed (incl. heartbeat and fallback regression tests); `cd web && npm run typecheck` clean |
+| `docx-image.docx` (typed intro + a 59 KB PNG of a security-policy page), own test user, scoped chat | READY, `visionPages: [1]`, `visionProviders: {gemini: 1}`, no base64. "How long must employee account passwords be?" and "How often must privileged service credentials rotate?" answered `COMPLETE` with a citation (14 characters; 90 days: both only in the image); "What is the annual leave policy?" `NOT_FOUND` |
+| `pdf-invoice.pdf` | READY; "What is the total amount due?" `COMPLETE`, "GBP 4,512.80", citation quote "TOTAL DUE: GBP 4,512.80", page 1 (was `NOT_FOUND`) |
+| `pdf-form.pdf` | READY; applicant's full name "Priya Shah" and move-in date "1 March 2024" answered `COMPLETE` with a page-1 citation whose text has each value beside its label |
+| Library-wide chat (no scope) with one small document (`pdf-invoice.pdf`) | "what is this document about?" `COMPLETE` with 2 citations (invoice INV-20931 from Northwind Supplies); "What is the annual leave policy?" `NOT_FOUND` |
+| `pdf-12scanned.pdf` (12 blank-text scan pages) | READY, `visionPages` 1-10, `skippedVisionPages: [11, 12]`, `unreadPages: []`, `visionPageLimit: 10` in the document detail DTO. Rendered the web app with headless Chrome (own test user, light and dark): the warning banner "Pages 11–12 look scanned or image-heavy and weren't read (limit of 10 per document)." shows under the title in both themes |
+| Full eval (`eval/run-eval.ts`), normal config (NIM text primary, Gemini fallback, Gemini embeddings/vision), after the SSE heartbeat and text-fallback fixes | **23/23** answer and citation, **6/6** not-found incl. Q23, 3/3 follow-ups (TTFT p50 1,918 ms), F1 3/3 with exactly 3 changes, F4 recall 11/11 (24 verified items), F2 false alarm 1/23 (Q26, same as before). Matches TECH-05. Eval chats ran with `scopeMode: "whole"` (the eval library fits `SMALL_SCOPE_MAX_TOKENS`), so F4 **is** exercised, contrary to the earlier note. Earlier attempts: two runs died with `UND_ERR_BODY_TIMEOUT` (root cause: the Next rewrite proxy cut silent SSE streams after ~30 s, fixed by the heartbeat), one Gemini-primary run reached 27/29 and stopped on a Gemini daily quota while NIM was only marked down (fixed: text fallback is tried after a primary failure even when marked down). |

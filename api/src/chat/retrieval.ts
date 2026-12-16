@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { env } from "../env.js";
 import { embedQuery } from "../lib/embeddings.js";
+import { normalizeText } from "../lib/normalizeText.js";
 import { prisma } from "../lib/prisma.js";
 
 const RRF_K = 60;
@@ -77,9 +78,11 @@ async function searchVectors(
 
 export async function retrieveChunks(
   userId: string,
-  query: string,
+  rawQuery: string,
   scopeDocumentIds: string[],
 ): Promise<RetrievalResult> {
+  // Same normalization as the stored text, so look-alike hyphens and ligatures still match.
+  const query = normalizeText(rawQuery);
   const embedStart = Date.now();
   // null = every embedding provider is down: keyword-only search still answers literal matches.
   const embedded = await embedQuery(query);
@@ -171,25 +174,21 @@ export async function retrieveChunks(
 }
 
 /**
- * Every current chunk of the scoped documents, when together they fit in `maxTokens`.
- * Null means "use normal retrieval": no explicit scope (library-wide chat), too big, or nothing
+ * Every current chunk matched by `scopeFilter` (all of the user's documents, or the listed ones),
+ * when together they fit in `maxTokens`. Null means "use normal retrieval": too big, or nothing
  * found. Needs no embedding, so it works even when every embedding provider is down.
  */
-export async function getSmallScopeChunks(
+async function getWholeScopeChunks(
   userId: string,
-  scopeDocumentIds: string[],
+  scopeFilter: Prisma.Sql,
   maxTokens: number,
 ): Promise<RetrievedChunk[] | null> {
-  if (scopeDocumentIds.length === 0) {
-    return null;
-  }
-
   const totals = await prisma.$queryRaw<Array<{ tokens: number | null }>>`
     SELECT COALESCE(SUM(c."tokenCount"), 0)::int AS tokens
     FROM "Chunk" c
     JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
     WHERE c."userId" = ${userId}::uuid
-      AND c."documentId" = ANY(${scopeDocumentIds}::uuid[])
+      ${scopeFilter}
   `;
   const tokens = totals[0]?.tokens ?? 0;
   if (tokens === 0 || tokens > maxTokens) {
@@ -211,9 +210,33 @@ export async function getSmallScopeChunks(
     JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
     JOIN "DocumentVersion" dv ON dv.id = c."versionId"
     WHERE c."userId" = ${userId}::uuid
-      AND c."documentId" = ANY(${scopeDocumentIds}::uuid[])
+      ${scopeFilter}
     ORDER BY c."documentId" ASC, c."chunkIndex" ASC
   `;
+}
+
+/** Explicit scope (documents or a folder): null when `scopeDocumentIds` is empty (TECH-04). */
+export async function getSmallScopeChunks(
+  userId: string,
+  scopeDocumentIds: string[],
+  maxTokens: number,
+): Promise<RetrievedChunk[] | null> {
+  if (scopeDocumentIds.length === 0) {
+    return null;
+  }
+  return getWholeScopeChunks(
+    userId,
+    Prisma.sql`AND c."documentId" = ANY(${scopeDocumentIds}::uuid[])`,
+    maxTokens,
+  );
+}
+
+/** Library-wide chat: every ready document of this user, when all of it is small (TECH-06 F4). */
+export async function getSmallLibraryChunks(
+  userId: string,
+  maxTokens: number,
+): Promise<RetrievedChunk[] | null> {
+  return getWholeScopeChunks(userId, Prisma.empty, maxTokens);
 }
 
 export async function getVersionChunksForDiff(userId: string, versionId: string) {
