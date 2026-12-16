@@ -296,6 +296,29 @@ Options, decided after the C3 re-measure:
 
 The second option changes when users see watch-outs, so it needs product-owner sign-off.
 
+**4.7 Content-fidelity backlog (from the 2026-12-16 edge-case audit; P0 and most P1 items are in
+TECH-06 and the planned TECH-07).** Each item needs its own GO. Repro files were built in the audit
+scratchpad (`make*.mts` scripts); rebuild them when picking an item up.
+- **F18 Photo and scan uploads (PNG/JPG).** Out of scope per REQUIREMENTS §3 today. Owner decision
+  2026-12-16: backlog, not needed yet. Way in: wrap the image in a 1-page PDF (`pdf-lib`) and reuse
+  the vision path. HEIC would need a new dependency.
+- **F13** The per-document cap of 5 wastes retrieval slots when only one document is searched. Fill
+  the remaining top-K slots after the capped pass.
+- **F16** CJK text: add `。！？` to sentence splitting, estimate tokens as about one per character, and
+  add a keyword fallback for short CJK questions.
+- **F17** TXT encodings: decode a UTF-16 BOM, fall back to windows-1252 (built-in `TextDecoder`), and
+  allow `.txt` / `.md` files that start with `<?xml`.
+- **F20** Rotated text items (a landscape table on a portrait page) are glued without spaces. Group
+  them by x, or send the page to vision.
+- **F21** Markdown `#` comment lines inside code fences are treated as headings.
+- **F22** Very tall pages (receipts) render too small for vision at a 1600 px long side. Use a
+  minimum short-side scale, or tile the page.
+- **F23** Word equations (OMML) are dropped. Extract the `m:t` text.
+- **F24** Charts or screenshots under the 25% image-coverage line, and text drawn as vector
+  outlines, are not sent to vision.
+- **F25** NIM vision reads the same page differently between versions, which gives noisy change
+  summaries. Partly addressed by TECH-06 (F6).
+
 ---
 
 ### Phase 5: Scale-out (only when a trigger fires, needs product-owner approval)
