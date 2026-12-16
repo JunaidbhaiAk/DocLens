@@ -1,10 +1,10 @@
 function normalizeForMatch(text: string): string {
   return text
-    .replace(/\u00a0/g, " ")
-    .replace(/[\u200b\ufeff]/g, "")
+    .replace(/[\u00a0\u2007\u202f]/g, " ")
+    .replace(/[\u00ad\u200b\ufeff]/g, "")
     .replace(/[’‘]/g, "'")
     .replace(/[“”]/g, '"')
-    .replace(/[–—−]/g, "-")
+    .replace(/[\u2010-\u2012–—−]/g, "-")
     .replace(/ﬁ/g, "fi")
     .replace(/ﬂ/g, "fl")
     .replace(/ﬀ/g, "ff")

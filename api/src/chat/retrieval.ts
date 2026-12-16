@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { env } from "../env.js";
 import { embedQuery } from "../lib/embeddings.js";
+import { normalizeText } from "../lib/normalizeText.js";
 import { prisma } from "../lib/prisma.js";
 
 const RRF_K = 60;
@@ -77,9 +78,11 @@ async function searchVectors(
 
 export async function retrieveChunks(
   userId: string,
-  query: string,
+  rawQuery: string,
   scopeDocumentIds: string[],
 ): Promise<RetrievalResult> {
+  // Same normalization as the stored text, so look-alike hyphens and ligatures still match.
+  const query = normalizeText(rawQuery);
   const embedStart = Date.now();
   // null = every embedding provider is down: keyword-only search still answers literal matches.
   const embedded = await embedQuery(query);

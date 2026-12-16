@@ -4,6 +4,7 @@ import { env } from "../env.js";
 import { enqueueJob } from "../jobs/jobStore.js";
 import { embedDocuments, type DocumentEmbeddings } from "../lib/embeddings.js";
 import { logger } from "../lib/logger.js";
+import { normalizeText } from "../lib/normalizeText.js";
 import { prisma } from "../lib/prisma.js";
 import { isProviderConfigured } from "../lib/providerHealth.js";
 import {
@@ -89,6 +90,9 @@ async function insertChunksWithEmbeddings(
   chunks: ChunkOutput[],
   vectors: DocumentEmbeddings,
 ): Promise<void> {
+  if (!chunks.some((_, i) => vectors.primary?.[i] || vectors.alt?.[i])) {
+    throw new IngestionError("EMBEDDING_FAILED", "Embedding generation failed.");
+  }
   try {
     await prisma.$transaction(async (tx) => {
       await tx.chunk.deleteMany({ where: { versionId: version.id } });
@@ -99,9 +103,7 @@ async function insertChunksWithEmbeddings(
           const vec = vectors.primary?.[i + offset];
           const altVec = vectors.alt?.[i + offset];
           // A side that failed (or whose provider is down) stays NULL; the backfill job fills it later.
-          if (!vec && !altVec) {
-            throw new IngestionError("EMBEDDING_FAILED", "Embedding generation failed.");
-          }
+          // A chunk one provider refused (422) may have no vector at all: keyword search still finds it.
           const vecSql = vec ? Prisma.sql`${`[${vec.join(",")}]`}::vector` : Prisma.sql`NULL`;
           const altSql = altVec
             ? Prisma.sql`${`[${altVec.join(",")}]`}::vector`
@@ -161,11 +163,16 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
     }
 
     const parseStart = Date.now();
-    const parsed = await parseByMimeType(
+    const rawParsed = await parseByMimeType(
       resolveStoragePath(version.storageKey),
       version.mimeType,
       attempts >= MAX_BACKGROUND_ATTEMPTS,
     );
+    // One normalized text for chunks, overview, watch-outs and diffs, so they all agree (F14).
+    const parsed: ParsedDocument = {
+      ...rawParsed,
+      pages: rawParsed.pages.map((page) => ({ ...page, markdown: normalizeText(page.markdown) })),
+    };
     const parsingMs = Date.now() - parseStart;
     const visionMs = parsed.parseStats.visionDurationMs ?? 0;
     const hasAnyText = parsed.pages.some((page) => page.markdown.trim().length > 0);

@@ -216,6 +216,14 @@ export function isRetryableAsyncError(err: unknown): boolean {
   return isTransientProviderError(err);
 }
 
+/**
+ * HTTP 422: the provider refused this particular content (NIM's embedding content-safety check),
+ * not the service. Never retried, never marks the provider down; the caller isolates the item.
+ */
+export function isContentRejectedError(err: unknown): boolean {
+  return getErrorStatus(err) === 422;
+}
+
 /** Our own limits are not provider outages; another provider would hit the same limit. */
 const OWN_LIMIT_CODES = new Set([
   "CONTEXT_LIMIT_EXCEEDED",
@@ -248,7 +256,7 @@ export function getErrorStatus(err: unknown, depth = 0): number | null {
  * `callerSignal` is the user's own abort (stop button): never fall back for that.
  */
 export function shouldFallback(err: unknown, callerSignal?: AbortSignal): boolean {
-  if (callerSignal?.aborted) {
+  if (callerSignal?.aborted || isContentRejectedError(err)) {
     return false;
   }
   const code = typeof err === "object" && err !== null ? (err as { code?: unknown }).code : null;
