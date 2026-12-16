@@ -42,7 +42,8 @@ function buildRows(steps: SseStatusPayload[]): StepRow[] {
     rows.push({
       key: "search",
       state: "done",
-      label: `Searched ${plural(documents.length, "document")} · ${plural(passages, "passage")}`,
+      // documents = the ones that matched, not every document searched.
+      label: `Found ${plural(passages, "passage")} in ${plural(documents.length, "document")}`,
       badges: pages.map((p) => ({
         key: `${p.documentId}:${p.page ?? "none"}`,
         text: `${formatDisplayName(p.title)}${p.page !== null ? ` p.${p.page}` : ""}`,

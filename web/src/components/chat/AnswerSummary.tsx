@@ -25,13 +25,13 @@ export function AnswerSummary({ message }: { message: MessageDto }) {
     docs.set(id, entry);
   }
 
-  // The server checks every kept [n] marker against the sources it sent, so cited passages are
-  // verified by construction. The only partial count we store is for numbers in the answer.
+  // The server checks every kept [n] marker points at a source it sent ("checked"), not that the
+  // passage proves the sentence, so only the numbers check may say "verified".
   const v = message.verification;
   const checked =
     v && v.totalNumbers > 0
       ? `${Math.max(v.totalNumbers - v.unverifiedCount - v.badCalculations, 0)}/${v.totalNumbers} numbers verified`
-      : `${plural(cites.length, "citation")} verified`;
+      : `${plural(cites.length, "citation")} checked`;
 
   return (
     <Collapsible className="font-sans text-xs text-muted-foreground">

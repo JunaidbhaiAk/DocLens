@@ -38,7 +38,7 @@ While answering (steps appear one by one; the active one shimmers):
 
 ```
 ✓ Understood follow-up as "notice period for tenant"     ← follow-ups only
-✓ Searched 3 documents · 8 passages   [Tenancy agreement p.4] [Benefits handbook p.2]
+✓ Found 8 passages in 2 documents   [Tenancy agreement p.4] [Benefits handbook p.2]
 ● Writing answer…
 ○ Checking every claim has a source
   …answer streams below…
@@ -47,7 +47,7 @@ While answering (steps appear one by one; the active one shimmers):
 When done, collapsed (click to expand the steps):
 
 ```
-▸ 8 passages from 2 documents · 4/4 citations verified
+▸ 8 passages from 2 documents · 4/4 numbers verified     (no numbers: "5 citations checked")
 ```
 
 Not found:
@@ -100,7 +100,9 @@ Update REQUIREMENTS §7.4 to list the `status` event and its stages.
   - The active step container has `aria-live="polite"`.
 - `MessageList.tsx`: replace the spinner line (`streamStatus` block) with `<ChatSteps>`.
 - Collapsed summary for finished assistant messages (`AssistantMessage.tsx`):
-  `▸ {passages} passages from {docs} documents · {n}/{m} citations verified`, built from data the
+  `▸ {passages} passages from {docs} documents · {n}/{m} numbers verified` (or `{k} citations
+  checked` when the answer has no numbers — markers are checked against sources, which is not the
+  same as verifying the claim, so only the numbers check says "verified"), built from data the
   message already has (`citations` for unique docs/passages, `verification` for the counts — read
   `VerificationSummary` in `types.ts`). No DB change, so it also shows after a reload. Expanding it
   shows the cited documents and pages (the live step list is not stored; that's fine). Show nothing
