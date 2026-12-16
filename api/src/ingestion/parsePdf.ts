@@ -3,8 +3,9 @@ import { PDFDocument } from "pdf-lib";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { env } from "../env.js";
 import { isDailyQuotaError, transcribePage } from "../lib/llm.js";
-import { isDown, LONG_DOWN_MS, markDown, markDownForError } from "../lib/providerHealth.js";
+import { LONG_DOWN_MS, markDown, markDownForError, type Provider } from "../lib/providerHealth.js";
 import { shouldFallback } from "../lib/retryPolicy.js";
+import { renderPdfPageToPng } from "./renderPage.js";
 import { IngestionError, type ParsedDocument, type ParsedPage } from "./types.js";
 
 interface PositionedItem {
@@ -168,7 +169,11 @@ function extractPageText(rawItems: unknown[]): { markdown: string; needsVision: 
   return { markdown, needsVision };
 }
 
-async function transcribeSinglePdfPage(srcPdf: PDFDocument, pageIndex: number): Promise<string> {
+async function transcribeSinglePdfPage(
+  srcPdf: PDFDocument,
+  buffer: Buffer,
+  pageIndex: number,
+): Promise<{ text: string; provider: Provider }> {
   const singlePageDoc = await PDFDocument.create();
   const [copied] = await singlePageDoc.copyPages(srcPdf, [pageIndex]);
   if (!copied) {
@@ -176,7 +181,11 @@ async function transcribeSinglePdfPage(srcPdf: PDFDocument, pageIndex: number): 
   }
   singlePageDoc.addPage(copied);
   const base64 = await singlePageDoc.saveAsBase64();
-  return transcribePage(base64);
+  // The PNG is rendered only if the NIM fallback runs (Gemini down or failed).
+  return transcribePage({
+    pdfBase64: base64,
+    renderPng: () => renderPdfPageToPng(buffer, pageIndex),
+  });
 }
 
 export async function parsePdf(filePath: string): Promise<ParsedDocument> {
@@ -224,6 +233,7 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
     }
 
     const visionPages: number[] = [];
+    const visionProviders = { gemini: 0, openai: 0 };
     const fallbackPages: number[] = [];
     const targets = visionCandidates.slice(0, env.MAX_VISION_PAGES);
     const visionStart = Date.now();
@@ -239,14 +249,12 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
           if (pageNum === undefined) continue;
           const pageEntry = pages[pageNum - 1];
           if (!pageEntry) continue;
-          // Gemini is the only vision provider (Phase B adds NVIDIA): while it is down the
-          // page keeps its text layer instead of failing the whole document.
-          if (isDown("gemini")) {
-            outcomes.set(pageNum, false);
-            continue;
-          }
+          // transcribePage tries Gemini, then NIM vision, and skips a provider the breaker marks down.
+          // If both fail the page keeps its text layer instead of failing the whole document.
           try {
-            pageEntry.markdown = await transcribeSinglePdfPage(srcPdf, pageNum - 1);
+            const result = await transcribeSinglePdfPage(srcPdf, buffer, pageNum - 1);
+            pageEntry.markdown = result.text;
+            visionProviders[result.provider]++;
             outcomes.set(pageNum, true);
           } catch (err) {
             if (isDailyQuotaError(err)) {
@@ -277,6 +285,7 @@ export async function parsePdf(filePath: string): Promise<ParsedDocument> {
         visionPages,
         fallbackPages,
         visionDurationMs,
+        visionProviders,
       },
     };
   } finally {

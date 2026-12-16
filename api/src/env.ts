@@ -19,7 +19,7 @@ const envSchema = z.object({
   MAX_CONTEXT_TOKENS: z.coerce.number().int().positive().default(6000),
   RETRIEVAL_TOP_K: z.coerce.number().int().positive().default(8),
   MIN_RELEVANCE: z.coerce.number().min(0).max(1).default(0.35),
-  MIN_RELEVANCE_ALT: z.coerce.number().min(0).max(1).default(0.3),
+  MIN_RELEVANCE_ALT: z.coerce.number().min(0).max(1).default(0.25),
   GEMINI_API_KEY: z.string().default(""),
   LLM_PROVIDER_ANSWER: z.enum(["gemini", "openai"]).default("gemini"),
   LLM_PROVIDER_FAST: z.enum(["gemini", "openai"]).default("gemini"),
@@ -30,6 +30,8 @@ const envSchema = z.object({
   LLM_MODEL_ANSWER: z.string().min(1).default("gemini-3.5-flash"),
   LLM_MODEL_FAST: z.string().min(1).default("gemini-3.1-flash-lite"),
   LLM_MODEL_REWRITE: z.string().min(1).default("gemma-4-31b-it"),
+  // NIM vision model for PDF pages when Gemini is unavailable. Empty disables the vision fallback.
+  LLM_MODEL_VISION_FALLBACK: z.string().default("nvidia/nemotron-3.5-super-vl-120b-a12b"),
   LLM_FALLBACK_MODEL_ANSWER: z.string().default(""),
   LLM_FALLBACK_MODEL_FAST: z.string().default(""),
   LLM_FALLBACK_MODEL_REWRITE: z.string().default(""),

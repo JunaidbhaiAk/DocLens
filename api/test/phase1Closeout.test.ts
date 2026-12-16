@@ -22,7 +22,10 @@ const { mockGenerateOverview, mockExtractWatchOuts, mockSummarizeChanges, mockTr
       async (diffs: Array<{ id: string; fallbackTitle: string }>) =>
         diffs.map((d) => ({ id: d.id, title: d.fallbackTitle })),
     ),
-    mockTranscribePage: vi.fn(async () => "Transcribed page"),
+    mockTranscribePage: vi.fn(async () => ({
+      text: "Transcribed page",
+      provider: "gemini" as const,
+    })),
   }));
 
 vi.mock("../src/lib/embeddings.js", async () => {
@@ -128,9 +131,9 @@ describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & W
       const idx = ++callIdx;
       if (idx === 1) {
         await new Promise((r) => setTimeout(r, 40));
-        return "Page One Slow Output";
+        return { text: "Page One Slow Output", provider: "gemini" as const };
       }
-      return "Page Two Fast Output";
+      return { text: "Page Two Fast Output", provider: "gemini" as const };
     });
 
     const parsed = await parsePdf(tmpPath);

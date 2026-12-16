@@ -121,7 +121,7 @@ Every route except signup/login/health requires auth. Mutating routes check the 
 3. Classify each page:
    - **scanned**: fewer than 20 non-space characters.
    - **table-like**: at least 4 lines with 3 or more text items separated by large x-gaps (more than 2× the median character width), **or** more than 40% numeric tokens.
-4. **Scanned or table-like pages** (up to `MAX_VISION_PAGES` per document): extract that page with `pdf-lib` and send it to the fast model inline as `application/pdf` data, using `PROMPTS.transcribePage` (Markdown, every table as a GFM table, no summarizing). If the call fails, fall back to the extracted text and add the page to `parseStats.fallbackPages`.
+4. **Scanned or table-like pages** (up to `MAX_VISION_PAGES` per document): extract that page with `pdf-lib` and send it to the fast model inline as `application/pdf` data, using `PROMPTS.transcribePage` (Markdown, every table as a GFM table, no summarizing). If Gemini fails or is marked down, render the page to PNG (`@napi-rs/canvas`) and send it to the NIM vision model (`LLM_MODEL_VISION_FALLBACK`) instead (TECH-03 Phase B). If both fail, fall back to the extracted text and add the page to `parseStats.fallbackPages`.
 5. Output: `{ page: number, markdown: string }[]`.
 
 **DOCX:** mammoth → HTML → turndown with the GFM plugin (keeps tables) → Markdown. There are no pages, so `pageStart` and `pageEnd` are null.

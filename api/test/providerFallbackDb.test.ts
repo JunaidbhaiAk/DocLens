@@ -297,15 +297,41 @@ describe("TECH-03 A4 — PDF vision degrades to the text layer", () => {
     expect(isDown("gemini")).toBe(true);
   });
 
-  it("skips Gemini vision entirely while the breaker marks it down", async () => {
-    mockTranscribePage.mockResolvedValue("Vision text");
+  it("still calls transcribePage while Gemini is marked down (it reads the page with NIM)", async () => {
+    mockTranscribePage.mockResolvedValue({ text: "Vision text", provider: "openai" });
     const path = await scannedLikePdf("breaker-vision.pdf");
     const { markDown } = await import("../src/lib/providerHealth.js");
     markDown("gemini", 60_000);
 
+    // Phase B: the breaker no longer skips vision; transcribePage itself goes straight to NIM.
     const parsed = await parsePdf(path);
-    expect(mockTranscribePage).not.toHaveBeenCalled();
-    expect(parsed.parseStats.fallbackPages).toEqual([1]);
-    expect(parsed.pages[0]?.markdown).toBe("p1");
+    expect(mockTranscribePage).toHaveBeenCalledTimes(1);
+    expect(parsed.parseStats.visionPages).toEqual([1]);
+    expect(parsed.parseStats.visionProviders).toEqual({ gemini: 0, openai: 1 });
+    expect(parsed.pages[0]?.markdown).toBe("Vision text");
+  });
+
+  it("both vision providers fail -> the document still goes READY on the page's text layer", async () => {
+    mockTranscribePage.mockRejectedValue(Object.assign(new Error("denied"), { status: 403 }));
+    mockEmbedDocuments.mockImplementation(async (texts: string[]) => bothVectors(texts));
+    await resetDb();
+    const user = await signupUser("vision-ready@example.com");
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    pdf.addPage([595, 842]).drawText("p1 short page", { x: 50, y: 750, size: 12, font });
+    const up = await request(app)
+      .post("/api/documents")
+      .set("Origin", env.WEB_ORIGIN)
+      .set("Cookie", user.cookies)
+      .attach("file", Buffer.from(await pdf.save()), "scan.pdf");
+    expect(up.status).toBe(201);
+    const versionId = up.body.latestVersion.id as string;
+
+    await runIngestionPipeline(versionId);
+
+    const version = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
+    expect(version.status).toBe("READY");
+    expect(mockTranscribePage).toHaveBeenCalled();
+    expect((version.parseStats as { fallbackPages: number[] }).fallbackPages).toEqual([1]);
   });
 });

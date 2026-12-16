@@ -39,7 +39,7 @@ vi.mock("../src/lib/embeddings.js", () => ({
 
 vi.mock("../src/lib/llm.js", () => ({
   generateOverview: mockGenerateOverview,
-  transcribePage: vi.fn(async () => "Transcribed"),
+  transcribePage: vi.fn(async () => ({ text: "Transcribed", provider: "gemini" as const })),
   rewriteQuery: vi.fn(async (_h: unknown, q: string) => q),
   streamAnswer: vi.fn(async () => "Answer [1]."),
   summarizeVersionChanges: mockSummarizeVersionChanges,

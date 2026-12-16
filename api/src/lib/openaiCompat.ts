@@ -258,6 +258,43 @@ export async function chatText(
   };
 }
 
+/** One page image (base64 PNG) plus an instruction, for the vision fallback. Image goes in as a data URI. */
+export async function chatVision(
+  model: string,
+  prompt: string,
+  pngBase64: string,
+  opts: OpenAiRequestOpts = {},
+): Promise<ChatTextResult> {
+  const exec = async () => {
+    const res = await postCompletions(
+      {
+        model,
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: prompt },
+              { type: "image_url", image_url: { url: `data:image/png;base64,${pngBase64}` } },
+            ],
+          },
+        ],
+        temperature: opts.temperature ?? 0,
+        ...getReasoningOffFields(model),
+      },
+      opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      opts.abortSignal,
+    );
+    return (await res.json()) as {
+      choices?: Array<{ message?: { content?: string | null } }>;
+      usage?: RawUsage;
+    };
+  };
+
+  const payload = opts.runCall ? await opts.runCall(exec) : await exec();
+  const raw = payload.choices?.[0]?.message?.content ?? "";
+  return { text: stripThinkingContent(raw), usage: extractUsage(payload.usage) };
+}
+
 export async function chatJson<T>(
   model: string,
   system: string,

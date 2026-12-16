@@ -8,6 +8,8 @@ export interface ParseStats {
   visionPages: number[];
   fallbackPages: number[];
   visionDurationMs?: number;
+  /** How many vision pages each provider read (the NIM fallback reads them while Gemini is down). */
+  visionProviders?: { gemini: number; openai: number };
 }
 
 export interface ParsedDocument {

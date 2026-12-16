@@ -243,8 +243,11 @@ describe("TECH-02 — OpenAI-compatible NIM provider & routing", () => {
       text: "Transcribed page text",
       usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20 },
     });
-    const pageText = await transcribePage("ZmFrZS1wZGY=");
-    expect(pageText).toBe("Transcribed page text");
+    const page = await transcribePage({
+      pdfBase64: "ZmFrZS1wZGY=",
+      renderPng: async () => "UE5H",
+    });
+    expect(page).toEqual({ text: "Transcribed page text", provider: "gemini" });
     expect(mockFetch).not.toHaveBeenCalled();
     expect(mockGenerateContent).toHaveBeenCalledWith(
       expect.objectContaining({ model: "gemini-3.1-flash-lite" }),
