@@ -12,6 +12,8 @@ export interface ParseStats {
   visionDurationMs?: number;
   /** How many vision pages each provider read (the NIM fallback reads them while Gemini is down). */
   visionProviders?: { gemini: number; openai: number };
+  /** DOCX only: images not read (logos, unsupported types, over the vision cap). */
+  skippedImages?: number;
 }
 
 export interface ParsedDocument {
