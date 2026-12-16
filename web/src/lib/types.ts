@@ -284,10 +284,21 @@ export interface MessageDto {
   citations: CitationDto[];
 }
 
-export interface SseStatusPayload {
-  stage: "searching" | "writing";
-  text: string;
-}
+export type SseStatusPayload =
+  | { stage: "understanding"; text: string; detail?: { query: string } }
+  | { stage: "searching"; text: string }
+  | {
+      stage: "found";
+      text: string;
+      detail?: {
+        passages: number;
+        documents: Array<{ id: string; title: string }>;
+        pages: Array<{ documentId: string; title: string; page: number | null }>;
+      };
+    }
+  | { stage: "notFound"; text: string; detail?: { documentsSearched: number } }
+  | { stage: "writing"; text: string }
+  | { stage: "verifying"; text: string };
 
 export interface SseFinalPayload {
   messageId: string;

@@ -15,6 +15,7 @@ import Link from "next/link";
 import { Children, cloneElement, isValidElement, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { AnswerSummary } from "@/components/chat/AnswerSummary";
 import { CitationChip } from "@/components/chat/CitationChip";
 import { AnswerComparePanel, OutdatedBanner } from "@/components/chat/AnswerCompare";
 import { Button } from "@/components/ui/button";
@@ -408,6 +409,8 @@ export function AssistantMessage({
           {reaskedVersion ? `Updated for version ${reaskedVersion}` : "Updated for the latest version"}
         </p>
       ) : null}
+
+      <AnswerSummary message={message} />
 
       <div className="space-y-3 font-serif text-[17px] leading-[1.7] text-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-[10px] [&_pre]:border [&_pre]:bg-muted/50 [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_table]:w-full [&_table]:border-collapse [&_table]:font-sans [&_table]:text-[13px] [&_td]:border [&_td]:border-border [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-border [&_th]:bg-muted/60 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_ul]:list-disc [&_ul]:pl-5">
         <ReactMarkdown

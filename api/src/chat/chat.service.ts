@@ -17,6 +17,7 @@ import type { VerificationSummary } from "./numberCheck.js";
 import { NOT_FOUND_MESSAGE, validateCitations, type CitationSourceInput } from "./citations.js";
 import { buildOutdatedInfoByMessageId, getOutdatedConversationIds } from "./outdatedAnswers.js";
 import { formatSourcesBlock } from "./prompts.js";
+import { foundDetail, understandingDetail } from "./chatSteps.js";
 import { retrieveChunks } from "./retrieval.js";
 
 export type SseEmitter = (event: "token" | "status" | "final" | "error", data: unknown) => void;
@@ -249,7 +250,6 @@ export async function answerQuestionStream(
 
   try {
     const answerStart = Date.now();
-    emit("status", { stage: "searching", text: "Searching your documents…" });
     const rewriteStart = Date.now();
     const searchQuery =
       history.length > 0 ? await rewriteQuery(history, question, signal) : question;
@@ -257,6 +257,14 @@ export async function answerQuestionStream(
     if (signal?.aborted) {
       return;
     }
+    if (history.length > 0) {
+      emit("status", {
+        stage: "understanding",
+        text: "Understanding your follow-up…",
+        detail: understandingDetail(searchQuery),
+      });
+    }
+    emit("status", { stage: "searching", text: "Searching your documents…" });
 
     const retrieval = await retrieveChunks(userId, searchQuery, scope.readyIds);
     if (signal?.aborted) {
@@ -268,6 +276,16 @@ export async function answerQuestionStream(
       (retrieval.bestSimilarity < env.MIN_RELEVANCE && retrieval.keywordCount === 0);
 
     if (belowThreshold) {
+      // An empty readyIds means "whole library", so count the ready documents instead.
+      const documentsSearched =
+        scope.readyIds.length > 0
+          ? scope.readyIds.length
+          : await prisma.document.count({ where: { userId, currentVersionId: { not: null } } });
+      emit("status", {
+        stage: "notFound",
+        text: "No strong match found",
+        detail: { documentsSearched },
+      });
       emit("token", { text: NOT_FOUND_MESSAGE });
       const savedNotFound = await saveAssistantReply({
         userId,
@@ -294,6 +312,12 @@ export async function answerQuestionStream(
       );
       return;
     }
+
+    emit("status", {
+      stage: "found",
+      text: "Found relevant passages",
+      detail: foundDetail(retrieval.chunks),
+    });
 
     const sources: CitationSourceInput[] = retrieval.chunks.map((chunk, idx) => ({
       markerId: idx + 1,
@@ -359,6 +383,7 @@ export async function answerQuestionStream(
       return;
     }
 
+    emit("status", { stage: "verifying", text: "Checking citations…" });
     const validated = validateCitations(rawAnswer, sources);
     const saved = await saveAssistantReply({
       userId,

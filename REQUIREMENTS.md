@@ -198,10 +198,24 @@ Input is the answer text and the source ids it was given. Output is `{ content, 
 Headers: `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`. Call `res.flushHeaders()`.
 
 ```
+event: status  data: {"stage","text","detail"?}
 event: token   data: {"text":"..."}
 event: final   data: {"messageId","content","status","citations":[...],"notice"?}
 event: error   data: {"code","message"}
 ```
+
+`status` events show progress and are additive: clients ignore unknown stages, and `detail` is optional. Stages, in order:
+
+| Stage           | When                                              | `detail`                                                                     |
+| --------------- | ------------------------------------------------- | --------------------------------------------------------------------------- |
+| `understanding` | follow-ups only, after the query is rewritten     | `{ query }` (the rewritten search query, max 200 chars)                     |
+| `searching`     | before retrieval                                  | none                                                                        |
+| `found`         | retrieval passed the relevance threshold          | `{ passages, documents: [{id,title}], pages: [{documentId,title,page}] }` (at most 6 pages) |
+| `notFound`      | below threshold, before the not-found `token` + `final` | `{ documentsSearched }`                                              |
+| `writing`       | before the answer streams                         | none                                                                        |
+| `verifying`     | after the answer streams, before citation checks  | none                                                                        |
+
+Status events never contain passage text, `content`, `sectionPath` or model output other than the rewritten query. Document text is untrusted and must not leak through this channel. The "no ready documents" reply sends no `status` events.
 
 The client **replaces** the streamed text with `final.content`, so what you see is exactly what was validated and stored.
 If the LLM is down or rate-limited after retries, send an `error` event, save the message with status ERROR, and the UI shows "The AI service is temporarily unavailable. Please try again."
