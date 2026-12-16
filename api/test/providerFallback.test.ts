@@ -244,6 +244,26 @@ describe("TECH-03 A2/A3 — provider fallback on the real llm.ts and embeddings.
     expect(mockGenerateContent).toHaveBeenCalledTimes(1);
   });
 
+  it("both providers marked down: the primary fails, the fallback is still tried (eval Q24 case)", async () => {
+    // One stray 503 marked the fallback down for 60 s just before the primary hit its quota.
+    markDown("openai", 60_000);
+    markDown("gemini", 60_000);
+    mutableEnv.LLM_PROVIDER_REWRITE = "gemini";
+    mutableEnv.LLM_MODEL_REWRITE = "gemini-primary-rewrite";
+    mutableEnv.LLM_FALLBACK_MODEL_REWRITE = "nvidia/fallback-rewrite";
+    // Daily quota: not retried in-request, so exactly one primary attempt.
+    mockGenerateContent.mockRejectedValue(
+      Object.assign(new Error("Quota exceeded: GenerateRequestsPerDay"), { status: 429 }),
+    );
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse({ choices: [{ message: { content: "standalone question" } }] }),
+    );
+
+    await expect(rewriteQuery(history, "And the notice period?")).resolves.toBe("standalone question");
+    expect(mockGenerateContent).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
   it("invalid model output on the primary also falls back (AI_UNAVAILABLE)", async () => {
     mockFetch
       .mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: "" } }] }))

@@ -38,8 +38,11 @@ export async function withTextFallback<T>(
   opts: TextFallbackOptions<T>,
 ): Promise<T> {
   const fallback = otherProvider(primary);
-  const fallbackReady =
-    opts.fallbackModel.trim() !== "" && isProviderConfigured(fallback) && !isDown(fallback);
+  const fallbackConfigured = opts.fallbackModel.trim() !== "" && isProviderConfigured(fallback);
+  // Breaker marks are guesses (one 503 marks a provider down for 60 s). Skipping a marked fallback
+  // up front is fine while the primary works, but once the primary has failed the fallback is the
+  // last hope, so it is tried even when marked down (same rule as embeddings' usableProviders).
+  const fallbackReady = fallbackConfigured && !isDown(fallback);
 
   let fallbackTried = false;
   if (fallbackReady && isDown(primary)) {
@@ -62,7 +65,7 @@ export async function withTextFallback<T>(
       throw primaryErr;
     }
     markDownForError(primary, primaryErr);
-    if (!fallbackReady || fallbackTried) {
+    if (!fallbackConfigured || fallbackTried) {
       throw primaryErr;
     }
     logProviderFallback(op, primary, fallback, primaryErr);
