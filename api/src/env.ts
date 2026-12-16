@@ -19,6 +19,7 @@ const envSchema = z.object({
   MAX_CONTEXT_TOKENS: z.coerce.number().int().positive().default(6000),
   RETRIEVAL_TOP_K: z.coerce.number().int().positive().default(8),
   MIN_RELEVANCE: z.coerce.number().min(0).max(1).default(0.35),
+  MIN_RELEVANCE_ALT: z.coerce.number().min(0).max(1).default(0.3),
   GEMINI_API_KEY: z.string().default(""),
   LLM_PROVIDER_ANSWER: z.enum(["gemini", "openai"]).default("gemini"),
   LLM_PROVIDER_FAST: z.enum(["gemini", "openai"]).default("gemini"),
@@ -29,11 +30,17 @@ const envSchema = z.object({
   LLM_MODEL_ANSWER: z.string().min(1).default("gemini-3.5-flash"),
   LLM_MODEL_FAST: z.string().min(1).default("gemini-3.1-flash-lite"),
   LLM_MODEL_REWRITE: z.string().min(1).default("gemma-4-31b-it"),
+  LLM_FALLBACK_MODEL_ANSWER: z.string().default(""),
+  LLM_FALLBACK_MODEL_FAST: z.string().default(""),
+  LLM_FALLBACK_MODEL_REWRITE: z.string().default(""),
   LLM_THINKING_WATCHOUTS: z.coerce.number().int().min(-1).default(0),
   LLM_THINKING_ANSWER: z.coerce.number().int().min(-1).default(0),
   LLM_MAX_CONCURRENT: z.coerce.number().int().min(1).max(32).default(6),
   EMBEDDING_MODEL: z.string().min(1).default("gemini-embedding-001"),
   EMBEDDING_DIM: z.coerce.number().int().positive().default(1536),
+  EMBEDDING_ALT_MODEL: z.string().min(1).default("nvidia/nemotron-3.5-embed-1b"),
+  EMBEDDING_ALT_DIM: z.coerce.number().int().positive().default(2048),
+  EMBEDDING_PRIMARY: z.enum(["gemini", "alt"]).default("gemini"),
 });
 
 export type Env = z.infer<typeof envSchema>;

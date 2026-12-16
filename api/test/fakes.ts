@@ -1,7 +1,7 @@
 import { env } from "../src/env.js";
 
-export function fakeEmbedText(text: string): number[] {
-  const vec = new Array<number>(env.EMBEDDING_DIM).fill(0);
+function hashEmbed(text: string, dim: number): number[] {
+  const vec = new Array<number>(dim).fill(0);
   const tokens = text
     .toLowerCase()
     .split(/[^a-z0-9]+/)
@@ -13,7 +13,7 @@ export function fakeEmbedText(text: string): number[] {
       hash ^= token.charCodeAt(i);
       hash = Math.imul(hash, 16777619);
     }
-    const idx = Math.abs(hash) % env.EMBEDDING_DIM;
+    const idx = Math.abs(hash) % dim;
     vec[idx] = (vec[idx] ?? 0) + 1;
   }
 
@@ -27,4 +27,14 @@ export function fakeEmbedText(text: string): number[] {
     return vec;
   }
   return vec.map((val) => val / norm);
+}
+
+/** Fake Gemini-column vector (EMBEDDING_DIM). */
+export function fakeEmbedText(text: string): number[] {
+  return hashEmbed(text, env.EMBEDDING_DIM);
+}
+
+/** Fake NIM-column vector (EMBEDDING_ALT_DIM). */
+export function fakeEmbedAlt(text: string): number[] {
+  return hashEmbed(text, env.EMBEDDING_ALT_DIM);
 }

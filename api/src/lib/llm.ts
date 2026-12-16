@@ -10,7 +10,9 @@ import {
   chatText,
   type OpenAiUsage,
 } from "./openaiCompat.js";
+import { isProviderConfigured } from "./providerHealth.js";
 import { isDailyQuotaError, isRetryableProviderError } from "./retryPolicy.js";
+import { InvalidModelOutputError, withTextFallback } from "./textFallback.js";
 
 export { isDailyQuotaError, isRetryableProviderError };
 
@@ -196,8 +198,8 @@ export async function generateOverview(input: {
   headings: string[];
   excerpt: string;
 }): Promise<DocumentOverview | null> {
-  const isOpenAi = env.LLM_PROVIDER_FAST === "openai";
-  if ((isOpenAi && !env.OPENAI_API_KEY) || (!isOpenAi && !env.GEMINI_API_KEY)) {
+  const primary = env.LLM_PROVIDER_FAST;
+  if (!isProviderConfigured(primary)) {
     return null;
   }
 
@@ -213,68 +215,67 @@ Excerpt:
 ${safeExcerpt}
 </document>`;
 
-  if (isOpenAi) {
-    try {
-      const startedAt = Date.now();
-      const { data, usages } = await chatJson(
-        env.LLM_MODEL_FAST,
-        PROMPTS.generateOverview,
-        docContent,
-        overviewSchema,
-        {
-          timeoutMs: OVERVIEW_TIMEOUT_MS,
-          runCall: (fn) => withIngestionLlmSlot(() => withProviderRetry(fn)),
-        },
-      );
-      logLlmUsage(
-        "overview",
-        env.LLM_MODEL_FAST,
-        Date.now() - startedAt,
-        fromOpenAiUsage(usages[usages.length - 1]),
-      );
-      return data;
-    } catch {
-      return null;
+  const runOpenAi = async (model: string): Promise<DocumentOverview> => {
+    const startedAt = Date.now();
+    const { data, usages } = await chatJson(
+      model,
+      PROMPTS.generateOverview,
+      docContent,
+      overviewSchema,
+      {
+        timeoutMs: OVERVIEW_TIMEOUT_MS,
+        runCall: (fn) => withIngestionLlmSlot(() => withProviderRetry(fn)),
+      },
+    );
+    logLlmUsage("overview", model, Date.now() - startedAt, fromOpenAiUsage(usages[usages.length - 1]));
+    if (!data) {
+      throw new InvalidModelOutputError();
     }
-  }
+    return data;
+  };
 
-  const ai = getGenAiClient();
-  const userPrompt = `${PROMPTS.generateOverview}\n\n${docContent}`;
+  const runGemini = async (model: string): Promise<DocumentOverview> => {
+    const ai = getGenAiClient();
+    const userPrompt = `${PROMPTS.generateOverview}\n\n${docContent}`;
 
-  for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
-    try {
+    for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
       const startedAt = Date.now();
-      const { config } = buildModelConfig(env.LLM_MODEL_FAST, {
+      const { config } = buildModelConfig(model, {
         responseMimeType: "application/json",
         thinkingBudget: 0,
         abortSignal: AbortSignal.timeout(OVERVIEW_TIMEOUT_MS),
       });
       const response = await withIngestionLlmSlot(() =>
-        withProviderRetry(() =>
-          ai.models.generateContent({
-            model: env.LLM_MODEL_FAST,
-            contents: userPrompt,
-            config,
-          }),
-        ),
+        withProviderRetry(() => ai.models.generateContent({ model, contents: userPrompt, config })),
       );
-      logLlmUsage("overview", env.LLM_MODEL_FAST, Date.now() - startedAt, response.usageMetadata);
+      logLlmUsage("overview", model, Date.now() - startedAt, response.usageMetadata);
 
       const raw = response.text?.trim();
       if (!raw) {
         continue;
       }
-      const parsedJson: unknown = JSON.parse(raw);
-      const validated = overviewSchema.safeParse(parsedJson);
-      if (validated.success) {
-        return validated.data;
+      try {
+        const validated = overviewSchema.safeParse(JSON.parse(raw) as unknown);
+        if (validated.success) {
+          return validated.data;
+        }
+      } catch {
+        // Retry JSON generation once; then the fallback provider gets a turn.
       }
-    } catch {
-      // Retry JSON generation once; otherwise degrade gracefully to null overview.
     }
-  }
+    throw new InvalidModelOutputError();
+  };
 
-  return null;
+  try {
+    return await withTextFallback("overview", primary, {
+      primaryModel: env.LLM_MODEL_FAST,
+      fallbackModel: env.LLM_FALLBACK_MODEL_FAST,
+      run: { gemini: runGemini, openai: runOpenAi },
+    });
+  } catch {
+    // Never crash ingestion over an overview.
+    return null;
+  }
 }
 
 function createCombinedAbortSignal(timeoutMs: number, externalSignal?: AbortSignal): {
@@ -307,65 +308,66 @@ export async function rewriteQuery(
   question: string,
   externalSignal?: AbortSignal,
 ): Promise<string> {
-  const isOpenAi = env.LLM_PROVIDER_REWRITE === "openai";
-  const hasKey = isOpenAi ? Boolean(env.OPENAI_API_KEY) : Boolean(env.GEMINI_API_KEY);
-  if (history.length === 0 || !hasKey || externalSignal?.aborted) {
+  const primary = env.LLM_PROVIDER_REWRITE;
+  if (history.length === 0 || !isProviderConfigured(primary) || externalSignal?.aborted) {
     return question;
   }
 
-  const combined = createCombinedAbortSignal(REWRITE_TIMEOUT_MS, externalSignal);
-  try {
-    const historyLines = history
-      .slice(-4)
-      .map((turn) => `${turn.role}: ${turn.content}`)
-      .join("\n");
-    const basePrompt = `Conversation:\n${historyLines}\n\nFollow-up question: ${question}`;
-    const startedAt = Date.now();
+  const historyLines = history
+    .slice(-4)
+    .map((turn) => `${turn.role}: ${turn.content}`)
+    .join("\n");
+  const basePrompt = `Conversation:\n${historyLines}\n\nFollow-up question: ${question}`;
 
-    if (isOpenAi) {
-      const result = await chatText(
-        env.LLM_MODEL_REWRITE,
-        PROMPTS.rewriteQuery,
-        basePrompt,
-        {
-          timeoutMs: REWRITE_TIMEOUT_MS,
-          abortSignal: combined.signal,
-          runCall: (fn) => withProviderRetry(fn),
-        },
-      );
-      logLlmUsage(
-        "rewriteQuery",
-        env.LLM_MODEL_REWRITE,
-        Date.now() - startedAt,
-        fromOpenAiUsage(result.usage),
-      );
+  // A fresh timeout per provider: the primary's 30 s must not leave the fallback pre-aborted.
+  const runOpenAi = async (model: string): Promise<string> => {
+    const combined = createCombinedAbortSignal(REWRITE_TIMEOUT_MS, externalSignal);
+    try {
+      const startedAt = Date.now();
+      const result = await chatText(model, PROMPTS.rewriteQuery, basePrompt, {
+        timeoutMs: REWRITE_TIMEOUT_MS,
+        abortSignal: combined.signal,
+        runCall: (fn) => withProviderRetry(fn),
+      });
+      logLlmUsage("rewriteQuery", model, Date.now() - startedAt, fromOpenAiUsage(result.usage));
       const rewritten = cleanRewriteOutput(result.text);
       return rewritten.length > 0 ? rewritten : question;
+    } finally {
+      combined.cleanup();
     }
+  };
 
-    const ai = getGenAiClient();
-    const { isGemma, config } = buildModelConfig(env.LLM_MODEL_REWRITE, {
-      systemInstruction: PROMPTS.rewriteQuery,
-      thinkingBudget: 0,
-      abortSignal: combined.signal,
+  const runGemini = async (model: string): Promise<string> => {
+    const combined = createCombinedAbortSignal(REWRITE_TIMEOUT_MS, externalSignal);
+    try {
+      const startedAt = Date.now();
+      const ai = getGenAiClient();
+      const { isGemma, config } = buildModelConfig(model, {
+        systemInstruction: PROMPTS.rewriteQuery,
+        thinkingBudget: 0,
+        abortSignal: combined.signal,
+      });
+      const contents = isGemma ? `${PROMPTS.rewriteQuery}\n\n${basePrompt}` : basePrompt;
+      const response = await withProviderRetry(() =>
+        ai.models.generateContent({ model, contents, config }),
+      );
+      logLlmUsage("rewriteQuery", model, Date.now() - startedAt, response.usageMetadata);
+      const rewritten = cleanRewriteOutput(response.text ?? "");
+      return rewritten.length > 0 ? rewritten : question;
+    } finally {
+      combined.cleanup();
+    }
+  };
+
+  try {
+    return await withTextFallback("rewriteQuery", primary, {
+      primaryModel: env.LLM_MODEL_REWRITE,
+      fallbackModel: env.LLM_FALLBACK_MODEL_REWRITE,
+      run: { gemini: runGemini, openai: runOpenAi },
+      ...(externalSignal ? { signal: externalSignal } : {}),
     });
-    const contents = isGemma ? `${PROMPTS.rewriteQuery}\n\n${basePrompt}` : basePrompt;
-
-    const response = await withProviderRetry(() =>
-      ai.models.generateContent({
-        model: env.LLM_MODEL_REWRITE,
-        contents,
-        config,
-      }),
-    );
-    logLlmUsage("rewriteQuery", env.LLM_MODEL_REWRITE, Date.now() - startedAt, response.usageMetadata);
-
-    const rewritten = cleanRewriteOutput(response.text ?? "");
-    return rewritten.length > 0 ? rewritten : question;
   } catch {
     return question;
-  } finally {
-    combined.cleanup();
   }
 }
 
@@ -413,10 +415,10 @@ export async function summarizeVersionChanges(
   const safeJson = JSON.stringify(payload).replace(/<\/changes>/gi, "<\\/changes>");
   const changesDoc = `<changes>\n${safeJson}\n</changes>`;
 
-  if (env.LLM_PROVIDER_REWRITE === "openai") {
+  const runOpenAi = async (model: string): Promise<SummarizedChangeTitle[]> => {
     const startedAt = Date.now();
     const { data, usages } = await chatJson(
-      env.LLM_MODEL_REWRITE,
+      model,
       `${PROMPTS.summarizeVersionChanges}\n\nJSON object mode is active: return {"items": [...]} where "items" holds the JSON array.`,
       changesDoc,
       changeTitlesResponseSchema,
@@ -427,55 +429,61 @@ export async function summarizeVersionChanges(
     );
     logLlmUsage(
       "summarizeVersionChanges",
-      env.LLM_MODEL_REWRITE,
+      model,
       Date.now() - startedAt,
       fromOpenAiUsage(usages[usages.length - 1]),
     );
-    return data ?? [];
-  }
-
-  const ai = getGenAiClient();
-  const prompt = `${PROMPTS.summarizeVersionChanges}\n\n${changesDoc}`;
-
-  for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
-    const startedAt = Date.now();
-    const { config } = buildModelConfig(env.LLM_MODEL_REWRITE, {
-      responseMimeType: "application/json",
-      thinkingBudget: 0,
-      abortSignal: AbortSignal.timeout(OVERVIEW_TIMEOUT_MS),
-    });
-    const response = await withIngestionLlmSlot(() =>
-      withProviderRetry(() =>
-        ai.models.generateContent({
-          model: env.LLM_MODEL_REWRITE,
-          contents: prompt,
-          config,
-        }),
-      ),
-    );
-    logLlmUsage(
-      "summarizeVersionChanges",
-      env.LLM_MODEL_REWRITE,
-      Date.now() - startedAt,
-      response.usageMetadata,
-    );
-
-    const raw = response.text?.trim();
-    if (!raw) {
-      continue;
+    if (!data) {
+      throw new InvalidModelOutputError();
     }
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      const validated = changeTitlesArraySchema.safeParse(parsed);
-      if (validated.success) {
-        return validated.data;
+    return data;
+  };
+
+  const runGemini = async (model: string): Promise<SummarizedChangeTitle[]> => {
+    const ai = getGenAiClient();
+    const prompt = `${PROMPTS.summarizeVersionChanges}\n\n${changesDoc}`;
+
+    for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
+      const startedAt = Date.now();
+      const { config } = buildModelConfig(model, {
+        responseMimeType: "application/json",
+        thinkingBudget: 0,
+        abortSignal: AbortSignal.timeout(OVERVIEW_TIMEOUT_MS),
+      });
+      const response = await withIngestionLlmSlot(() =>
+        withProviderRetry(() => ai.models.generateContent({ model, contents: prompt, config })),
+      );
+      logLlmUsage("summarizeVersionChanges", model, Date.now() - startedAt, response.usageMetadata);
+
+      const raw = response.text?.trim();
+      if (!raw) {
+        continue;
       }
-    } catch {
-      // Retry malformed JSON once; if still unparseable, fall back cleanly to deterministic titles.
+      try {
+        const validated = changeTitlesArraySchema.safeParse(JSON.parse(raw) as unknown);
+        if (validated.success) {
+          return validated.data;
+        }
+      } catch {
+        // Retry malformed JSON once; then the fallback provider gets a turn.
+      }
     }
-  }
+    throw new InvalidModelOutputError();
+  };
 
-  return [];
+  try {
+    return await withTextFallback("summarizeVersionChanges", env.LLM_PROVIDER_REWRITE, {
+      primaryModel: env.LLM_MODEL_REWRITE,
+      fallbackModel: env.LLM_FALLBACK_MODEL_REWRITE,
+      run: { gemini: runGemini, openai: runOpenAi },
+    });
+  } catch (err) {
+    if (err instanceof InvalidModelOutputError) {
+      // Unusable output on every provider: callers fall back to deterministic titles.
+      return [];
+    }
+    throw err;
+  }
 }
 
 const rawWatchOutCategorySchema = z.enum([
@@ -516,11 +524,13 @@ export async function extractWatchOuts(input: {
   const safeBody = escapeDocumentTags(input.body);
   const safeTitle = input.title.replace(/"/g, "'");
   const docPrompt = `<document title="${safeTitle}">\n${safeBody}\n</document>`;
+  const unavailable = () =>
+    new AppError(503, "AI_UNAVAILABLE", "Watch-outs are temporarily unavailable.");
 
-  if (env.LLM_PROVIDER_FAST === "openai") {
+  const runOpenAi = async (model: string): Promise<RawWatchOutCandidate[]> => {
     const startedAt = Date.now();
     const { data, usages } = await chatJson(
-      env.LLM_MODEL_FAST,
+      model,
       `${PROMPTS.extractWatchOuts}\n\nJSON object mode is active: return {"items": [...]} where "items" holds the watch-out JSON array (or {"items": []} if none).`,
       docPrompt,
       rawWatchOutsResponseSchema,
@@ -531,58 +541,53 @@ export async function extractWatchOuts(input: {
     );
     logLlmUsage(
       "extractWatchOuts",
-      env.LLM_MODEL_FAST,
+      model,
       Date.now() - startedAt,
       fromOpenAiUsage(usages[usages.length - 1]),
     );
     if (data) {
       return data;
     }
-    throw new AppError(503, "AI_UNAVAILABLE", "Watch-outs are temporarily unavailable.");
-  }
+    throw unavailable();
+  };
 
-  const ai = getGenAiClient();
-  const prompt = `${PROMPTS.extractWatchOuts}\n\n${docPrompt}`;
+  const runGemini = async (model: string): Promise<RawWatchOutCandidate[]> => {
+    const ai = getGenAiClient();
+    const prompt = `${PROMPTS.extractWatchOuts}\n\n${docPrompt}`;
 
-  for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
-    const startedAt = Date.now();
-    const { config } = buildModelConfig(env.LLM_MODEL_FAST, {
-      responseMimeType: "application/json",
-      thinkingBudget: env.LLM_THINKING_WATCHOUTS,
-      abortSignal: AbortSignal.timeout(WATCHOUTS_TIMEOUT_MS),
-    });
-    const response = await withIngestionLlmSlot(() =>
-      withProviderRetry(() =>
-        ai.models.generateContent({
-          model: env.LLM_MODEL_FAST,
-          contents: prompt,
-          config,
-        }),
-      ),
-    );
-    logLlmUsage(
-      "extractWatchOuts",
-      env.LLM_MODEL_FAST,
-      Date.now() - startedAt,
-      response.usageMetadata,
-    );
+    for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
+      const startedAt = Date.now();
+      const { config } = buildModelConfig(model, {
+        responseMimeType: "application/json",
+        thinkingBudget: env.LLM_THINKING_WATCHOUTS,
+        abortSignal: AbortSignal.timeout(WATCHOUTS_TIMEOUT_MS),
+      });
+      const response = await withIngestionLlmSlot(() =>
+        withProviderRetry(() => ai.models.generateContent({ model, contents: prompt, config })),
+      );
+      logLlmUsage("extractWatchOuts", model, Date.now() - startedAt, response.usageMetadata);
 
-    const raw = response.text?.trim();
-    if (!raw) {
-      continue;
-    }
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      const validated = rawWatchOutsResponseSchema.safeParse(parsed);
-      if (validated.success) {
-        return validated.data;
+      const raw = response.text?.trim();
+      if (!raw) {
+        continue;
       }
-    } catch {
-      // Retry malformed JSON once before falling back to unavailable state.
+      try {
+        const validated = rawWatchOutsResponseSchema.safeParse(JSON.parse(raw) as unknown);
+        if (validated.success) {
+          return validated.data;
+        }
+      } catch {
+        // Retry malformed JSON once before falling back to unavailable state.
+      }
     }
-  }
+    throw unavailable();
+  };
 
-  throw new AppError(503, "AI_UNAVAILABLE", "Watch-outs are temporarily unavailable.");
+  return withTextFallback("extractWatchOuts", env.LLM_PROVIDER_FAST, {
+    primaryModel: env.LLM_MODEL_FAST,
+    fallbackModel: env.LLM_FALLBACK_MODEL_FAST,
+    run: { gemini: runGemini, openai: runOpenAi },
+  });
 }
 
 export async function streamAnswer(params: {
@@ -596,10 +601,10 @@ export async function streamAnswer(params: {
   let emittedAny = false;
   let fullText = "";
 
-  const runOpenAiStream = async () => {
+  const runOpenAiStream = async (model: string) => {
     const startedAt = Date.now();
     const result = await chatStream(
-      env.LLM_MODEL_ANSWER,
+      model,
       PROMPTS.answer,
       params.history,
       userMessageText,
@@ -611,15 +616,10 @@ export async function streamAnswer(params: {
       params.signal,
       ANSWER_TIMEOUT_MS,
     );
-    logLlmUsage(
-      "answer",
-      env.LLM_MODEL_ANSWER,
-      Date.now() - startedAt,
-      fromOpenAiUsage(result.usage),
-    );
+    logLlmUsage("answer", model, Date.now() - startedAt, fromOpenAiUsage(result.usage));
   };
 
-  const runGeminiStream = async () => {
+  const runGeminiStream = async (model: string) => {
     const ai = getGenAiClient();
     const contents = [
       ...params.history.slice(-4).map((turn) => ({
@@ -635,7 +635,7 @@ export async function streamAnswer(params: {
     let usageMeta: UsageMetaLike | undefined;
     const combined = createCombinedAbortSignal(ANSWER_TIMEOUT_MS, params.signal);
     try {
-      const { isGemma, config } = buildModelConfig(env.LLM_MODEL_ANSWER, {
+      const { isGemma, config } = buildModelConfig(model, {
         systemInstruction: PROMPTS.answer,
         thinkingBudget: env.LLM_THINKING_ANSWER,
         abortSignal: combined.signal,
@@ -652,7 +652,7 @@ export async function streamAnswer(params: {
         : contents;
 
       const stream = await ai.models.generateContentStream({
-        model: env.LLM_MODEL_ANSWER,
+        model,
         contents: streamContents,
         config,
       });
@@ -671,33 +671,44 @@ export async function streamAnswer(params: {
           params.onToken(text);
         }
       }
-      logLlmUsage("answer", env.LLM_MODEL_ANSWER, Date.now() - startedAt, usageMeta);
+      logLlmUsage("answer", model, Date.now() - startedAt, usageMeta);
     } finally {
       combined.cleanup();
     }
   };
 
-  const runStream = env.LLM_PROVIDER_ANSWER === "openai" ? runOpenAiStream : runGeminiStream;
-
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    try {
-      await runStream();
-      return fullText;
-    } catch (err) {
-      lastError = err;
-      if (
-        params.signal?.aborted ||
-        emittedAny ||
-        attempt === MAX_RETRIES ||
-        !isRetryableProviderError(err)
-      ) {
-        throw err;
+  // In-request retries stay per provider; the fallback provider only runs after they are spent.
+  const withRetries =
+    (runStream: (model: string) => Promise<void>) =>
+    async (model: string): Promise<string> => {
+      let lastError: unknown;
+      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+        try {
+          await runStream(model);
+          return fullText;
+        } catch (err) {
+          lastError = err;
+          if (
+            params.signal?.aborted ||
+            emittedAny ||
+            attempt === MAX_RETRIES ||
+            !isRetryableProviderError(err)
+          ) {
+            throw err;
+          }
+          const delayMs = 500 * 2 ** attempt + Math.floor(Math.random() * 150);
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
       }
-      const delayMs = 500 * 2 ** attempt + Math.floor(Math.random() * 150);
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-  }
+      throw lastError;
+    };
 
-  throw lastError;
+  return withTextFallback("answer", env.LLM_PROVIDER_ANSWER, {
+    primaryModel: env.LLM_MODEL_ANSWER,
+    fallbackModel: env.LLM_FALLBACK_MODEL_ANSWER,
+    run: { gemini: withRetries(runGeminiStream), openai: withRetries(runOpenAiStream) },
+    // Never stream two answers into one reply: after the first token the error path stays as it was.
+    canFallback: () => !emittedAny,
+    ...(params.signal ? { signal: params.signal } : {}),
+  });
 }

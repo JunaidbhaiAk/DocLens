@@ -273,7 +273,7 @@ export async function answerQuestionStream(
 
     const belowThreshold =
       retrieval.chunks.length === 0 ||
-      (retrieval.bestSimilarity < env.MIN_RELEVANCE && retrieval.keywordCount === 0);
+      (retrieval.bestSimilarity < retrieval.minRelevance && retrieval.keywordCount === 0);
 
     if (belowThreshold) {
       // An empty readyIds means "whole library", so count the ready documents instead.
@@ -303,6 +303,7 @@ export async function answerQuestionStream(
           status: "NOT_FOUND",
           isFollowUp: history.length > 0,
           rewriteMs,
+          retrievalMode: retrieval.retrievalMode,
           embedMs: retrieval.timing.embedMs,
           sqlMs: retrieval.timing.sqlMs,
           firstTokenMs: Date.now() - answerStart,
@@ -404,6 +405,7 @@ export async function answerQuestionStream(
         isFollowUp: history.length > 0,
         chunkCount: retrieval.chunks.length,
         rewriteMs,
+        retrievalMode: retrieval.retrievalMode,
         embedMs: retrieval.timing.embedMs,
         sqlMs: retrieval.timing.sqlMs,
         firstTokenMs: firstTokenMs ?? Date.now() - answerStart,

@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { env } from "../env.js";
-import { embedDocuments } from "../lib/embeddings.js";
+import { enqueueJob } from "../jobs/jobStore.js";
+import { embedDocuments, type DocumentEmbeddings } from "../lib/embeddings.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
+import { isProviderConfigured } from "../lib/providerHealth.js";
 import {
   computeBackoffDelayMs,
   isRetryableAsyncError,
@@ -78,7 +80,7 @@ function isForeignKeyViolation(err: unknown): boolean {
 async function insertChunksWithEmbeddings(
   version: { id: string; documentId: string; userId: string },
   chunks: ChunkOutput[],
-  vectors: number[][],
+  vectors: DocumentEmbeddings,
 ): Promise<void> {
   try {
     await prisma.$transaction(async (tx) => {
@@ -87,11 +89,16 @@ async function insertChunksWithEmbeddings(
       for (let i = 0; i < chunks.length; i += CHUNK_INSERT_BATCH) {
         const chunkBatch = chunks.slice(i, i + CHUNK_INSERT_BATCH);
         const rowsSql = chunkBatch.map((chunk, offset) => {
-          const vec = vectors[i + offset];
-          if (!vec) {
+          const vec = vectors.primary?.[i + offset];
+          const altVec = vectors.alt?.[i + offset];
+          // A side that failed (or whose provider is down) stays NULL; the backfill job fills it later.
+          if (!vec && !altVec) {
             throw new IngestionError("EMBEDDING_FAILED", "Embedding generation failed.");
           }
-          const vecStr = `[${vec.join(",")}]`;
+          const vecSql = vec ? Prisma.sql`${`[${vec.join(",")}]`}::vector` : Prisma.sql`NULL`;
+          const altSql = altVec
+            ? Prisma.sql`${`[${altVec.join(",")}]`}::vector`
+            : Prisma.sql`NULL`;
           return Prisma.sql`(
             ${randomUUID()}::uuid,
             ${version.documentId}::uuid,
@@ -105,12 +112,13 @@ async function insertChunksWithEmbeddings(
             ${chunk.pageStart},
             ${chunk.pageEnd},
             ${chunk.tokenCount},
-            ${vecStr}::vector
+            ${vecSql},
+            ${altSql}
           )`;
         });
 
         await tx.$executeRaw(
-          Prisma.sql`INSERT INTO "Chunk" ("id", "documentId", "versionId", "userId", "chunkIndex", "kind", "content", "embedText", "sectionPath", "pageStart", "pageEnd", "tokenCount", "embedding") VALUES ${Prisma.join(rowsSql)}`,
+          Prisma.sql`INSERT INTO "Chunk" ("id", "documentId", "versionId", "userId", "chunkIndex", "kind", "content", "embedText", "sectionPath", "pageStart", "pageEnd", "tokenCount", "embedding", "embeddingAlt") VALUES ${Prisma.join(rowsSql)}`,
         );
       }
     });
@@ -177,7 +185,7 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
       data: { stage: "embedding" },
     });
 
-    let vectors: number[][];
+    let vectors: DocumentEmbeddings;
     const embedStart = Date.now();
     try {
       vectors = await embedDocuments(chunks.map((c) => c.embedText));
@@ -301,6 +309,15 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
       }
     });
     const swapMs = Date.now() - swapStart;
+
+    // One provider was down during upload: the version is already usable (the other column
+    // searches fine), so finish READY and let a job fill the gap instead of failing the upload.
+    const missingSide =
+      (vectors.primary === null && isProviderConfigured("gemini")) ||
+      (vectors.alt === null && isProviderConfigured("openai"));
+    if (missingSide) {
+      await enqueueJob(version.userId, "EMBED_BACKFILL", versionId).catch(() => undefined);
+    }
 
     logger.info(
       {

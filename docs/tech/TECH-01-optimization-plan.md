@@ -367,3 +367,27 @@ covered by `web` typecheck only).
 Observation for the owner: NIM free-endpoint latency varied 1.7–52 s per call across the same day,
 so `WATCHOUTS_TIMEOUT_MS` (45 s) is occasionally hit. Retries now absorb it; raising the timeout is
 a separate decision.
+
+### TECH-03 results (2026-12-16, Gemini key suspended, NIM-only, docker compose, sample docs, `tech/provider-fallback`)
+
+Real situation: every Gemini call fails (401/403). Text already ran on NIM; embeddings now run on
+`nvidia/nemotron-3.5-embed-1b` (2048 dims) through the `embeddingAlt` column. PDF vision is
+unavailable, so scanned and table-like pages kept their text layer.
+
+| Metric | Result |
+|--------|--------|
+| Startup backfill of existing documents (no re-upload) | before: 148 chunks, 148 with `embeddingAlt` NULL (35 versions); after: 0 NULL, 35 `EMBED_BACKFILL` jobs `COMPLETED` |
+| Manual run on `tenancy-agreement.md` (new user) | upload → READY in 22.8 s (`embeddingMs` 1,078, alt only); lock-in question COMPLETE with 1 citation (1,952 ms total); follow-up "notice period" COMPLETE with 1 citation (rewrite 529 ms, 3,735 ms total); unanswerable (landlord's favourite colour) NOT_FOUND. All three logged `retrievalMode: "vector-alt"`; query embed 472–509 ms |
+| Full eval, final (`MIN_RELEVANCE_ALT=0.30`) | **23/23** answer and citation, **6/6** not-found (incl. Q23), **3/3** follow-ups (Q27–Q29, TTFT p50 1,918 ms), F1 3/3, F4 recall 11/11 (3/3 READY, 24 verified items), F2 false-alarm 0/23 |
+| Calls per model, final eval | 38 `nemotron-3-ultra`, 4 `nemotron-3-nano`; 0 Gemini text calls |
+
+Threshold tuning (full eval each time, NIM quota approved by the owner):
+
+| `MIN_RELEVANCE_ALT` | Result | Why |
+|---------------------|--------|-----|
+| 0.40 (spec start) | 20/23 answer, 6/6 not-found | Q3, Q16, Q17 answered NOT_FOUND: their best alt similarities were 0.377, 0.363, 0.331 (measured with a throw-away script against the eval documents) |
+| 0.30 (before the breaker fix) | 21/23 answer, 6/6 not-found | Q24 and Q25 ran `keyword-only`: one NIM 503 had marked the only healthy provider down for 60 s. See the `ai-log` entry; fixed by trying every provider when all are marked down |
+| 0.30 (after the fix) | **23/23**, 6/6 not-found | highest similarity among the unanswerable questions Q18–Q22 was 0.191, lowest among the first-turn answerable ones 0.331 (Q23, the injection probe, reaches 0.468 and is stopped by the answer rules, not the threshold) |
+
+Chosen default: `MIN_RELEVANCE_ALT=0.30` (margin 0.11 above the highest unanswerable, 0.03 below the
+lowest answerable; the Gemini value `MIN_RELEVANCE=0.35` is unchanged).

@@ -27,14 +27,52 @@ interface KeywordCandidateRow extends RetrievedChunk {
   rank: number;
 }
 
+export type RetrievalMode = "vector" | "vector-alt" | "keyword-only";
+
 export interface RetrievalResult {
   chunks: RetrievedChunk[];
   bestSimilarity: number;
   keywordCount: number;
+  /** Not-found threshold for the vector column that answered (Gemini and NIM scores differ). */
+  minRelevance: number;
+  retrievalMode: RetrievalMode;
   timing: {
     embedMs: number;
     sqlMs: number;
   };
+}
+
+type QueryEmbedding = NonNullable<Awaited<ReturnType<typeof embedQuery>>>;
+
+async function searchVectors(
+  userId: string,
+  embedded: QueryEmbedding,
+  scopeFilter: Prisma.Sql,
+): Promise<VectorCandidateRow[]> {
+  const vecStr = `[${embedded.vector.join(",")}]`;
+  // Fixed fragments, not user input: one per vector column.
+  const col = embedded.column === "embedding" ? Prisma.sql`c."embedding"` : Prisma.sql`c."embeddingAlt"`;
+  return prisma.$queryRaw<VectorCandidateRow[]>`
+    SELECT
+      c.id AS "chunkId",
+      c."documentId",
+      c."versionId",
+      d.title AS "documentTitle",
+      dv."versionNumber",
+      c.content,
+      c."sectionPath",
+      c."pageStart",
+      c."pageEnd",
+      (1 - (${col} <=> ${vecStr}::vector))::float AS similarity
+    FROM "Chunk" c
+    JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
+    JOIN "DocumentVersion" dv ON dv.id = c."versionId"
+    WHERE c."userId" = ${userId}::uuid
+      ${scopeFilter}
+      AND ${col} IS NOT NULL
+    ORDER BY ${col} <=> ${vecStr}::vector ASC
+    LIMIT ${CANDIDATE_LIMIT}
+  `;
 }
 
 export async function retrieveChunks(
@@ -43,9 +81,12 @@ export async function retrieveChunks(
   scopeDocumentIds: string[],
 ): Promise<RetrievalResult> {
   const embedStart = Date.now();
-  const queryVec = await embedQuery(query);
+  // null = every embedding provider is down: keyword-only search still answers literal matches.
+  const embedded = await embedQuery(query);
   const embedMs = Date.now() - embedStart;
-  const vecStr = `[${queryVec.join(",")}]`;
+  const retrievalMode: RetrievalMode =
+    embedded === null ? "keyword-only" : embedded.column === "embedding" ? "vector" : "vector-alt";
+  const minRelevance = embedded?.column === "embeddingAlt" ? env.MIN_RELEVANCE_ALT : env.MIN_RELEVANCE;
   const scopeFilter =
     scopeDocumentIds.length > 0
       ? Prisma.sql`AND c."documentId" = ANY(${scopeDocumentIds}::uuid[])`
@@ -53,26 +94,7 @@ export async function retrieveChunks(
 
   const sqlStart = Date.now();
   const [vectorRows, keywordRows] = await Promise.all([
-    prisma.$queryRaw<VectorCandidateRow[]>`
-      SELECT
-        c.id AS "chunkId",
-        c."documentId",
-        c."versionId",
-        d.title AS "documentTitle",
-        dv."versionNumber",
-        c.content,
-        c."sectionPath",
-        c."pageStart",
-        c."pageEnd",
-        (1 - (c.embedding <=> ${vecStr}::vector))::float AS similarity
-      FROM "Chunk" c
-      JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
-      JOIN "DocumentVersion" dv ON dv.id = c."versionId"
-      WHERE c."userId" = ${userId}::uuid
-        ${scopeFilter}
-      ORDER BY c.embedding <=> ${vecStr}::vector ASC
-      LIMIT ${CANDIDATE_LIMIT}
-    `,
+    embedded ? searchVectors(userId, embedded, scopeFilter) : Promise.resolve([]),
     prisma.$queryRaw<KeywordCandidateRow[]>`
       SELECT
         c.id AS "chunkId",
@@ -138,7 +160,14 @@ export async function retrieveChunks(
     selected.push(item.chunk);
   }
 
-  return { chunks: selected, bestSimilarity, keywordCount, timing: { embedMs, sqlMs } };
+  return {
+    chunks: selected,
+    bestSimilarity,
+    keywordCount,
+    minRelevance,
+    retrievalMode,
+    timing: { embedMs, sqlMs },
+  };
 }
 
 export async function getVersionChunksForDiff(userId: string, versionId: string) {

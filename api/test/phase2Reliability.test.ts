@@ -8,9 +8,10 @@ const {
   mockGenerateOverview,
   mockSummarizeVersionChanges,
 } = vi.hoisted(() => ({
-  mockEmbedDocuments: vi.fn(async (texts: string[]) =>
-    texts.map(() => [1, ...new Array<number>(1535).fill(0)]),
-  ),
+  mockEmbedDocuments: vi.fn(async (texts: string[]) => ({
+    primary: texts.map(() => [1, ...new Array<number>(1535).fill(0)]),
+    alt: texts.map(() => [1, ...new Array<number>(2047).fill(0)]),
+  })),
   mockExtractWatchOuts: vi.fn(async () => [
     {
       category: "DEADLINES",
@@ -30,7 +31,10 @@ const {
 
 vi.mock("../src/lib/embeddings.js", () => ({
   embedDocuments: mockEmbedDocuments,
-  embedQuery: vi.fn(async () => [1, ...new Array<number>(1535).fill(0)]),
+  embedQuery: vi.fn(async () => ({
+    column: "embedding" as const,
+    vector: [1, ...new Array<number>(1535).fill(0)],
+  })),
 }));
 
 vi.mock("../src/lib/llm.js", () => ({

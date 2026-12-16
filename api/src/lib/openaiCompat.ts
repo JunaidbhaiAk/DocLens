@@ -185,13 +185,13 @@ function buildRequestSignal(timeoutMs: number, external?: AbortSignal): {
   };
 }
 
-function getEndpointAndHeaders(): { url: string; headers: Record<string, string> } {
+function getEndpointAndHeaders(path = "chat/completions"): { url: string; headers: Record<string, string> } {
   if (!env.OPENAI_API_KEY) {
     throw new AppError(503, "AI_UNAVAILABLE", "OpenAI-compatible API key is not configured.");
   }
   const base = env.OPENAI_BASE_URL.replace(/\/+$/, "");
   return {
-    url: `${base}/chat/completions`,
+    url: `${base}/${path}`,
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${env.OPENAI_API_KEY}`,
@@ -439,4 +439,52 @@ export async function chatStream(
   } finally {
     cleanup();
   }
+}
+
+export type EmbedInputType = "query" | "passage";
+
+/** POST /embeddings (NIM accepts input_type; truncate END keeps an over-long chunk from failing the call). */
+export async function embedTexts(
+  model: string,
+  texts: string[],
+  inputType: EmbedInputType,
+  opts: { dim: number; timeoutMs?: number; runCall?: OpenAiRequestOpts["runCall"] },
+): Promise<number[][]> {
+  const exec = async () => {
+    const { url, headers } = getEndpointAndHeaders("embeddings");
+    const { signal, cleanup } = buildRequestSignal(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model,
+          input: texts,
+          input_type: inputType,
+          encoding_format: "float",
+          truncate: "END",
+        }),
+        signal,
+      });
+      if (!res.ok) {
+        const bodyText = await res.text().catch(() => "");
+        throw new OpenAiHttpError(res.status, bodyText, res.headers.get("retry-after"));
+      }
+      return (await res.json()) as { data?: Array<{ index?: number; embedding?: number[] }> };
+    } finally {
+      cleanup();
+    }
+  };
+
+  const payload = opts.runCall ? await opts.runCall(exec) : await exec();
+  const rows = [...(payload.data ?? [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+  if (rows.length !== texts.length) {
+    throw new AppError(503, "EMBEDDING_FAILED", "Embedding count mismatch from AI provider.");
+  }
+  return rows.map((row) => {
+    if (!row.embedding || row.embedding.length !== opts.dim) {
+      throw new AppError(503, "EMBEDDING_FAILED", "Unexpected embedding dimension.");
+    }
+    return row.embedding;
+  });
 }

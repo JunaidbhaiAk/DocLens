@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { beforeEach } from "vitest";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -39,3 +40,8 @@ process.env.UPLOAD_DIR = join(tmpdir(), "doclens-test-uploads");
 if (process.env.TEST_DATABASE_URL) {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 }
+
+// The provider breaker is module state; a test that trips it must not poison the next one.
+beforeEach(async () => {
+  (await import("../src/lib/providerHealth.js")).resetProviderHealth();
+});

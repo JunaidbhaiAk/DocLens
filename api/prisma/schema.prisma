@@ -35,6 +35,7 @@ enum MessageStatus {
 enum JobType {
   WATCH_OUTS
   CHANGE_SUMMARY
+  EMBED_BACKFILL
 }
 
 enum JobStatus {
@@ -157,7 +158,8 @@ model Chunk {
   pageStart   Int?
   pageEnd     Int?
   tokenCount  Int
-  embedding   Unsupported("vector(1536)")
+  embedding   Unsupported("vector(1536)")?
+  embeddingAlt Unsupported("vector(2048)")?
   createdAt   DateTime                     @default(now())
   document    Document                     @relation(fields: [documentId], references: [id], onDelete: Cascade)
   version     DocumentVersion              @relation(fields: [versionId], references: [id], onDelete: Cascade)

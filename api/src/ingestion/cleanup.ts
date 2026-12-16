@@ -1,8 +1,11 @@
 import { readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { Prisma } from "@prisma/client";
 import { env } from "../env.js";
+import { enqueueJob } from "../jobs/jobStore.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
+import { isProviderConfigured } from "../lib/providerHealth.js";
 
 const HOURLY_INTERVAL_MS = 60 * 60 * 1000;
 let cleanupTimer: ReturnType<typeof setInterval> | null = null;
@@ -61,6 +64,34 @@ export async function recoverInterruptedVersions(): Promise<void> {
   }
   if (interruptedJobs.length > 0) {
     logger.info({ count: interruptedJobs.length }, "Recovered interrupted background jobs");
+  }
+}
+
+/** Queue a backfill for every live version that has chunks missing a vector the provider could supply. */
+export async function enqueueEmbedBackfills(): Promise<void> {
+  const missing: Prisma.Sql[] = [];
+  if (isProviderConfigured("gemini")) {
+    missing.push(Prisma.sql`c."embedding" IS NULL`);
+  }
+  if (isProviderConfigured("openai")) {
+    missing.push(Prisma.sql`c."embeddingAlt" IS NULL`);
+  }
+  if (missing.length === 0) {
+    return;
+  }
+
+  const versions = await prisma.$queryRaw<Array<{ versionId: string; userId: string }>>`
+    SELECT DISTINCT c."versionId", c."userId"
+    FROM "Chunk" c
+    JOIN "Document" d ON d."currentVersionId" = c."versionId"
+    JOIN "DocumentVersion" dv ON dv.id = c."versionId" AND dv.status = 'READY'
+    WHERE (${Prisma.join(missing, " OR ")})
+  `;
+  for (const row of versions) {
+    await enqueueJob(row.userId, "EMBED_BACKFILL", row.versionId);
+  }
+  if (versions.length > 0) {
+    logger.info({ count: versions.length }, "Queued embedding backfill jobs");
   }
 }
 
@@ -123,6 +154,7 @@ export async function cleanupExpiredSessions(): Promise<void> {
 
 export async function runStartupCleanup(): Promise<void> {
   await recoverInterruptedVersions();
+  await enqueueEmbedBackfills();
   await sweepOrphanFiles();
   await cleanupExpiredSessions();
 }
@@ -133,6 +165,8 @@ export function startHourlyCleanup(): void {
   }
   cleanupTimer = setInterval(() => {
     void sweepOrphanFiles().catch(() => undefined);
+    // Heals gaps left by a provider outage without waiting for a restart.
+    void enqueueEmbedBackfills().catch(() => undefined);
     void cleanupExpiredSessions().catch(() => undefined);
   }, HOURLY_INTERVAL_MS);
   cleanupTimer.unref();
