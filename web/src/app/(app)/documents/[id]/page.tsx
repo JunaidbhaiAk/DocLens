@@ -40,7 +40,12 @@ import {
   useWorkspace,
 } from "@/components/workspace/WorkspaceProvider";
 import { ApiError, apiGet, apiPost, apiUpload } from "@/lib/api";
-import { formatDisplayName, formatFileExtension, formatRelativeDate } from "@/lib/format";
+import {
+  formatDisplayName,
+  formatFileExtension,
+  formatRelativeDate,
+  pageReadNotices,
+} from "@/lib/format";
 import type {
   CitationDto,
   ConversationDto,
@@ -447,6 +452,10 @@ export default function DocumentDetailPage() {
           </button>
         </div>
       ) : null}
+
+      {pageReadNotices(currentVersion ?? {}).map((notice) => (
+        <ErrorBanner key={notice} variant="warning" message={notice} />
+      ))}
 
       {failedWhileLive && currentVersion && latestVersion ? (
         <ErrorBanner

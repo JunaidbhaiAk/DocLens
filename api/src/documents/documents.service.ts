@@ -20,6 +20,7 @@ import {
 import {
   type DocumentListDto,
   documentSelect,
+  readNoticesFromParseStats,
   toDocumentListDto,
   toDocumentListDtos,
 } from "./documentDtos.js";
@@ -317,6 +318,7 @@ export async function getDocumentDetail(userId: string, documentId: string) {
       sizeBytes: v.sizeBytes,
       pageCount: v.pageCount,
       parseStats: v.parseStats,
+      ...readNoticesFromParseStats(v.parseStats),
       overview: v.overview,
       watchOuts: parseStoredWatchOuts(v.watchOuts),
       errorCode: v.errorCode,

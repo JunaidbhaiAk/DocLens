@@ -24,6 +24,9 @@ import { parseStoredWatchOuts } from "./watchOuts.js";
 import { generateDocumentWatchOuts } from "./watchOutsGenerate.js";
 
 const CHUNK_INSERT_BATCH = 100;
+// VISION_UNAVAILABLE: scanned pages failed on both providers; the parser raises it before the
+// last attempt (a later one often succeeds) and on the last one only when nothing else was read.
+const RETRYABLE_INGESTION_CODES = new Set(["EMBEDDING_FAILED", "AI_UNAVAILABLE", "VISION_UNAVAILABLE"]);
 
 class AbortedDeletionError extends Error {
   constructor() {
@@ -56,9 +59,13 @@ async function ensureVersionAlive(versionId: string) {
   return version;
 }
 
-async function parseByMimeType(filePath: string, mimeType: string): Promise<ParsedDocument> {
+async function parseByMimeType(
+  filePath: string,
+  mimeType: string,
+  finalAttempt: boolean,
+): Promise<ParsedDocument> {
   if (mimeType === "application/pdf") {
-    return parsePdf(filePath);
+    return parsePdf(filePath, { finalAttempt });
   }
   if (mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
     return parseDocx(filePath);
@@ -157,6 +164,7 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
     const parsed = await parseByMimeType(
       resolveStoragePath(version.storageKey),
       version.mimeType,
+      attempts >= MAX_BACKGROUND_ATTEMPTS,
     );
     const parsingMs = Date.now() - parseStart;
     const visionMs = parsed.parseStats.visionDurationMs ?? 0;
@@ -325,6 +333,8 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
         documentId,
         pageCount: parsed.pageCount,
         chunkCount: chunks.length,
+        unreadPageCount: parsed.parseStats.unreadPages?.length ?? 0,
+        skippedVisionPageCount: parsed.parseStats.skippedVisionPages?.length ?? 0,
         parsingMs,
         visionMs,
         embeddingMs,
@@ -347,7 +357,7 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
     const dailyQuota = isTerminalQuotaError(err);
     const retryable =
       err instanceof IngestionError
-        ? err.code === "EMBEDDING_FAILED" || err.code === "AI_UNAVAILABLE"
+        ? RETRYABLE_INGESTION_CODES.has(err.code)
         : isRetryableAsyncError(err);
 
     if (!dailyQuota && attempts < MAX_BACKGROUND_ATTEMPTS && retryable) {

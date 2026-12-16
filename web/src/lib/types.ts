@@ -155,6 +155,11 @@ export interface DocumentVersionDetailDto extends VersionSummaryDto {
   citedMessageCount: number;
   overview: DocumentOverviewDto | null;
   watchOuts: DocumentWatchOutsDto | null;
+  /** Scanned or image pages over the per-document vision limit (never read). */
+  skippedVisionPages: number[];
+  /** Pages the AI service could not read right now. */
+  unreadPages: number[];
+  visionPageLimit: number;
 }
 
 export interface FolderBreadcrumbDto {
