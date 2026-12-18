@@ -2,10 +2,11 @@
 
 Status:
 - Phase 0 is done (`c69ccf7`).
-- Phase 1 is built (PR #22, `2f1081a`), but its **close-out is still open** (§5, Phase 1).
-- Phase 2 waits on that close-out.
+- Phase 1 is done (PR #22, `2f1081a`; close-out `C2`/`C4`–`C6` done on NIM config, `C1`/`C3` Gemini re-run deferred until Gemini is production config again).
+- Phase 2 is done (PRs `#24`–`#25`, `runAfter` retry + background `Job` queue).
+- Phase 3 is built (`tech/phase3-ops-hygiene`; Docker image size & runtime smoke check pending Docker daemon).
 
-Last updated: 2026-12-15. Audience: the coding agents who build it, and the product owner who
+Last updated: 2026-12-18. Audience: the coding agents who build it, and the product owner who
 approves each phase.
 
 **How to use this doc.** The product owner says "start phase N". The agent then:
@@ -58,11 +59,11 @@ section.
 | F-06 | PDF not cacheable | Done | 1 ✅ |
 | F-07 | Document page polled twice | Done: about 60 → 20 requests/min | 1 ✅ |
 | F-14 | No LLM concurrency cap | Done | 1 ✅ |
-| **F-16** | **Follow-up query rewrite blocks retrieval** | **Not done.** No follow-up time-to-first-token number exists after Phase 1. | **1 close-out** |
-| F-17 | Watch-outs extraction is now the critical path of ingestion | 9,855 ms, measured before the thinking `0` tuning | 1 close-out (re-measure only) |
-| F-12 | Transient Gemini failure leads to permanent `FAILED` | Reliability. A Gemini 429 daily-quota cap was hit during the Phase 1 eval, so this happens in practice. | **2** |
-| F-13 | On-demand watch-outs and change-summary retry run inside the HTTP request | About 10 s request, up to 45 s × retries | **2** |
-| F-15 | Web image ships the full `node_modules`; migrations run on every API start | Ops | **3** |
+| **F-16** | **Follow-up query rewrite blocks retrieval** | Done on NIM config (p50 1,702 ms < 2 s target); Gemini re-check deferred | **1 close-out** |
+| F-17 | Watch-outs extraction is now the critical path of ingestion | Measured on NIM (961–25,921 ms); Gemini re-measure deferred | 1 close-out |
+| F-12 | Transient Gemini failure leads to permanent `FAILED` | Done (`runAfter` backoff + terminal quota split) | **2 ✅** |
+| F-13 | On-demand watch-outs and change-summary retry run inside the HTTP request | Done (async `Job` queue returning `202`) | **2 ✅** |
+| F-15 | Web image ships the full `node_modules`; migrations run on every API start | Done (`output: "standalone"`, `migrate` compose service, `/api/health`, `connection_limit=10`; Docker image rebuild pending daemon) | **3 ✅** |
 | F-10 | Status by polling instead of push | 20 requests/min per tab × about 15 ms each | 4 (backlog) |
 | F-09 | "Outdated answers" computed on every read | Tree p95 20 ms (heavy path not measured yet, check B) | 4 (backlog) |
 | F-08 | Tree payload carries overview and watch-outs JSON | 35.2 KB | 4 (backlog) |
@@ -220,31 +221,29 @@ merge.
 
 ---
 
-### Phase 3: Ops hygiene (about half a day, no migrations)
+### Phase 3: Ops hygiene (about half a day, no migrations — BUILT on `tech/phase3-ops-hygiene`)
 
 > Gate note (checked on `tech/phase2-reliability`, 2026-12-15):
 > - `doclens-web:latest` image currently weighs **1.3GB** (`web/Dockerfile` copies all `deps` `node_modules` and runs `npm run start` without `output: "standalone"`).
 > - `api/Dockerfile` (`CMD`) runs `npx prisma migrate deploy && node dist/server.js` on every container start instead of a one-shot `migrate` service, `docker-compose.yml` lacks a `healthcheck` on `api` (`web` uses plain `depends_on: [api]`), and `DATABASE_URL` omits `connection_limit`.
 > - Ready for Phase 3 (`3.1–3.4`) when approved (`"start phase 3"`).
 
-- **3.1 Web image (F-15).** Set `output: "standalone"` in `next.config.ts`. The runtime stage
-  copies only `.next/standalone`, `.next/static` and `public`, and runs `node server.js`. Check
-  that the `/api` rewrite still reaches `api:4000` in Docker, because rewrites are fixed at build
-  time. Record the image size before and after.
-- **3.2 Migrations.** Run `prisma migrate deploy` as a one-shot compose service (`migrate`, which
-  `api` depends on with `service_completed_successfully`), not on every API container start.
-- **3.3 Health.** Add a compose healthcheck for `api` on `/api/health`, and make `web` depend on
-  `api: service_healthy`.
-- **3.4 Prisma pool.** Set `connection_limit` explicitly in `DATABASE_URL` (in compose and
-  `.env.example`), with a comment on how to size it.
-
-**When Phase 3 is done:** write the Phase 4 gate note and stop.
+- **3.1 Web image (F-15).** Done: `output: "standalone"` in `web/next.config.ts`; `web/Dockerfile` runtime copies `public`, `.next/standalone`, and `.next/static`, sets `PORT=3000` + `HOSTNAME=0.0.0.0`, and runs `node server.js`.
+- **3.2 Migrations.** Done: added one-shot `migrate` service (`npx prisma migrate deploy`, `restart: "no"`, `depends_on: db: service_healthy`) in `docker-compose.yml`; `api` depends on `migrate: service_completed_successfully`; `api/Dockerfile` `CMD` is now `node dist/server.js`.
+- **3.3 Health.** Done: added `api` healthcheck on `http://127.0.0.1:4000/api/health` (via Node `fetch`) and changed `web` to `depends_on: api: service_healthy`.
+- **3.4 Prisma pool.** Done: set `?connection_limit=10` on `DATABASE_URL` in `docker-compose.yml` and `.env.example` (`?connection_limit=2` on `migrate`), with sizing comments.
 
 ---
 
 ### Phase 4: Backlog (each item needs its own gate GO)
 
-> Gate note: *(agent fills in one gate per item; likely BACKLOG at the current scale)*
+> Gate note (checked after Phase 3, 2026-12-18):
+> - **4.1 Push status (`F-10`):** ~20 req/min × ~15 ms while processing (`TECH-01` §8); current polling overhead is negligible. **BACKLOG** unless tab count or stage-progress UX triggers it.
+> - **4.2 Precompute outdated answers (`F-09`):** Tree p95 with 10 outdated cited chats is `20 ms` (< `50 ms` threshold in C6). **BACKLOG**.
+> - **4.3 Slim tree payload (`F-08`):** Tree payload is `35.2 KB` (< `150 KB` threshold). **BACKLOG**.
+> - **4.4 Reuse embeddings (`F-11`):** Embedding stage is ~`1.4–1.5 s` for 10p v2 (capped at `MAX_CHUNKS_PER_DOC=100`). **BACKLOG**.
+> - **4.5 Query embedding cache:** Query embed is ~`420–509 ms` vs ~`1.2–2.0 s` TTFT. **BACKLOG**.
+> - **4.6 Faster watch-outs (`F-17`):** Watch-outs runs `1.3–25.9 s` across NIM calls (`TECH-01` §8). Keep **BACKLOG** unless ingestion time becomes user-blocking (option 2 needs product-owner sign-off).
 
 **4.1 Push status instead of polling (F-10)**
 - An in-process `EventEmitter` in `api/src/lib/events.ts`. The worker emits
@@ -488,3 +487,12 @@ Nine content-fidelity fixes (F2 heading lines in chunks, F1 Word images, F3 PDF 
 | Library-wide chat (no scope) with one small document (`pdf-invoice.pdf`) | "what is this document about?" `COMPLETE` with 2 citations (invoice INV-20931 from Northwind Supplies); "What is the annual leave policy?" `NOT_FOUND` |
 | `pdf-12scanned.pdf` (12 blank-text scan pages) | READY, `visionPages` 1-10, `skippedVisionPages: [11, 12]`, `unreadPages: []`, `visionPageLimit: 10` in the document detail DTO. Rendered the web app with headless Chrome (own test user, light and dark): the warning banner "Pages 11–12 look scanned or image-heavy and weren't read (limit of 10 per document)." shows under the title in both themes |
 | Full eval (`eval/run-eval.ts`), normal config (NIM text primary, Gemini fallback, Gemini embeddings/vision), after the SSE heartbeat and text-fallback fixes | **23/23** answer and citation, **6/6** not-found incl. Q23, 3/3 follow-ups (TTFT p50 1,918 ms), F1 3/3 with exactly 3 changes, F4 recall 11/11 (24 verified items), F2 false alarm 1/23 (Q26, same as before). Matches TECH-05. Eval chats ran with `scopeMode: "whole"` (the eval library fits `SMALL_SCOPE_MAX_TOKENS`), so F4 **is** exercised, contrary to the earlier note. Earlier attempts: two runs died with `UND_ERR_BODY_TIMEOUT` (root cause: the Next rewrite proxy cut silent SSE streams after ~30 s, fixed by the heartbeat), one Gemini-primary run reached 27/29 and stopped on a Gemini daily quota while NIM was only marked down (fixed: text fallback is tried after a primary failure even when marked down). |
+
+### Phase 3 results (2026-12-18, `tech/phase3-ops-hygiene`)
+
+| Check | Result |
+|-------|--------|
+| `docker compose config --quiet` | Valid (`migrate` one-shot service, `api` healthcheck, `web` `service_healthy` dependency, `connection_limit=10`) |
+| `web` standalone build (`API_INTERNAL_URL=http://api:4000`) | Pass (`web/.next/standalone/server.js` generated; `routes-manifest.json` keeps `"destination": "http://api:4000/api/:path*"`) |
+| Typechecks & unit tests | `api` typecheck clean; `web` typecheck clean; 8/8 DB-free `api` unit test files (98/98 tests) passed; 26 DB integration test files skipped (Postgres `:5434` / Docker stopped) |
+| `doclens-web` Docker image size before → after & live `/api` rewrite smoke check | Pending (Docker Desktop daemon stopped in current environment; run `docker compose up -d --build` once Docker is started) |

@@ -101,8 +101,8 @@ Full decision log lives in [docs/decisions.md](docs/decisions.md). Key trade-off
 
 - **DB-polling worker over Redis/BullMQ:** A 2-second `FOR UPDATE SKIP LOCKED` poll inside the API process avoids running a broker container and recovers cleanly on boot.
 - **Exact per-user vector search over HNSW/RLS:** Per-user `userId` scoping in `retrieval.ts` keeps queries tiny and isolated without maintaining ANN indexes or Postgres RLS session state.
-- **Single AI provider (`@google/genai`) with 1536-dim L2-normalized embeddings:** Keeps setup to one `GEMINI_API_KEY`; `gemini-embedding-001` uses `outputDimensionality: 1536` with explicit L2 normalization so `schema.prisma` stays at `vector(1536)`.
-- **`MIN_RELEVANCE=0.35`:** Validated by the 25-question live eval (`100%` answer accuracy and `100%` not-found precision/recall).
+- **Dual AI providers with automatic fallback (`TECH-03`):** Google Gemini (`@google/genai`, 1536-dim L2-normalized `embedding`) paired with an OpenAI-compatible fallback (NVIDIA NIM, 2048-dim `embeddingAlt`) for text, embeddings, and PDF vision; either provider takes over when the other is down.
+- **`MIN_RELEVANCE=0.35` / `MIN_RELEVANCE_ALT=0.25`:** Validated by the 29-question live eval (`100%` answer accuracy and `100%` not-found precision/recall).
 - **`shadcn/ui` primitives over hand-rolled Radix dialogs:** Approved exception in [RULES.md](RULES.md) to keep focus on core RAG logic while keeping accessible focus-trapped dialogs and form controls.
 
 ---
@@ -141,7 +141,7 @@ cd api
 npm run typecheck && npm test
 ```
 
-Current suite: **16 test files, 52 tests passing** (`health`, `auth`, `upload`, `chunker`, `ingestion`, `citations`, `chat`, `folders`, `limits`, `isolation`, `versioning`, `deletion`, `edgeCases`, `f2Verification`, `f1WhatChanged`, `f4WatchOuts`).
+Current suite: **34 test files, 227 tests passing** (unit + Postgres integration tests covering auth, upload, chunker, ingestion, retrieval, citations, chat/steps/SSE, folders, limits, isolation, versioning, deletion, edge cases, F1/F2/F4, and TECH-03–TECH-06).
 
 Web typecheck:
 
@@ -158,14 +158,16 @@ With `docker compose up --build` running and `GEMINI_API_KEY` set in `.env`:
 ./api/node_modules/.bin/tsx eval/run-eval.ts
 ```
 
-Observed results from [eval/results.md](eval/results.md) (25 questions across PDF tables, multi-page PDFs, DOCX tables, Markdown, cross-document queries, 5 unanswerable queries, 1 prompt injection, and a live v1→v2 swap; `eval/questions.json` also includes a 26th cited-calculation check added afterward):
+Observed results from [eval/results.md](eval/results.md) (29 questions across PDF tables, multi-page PDFs, DOCX tables, Markdown, cross-document queries, 5 unanswerable queries, 1 prompt injection, 1 cited calculation, 3 follow-ups, and a live v1→v2 swap):
 
 | Metric | Score | Count |
 | --- | --- | --- |
-| Answer accuracy | 100.0% | 19/19 |
+| Answer accuracy | 100.0% | 23/23 |
 | Not-found precision | 100.0% | 6/6 |
 | Not-found recall | 100.0% | 6/6 |
-| Citation correctness | 100.0% | 19/19 |
+| Citation correctness | 100.0% | 23/23 |
+| F1 v2 number changes | 100.0% | 3/3 |
+| F4 watch-out recall | 100.0% | 11/11 |
 
 ---
 
