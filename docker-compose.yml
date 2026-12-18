@@ -15,16 +15,30 @@ services:
       timeout: 5s
       retries: 10
 
-  api:
+  migrate:
     build:
       context: ./api
     depends_on:
       db:
         condition: service_healthy
     environment:
+      DATABASE_URL: postgresql://doclens:doclens@db:5432/doclens?connection_limit=2
+    command: ["npx", "prisma", "migrate", "deploy"]
+    restart: "no"
+
+  api:
+    build:
+      context: ./api
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
       NODE_ENV: production
       API_PORT: 4000
-      DATABASE_URL: postgresql://doclens:doclens@db:5432/doclens
+      # Size connection_limit per API process: 2 worker slots + HTTP concurrency + headroom (well under Postgres max_connections=100).
+      DATABASE_URL: postgresql://doclens:doclens@db:5432/doclens?connection_limit=10
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       UPLOAD_DIR: /app/uploads
@@ -65,6 +79,12 @@ services:
       - uploads:/app/uploads
     ports:
       - "4000:4000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   web:
     build:
@@ -72,7 +92,8 @@ services:
       args:
         API_INTERNAL_URL: http://api:4000
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     environment:
       NODE_ENV: production
     ports:
