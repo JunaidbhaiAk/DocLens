@@ -4,7 +4,7 @@ Status:
 - Phase 0 is done (`c69ccf7`).
 - Phase 1 is done (PR #22, `2f1081a`; close-out `C2`/`C4`–`C6` done on NIM config, `C1`/`C3` Gemini re-run deferred until Gemini is production config again).
 - Phase 2 is done (PRs `#24`–`#25`, `runAfter` retry + background `Job` queue).
-- Phase 3 is built (`tech/phase3-ops-hygiene`; Docker image size & runtime smoke check pending Docker daemon).
+- Phase 3 is done (`tech/phase3-ops-hygiene`: `doclens-web` 1.31GB → 382MB, one-shot `migrate`, `/api/health` check, `connection_limit=10`, 34/34 test files / 227/227 tests passing).
 
 Last updated: 2026-12-18. Audience: the coding agents who build it, and the product owner who
 approves each phase.
@@ -63,7 +63,7 @@ section.
 | F-17 | Watch-outs extraction is now the critical path of ingestion | Measured on NIM (961–25,921 ms); Gemini re-measure deferred | 1 close-out |
 | F-12 | Transient Gemini failure leads to permanent `FAILED` | Done (`runAfter` backoff + terminal quota split) | **2 ✅** |
 | F-13 | On-demand watch-outs and change-summary retry run inside the HTTP request | Done (async `Job` queue returning `202`) | **2 ✅** |
-| F-15 | Web image ships the full `node_modules`; migrations run on every API start | Done (`output: "standalone"`, `migrate` compose service, `/api/health`, `connection_limit=10`; Docker image rebuild pending daemon) | **3 ✅** |
+| F-15 | Web image ships the full `node_modules`; migrations run on every API start | Done (`output: "standalone"`, `doclens-web` `1.31GB → 382MB`, one-shot `migrate` service, `/api/health`, `connection_limit=10`) | **3 ✅** |
 | F-10 | Status by polling instead of push | 20 requests/min per tab × about 15 ms each | 4 (backlog) |
 | F-09 | "Outdated answers" computed on every read | Tree p95 20 ms (heavy path not measured yet, check B) | 4 (backlog) |
 | F-08 | Tree payload carries overview and watch-outs JSON | 35.2 KB | 4 (backlog) |
@@ -492,7 +492,8 @@ Nine content-fidelity fixes (F2 heading lines in chunks, F1 Word images, F3 PDF 
 
 | Check | Result |
 |-------|--------|
-| `docker compose config --quiet` | Valid (`migrate` one-shot service, `api` healthcheck, `web` `service_healthy` dependency, `connection_limit=10`) |
-| `web` standalone build (`API_INTERNAL_URL=http://api:4000`) | Pass (`web/.next/standalone/server.js` generated; `routes-manifest.json` keeps `"destination": "http://api:4000/api/:path*"`) |
-| Typechecks & unit tests | `api` typecheck clean; `web` typecheck clean; 8/8 DB-free `api` unit test files (98/98 tests) passed; 26 DB integration test files skipped (Postgres `:5434` / Docker stopped) |
-| `doclens-web` Docker image size before → after & live `/api` rewrite smoke check | Pending (Docker Desktop daemon stopped in current environment; run `docker compose up -d --build` once Docker is started) |
+| `docker compose up -d --build` & `migrate` | `doclens-db-1` healthy → `doclens-migrate-1` ran (`7 migrations found`, `No pending migrations to apply.`, `Exited (0)`) → `doclens-api-1` `Up (healthy)` → `doclens-web-1` `Ready in 158ms` |
+| `doclens-web:latest` image size | **1.31GB → 382MB** (-70.8%; `doclens-api` / `doclens-migrate`: `870MB`) |
+| Live `/api` rewrite & health smoke check | `http://localhost:4000/api/health` → `{"ok":true}`; `http://localhost:3000/api/health` (via Next standalone rewrite to `api:4000`) → `{"ok":true}`; `http://localhost:3000/login` → `200` |
+| `api` & `web` typecheck + full `api` test suite | `api` `npm run typecheck` clean; `web` `npm run typecheck` clean; `cd api && npm test` **34/34 files, 227/227 tests passed** |
+| Live black-box eval (`eval/run-eval.ts`) | Not re-run for Phase 3 (ops/Docker-only changes; no RAG, prompt, or API behavior changes since TECH-06 100% run) |
