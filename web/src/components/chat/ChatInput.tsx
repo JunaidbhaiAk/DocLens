@@ -1,20 +1,24 @@
 "use client";
 
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowUp, ListChecks, Square } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 
 interface ChatInputProps {
   streaming: boolean;
-  onSend: (question: string) => Promise<void> | void;
+  onSend: (question: string, findAll: boolean) => Promise<void> | void;
   onStop?: () => void;
   scopeSlot?: ReactNode;
 }
 
 export function ChatInput({ streaming, onSend, onStop, scopeSlot }: ChatInputProps) {
   const [question, setQuestion] = useState("");
+  // Applies to one question only: it switches off again after each send (F3).
+  const [findAll, setFindAll] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -28,7 +32,8 @@ export function ChatInput({ streaming, onSend, onStop, scopeSlot }: ChatInputPro
     const trimmed = question.trim();
     if (!trimmed || streaming) return;
     setQuestion("");
-    void onSend(trimmed);
+    setFindAll(false);
+    void onSend(trimmed, findAll);
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -65,7 +70,31 @@ export function ChatInput({ streaming, onSend, onStop, scopeSlot }: ChatInputPro
           className="min-h-[38px] w-full resize-none border-0 bg-transparent px-1.5 py-1 text-sm shadow-none focus-visible:border-transparent focus-visible:ring-0"
         />
         <div className="flex items-center justify-between gap-2 pt-0.5">
-          <div className="flex min-w-0 items-center gap-2">{scopeSlot}</div>
+          <div className="flex min-w-0 items-center gap-2">
+            {scopeSlot}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-pressed={findAll}
+                  disabled={streaming}
+                  onClick={() => setFindAll((on) => !on)}
+                  className={cn(
+                    "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] border px-2.5 font-sans text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                    findAll
+                      ? "border-brand bg-accent font-medium text-foreground"
+                      : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  <ListChecks className="size-3.5" aria-hidden="true" />
+                  Find all
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="max-w-[260px]">
+                Read every passage in this chat&apos;s documents instead of the best matches. Slower.
+              </TooltipContent>
+            </Tooltip>
+          </div>
           {streaming ? (
             <Button
               type="button"

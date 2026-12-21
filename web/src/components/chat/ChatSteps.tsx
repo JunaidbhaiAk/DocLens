@@ -26,6 +26,10 @@ function buildRows(steps: SseStatusPayload[]): StepRow[] {
   const latest = steps[steps.length - 1]?.stage;
   const found = steps.find((s) => s.stage === "found");
   const notFound = steps.find((s) => s.stage === "notFound");
+  // The newest reading update carries the running count.
+  const reading = steps.findLast(
+    (s): s is Extract<SseStatusPayload, { stage: "reading" }> => s.stage === "reading",
+  );
 
   const understanding = steps.find((s) => s.stage === "understanding");
   if (understanding) {
@@ -62,6 +66,19 @@ function buildRows(steps: SseStatusPayload[]): StepRow[] {
       label: "No passage was strong enough, so DocLens isn't guessing",
     });
     return rows;
+  } else if (reading) {
+    // Find all (F3): counts only, so the row can never show passage text.
+    const read = reading.detail?.read ?? 0;
+    const total = reading.detail?.total ?? 0;
+    const stillReading = latest === "reading";
+    rows.push({ key: "search", state: "done", label: "Searched your documents" });
+    rows.push({
+      key: "reading",
+      state: stillReading ? "active" : "done",
+      label: stillReading
+        ? `Reading every passage… ${read} of ${total}`
+        : `Read ${plural(total, "passage")}`,
+    });
   } else if (steps.length === 0 || latest === "understanding") {
     // Follow-ups spend a moment rewriting the query before the first event arrives.
     if (steps.length === 0) {

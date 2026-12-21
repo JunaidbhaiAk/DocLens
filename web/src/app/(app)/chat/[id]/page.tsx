@@ -104,7 +104,7 @@ export default function ChatDetailPage() {
   }, [loadMessages]);
 
   const sendQuestion = useCallback(
-    async (question: string, reaskMessageId?: string) => {
+    async (question: string, reaskMessageId?: string, findAll = false) => {
       setError(null);
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -116,6 +116,8 @@ export default function ChatDetailPage() {
         status: "COMPLETE",
         notice: null,
         verification: null,
+        coverage: null,
+        listHint: false,
         reaskedFromMessageId: null,
         outdatedInfo: null,
         createdAt: new Date().toISOString(),
@@ -142,6 +144,8 @@ export default function ChatDetailPage() {
                 status: payload.status,
                 notice: payload.notice ?? null,
                 verification: payload.verification ?? null,
+                coverage: payload.coverage ?? null,
+                listHint: payload.listHint ?? false,
                 reaskedFromMessageId: payload.reaskedFromMessageId ?? null,
                 outdatedInfo: payload.outdatedInfo ?? null,
                 createdAt: new Date().toISOString(),
@@ -165,6 +169,7 @@ export default function ChatDetailPage() {
           },
           controller.signal,
           reaskMessageId,
+          findAll,
         );
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
@@ -379,6 +384,7 @@ export default function ChatDetailPage() {
           onCloseInlinePreview={() => setSelectedCitation(null)}
           onOpenPdf={openPdfDialog}
           onReask={(msgId, q) => void sendQuestion(q, msgId)}
+          onFindAll={(q) => void sendQuestion(q, undefined, true)}
           suggestedQuestions={suggestedQuestions}
           onPickQuestion={(q) => void sendQuestion(q)}
           onRetryQuestion={(q) => void sendQuestion(q)}
@@ -386,7 +392,7 @@ export default function ChatDetailPage() {
 
         <ChatInput
           streaming={streamingText !== null}
-          onSend={sendQuestion}
+          onSend={(question, findAll) => sendQuestion(question, undefined, findAll)}
           onStop={handleStop}
           scopeSlot={
             activeConversation ? (
