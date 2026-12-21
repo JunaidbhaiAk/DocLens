@@ -79,8 +79,10 @@ policy, every mention of a person or term in a folder.
 
 ### FR4. Dedupe
 
-- Items with the same normalized quote, or the same document and overlapping quote text, are merged; the item
-  keeps every source it came from. Pure function with tests.
+- Duplicates are merged within one document: items with the same normalized quote, or where one quote sits inside
+  the other and the shorter is most of the longer (at least 80%) or at least 40 characters. The item keeps every
+  source chunk it came from. The same text in two documents is two items, so every document is cited ("which
+  documents mention X?"). Pure function with tests.
 
 ### FR5. The answer
 

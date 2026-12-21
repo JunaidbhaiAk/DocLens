@@ -149,7 +149,7 @@ cd api
 npm run typecheck && npm test
 ```
 
-Current suite: **41 test files, 315 tests passing** (unit + Postgres integration tests covering auth, upload, chunker, ingestion, retrieval, citations, chat/steps/SSE, folders, limits, isolation, versioning, deletion, edge cases, F1/F2/F3/F4, and TECH-03–TECH-06).
+Current suite: **41 test files, 325 tests passing** (unit + Postgres integration tests covering auth, upload, chunker, ingestion, retrieval, citations, chat/steps/SSE, folders, limits, isolation, versioning, deletion, edge cases, F1/F2/F3/F4, and TECH-03–TECH-06).
 
 Web typecheck:
 
