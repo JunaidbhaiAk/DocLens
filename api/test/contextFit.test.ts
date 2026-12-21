@@ -69,7 +69,19 @@ describe("TECH-06 F12: fitContext (pure)", () => {
     expect(fit?.totalTokens).toBeLessThanOrEqual(700);
   });
 
-  it("drops the oldest history turns only after sources are down to the best one", () => {
+  it("drops old history before evidence, keeping the latest exchange while sources fit", () => {
+    const history = [turn("USER", 800), turn("ASSISTANT", 800), turn("USER", 200), turn("ASSISTANT", 200)];
+    // Two sources (~600 tokens) + latest exchange (100) fit 750; the two old turns (400) do not.
+    const fit = fitContext({ chunks: [chunk(1, 1200), chunk(2, 1200)], history, question: "why?", maxTokens: 750 });
+
+    expect(fit?.chunks).toHaveLength(2);
+    expect(fit?.trimmedSources).toBe(0);
+    expect(fit?.trimmedTurns).toBe(2);
+    expect(fit?.history.map((t) => t.content.length)).toEqual([200, 200]);
+    expect(fit?.totalTokens).toBeLessThanOrEqual(750);
+  });
+
+  it("then drops sources down to the best one, and the latest exchange last", () => {
     const history = [turn("USER", 800), turn("ASSISTANT", 800), turn("USER", 800), turn("ASSISTANT", 100)];
     const fit = fitContext({ chunks: [chunk(1, 1200), chunk(2, 1200)], history, question: "why?", maxTokens: 700 });
 
