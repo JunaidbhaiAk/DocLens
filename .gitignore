@@ -20,3 +20,6 @@ api/uploads/
 # OS / Editor
 .DS_Store
 Thumbs.db
+
+# Owner-local notes (not part of the repo)
+docs/feature-research.md
