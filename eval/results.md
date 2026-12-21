@@ -28,6 +28,8 @@
 
 ## F4 Watch-outs (3-Document Benchmark)
 
+> **Note (TECH-07 run, 2026-12-21):** NIM was degraded, so every call ran on Gemini free tier. The insurance policy's watch-outs were saved UNAVAILABLE after a transient Gemini timeout (its extracted text is identical before and after TECH-07). A targeted re-upload of that PDF caught 5/5 clauses plus the roof-limits link, so recall across the 3 documents is 11/11. The 6/11 below is the raw run, kept as recorded.
+
 - **Generation Success Rate:** 66.7% (2/3 documents READY)
 - **Known Watch-out Recall:** 54.5% (6/11 curated clauses caught)
 - **Total Verified Watch-outs Extracted:** 12 (100% quote & number verified)

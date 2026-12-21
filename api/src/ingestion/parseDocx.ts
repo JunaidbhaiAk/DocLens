@@ -42,7 +42,16 @@ export async function parseDocx(filePath: string): Promise<ParsedDocument> {
       slot.bytes = await image.readAsBuffer();
       return { src: `doclens-image-${ordinal}` };
     });
-    const result = await mammoth.convertToHtml({ buffer: docx }, { convertImage });
+    let result: Awaited<ReturnType<typeof mammoth.convertToHtml>>;
+    try {
+      result = await mammoth.convertToHtml({ buffer: docx }, { convertImage });
+    } catch (err) {
+      // The numbering pass rewrote word/document.xml; if mammoth cannot read the rewrite, the
+      // original file still can. Never fail an upload over a numbering prefix.
+      if (docx === buffer) throw err;
+      images.length = 0;
+      result = await mammoth.convertToHtml({ buffer }, { convertImage });
+    }
     const turndown = new TurndownService({
       headingStyle: "atx",
       codeBlockStyle: "fenced",
