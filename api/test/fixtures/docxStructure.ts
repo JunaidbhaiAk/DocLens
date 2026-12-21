@@ -118,3 +118,22 @@ export function table(rows: Array<Array<CellSpec | string>>): string {
     .join("");
   return `<w:tbl><w:tblPr/>${body}</w:tbl>`;
 }
+
+/** One w:lvl of a list definition. */
+export function lvl(ilvl: number, fmt: string, text: string, extra = "", start: number | null = 1): string {
+  const startXml = start === null ? "" : `<w:start w:val="${start}"/>`;
+  return `<w:lvl w:ilvl="${ilvl}">${startXml}<w:numFmt w:val="${fmt}"/>${extra}<w:lvlText w:val="${text}"/></w:lvl>`;
+}
+
+export const abstractNum = (id: number, levels: string[], extra = "") =>
+  `<w:abstractNum w:abstractNumId="${id}">${extra}${levels.join("")}</w:abstractNum>`;
+
+/** A list instance; `overrides` are w:lvlOverride elements. */
+export const num = (numId: number, abstractId: number, overrides = "") =>
+  `<w:num w:numId="${numId}"><w:abstractNumId w:val="${abstractId}"/>${overrides}</w:num>`;
+
+export const startOverride = (ilvl: number, value: number) =>
+  `<w:lvlOverride w:ilvl="${ilvl}"><w:startOverride w:val="${value}"/></w:lvlOverride>`;
+
+export const paragraphStyle = (id: string, name: string, pPr = "") =>
+  `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ""}</w:style>`;

@@ -13,12 +13,21 @@ vi.mock("../src/lib/llm.js", () => ({
 import { chunkDocument } from "../src/ingestion/chunker.js";
 import { partLines } from "../src/ingestion/docxHeaderFooter.js";
 import { expandTableSpans, normalizeDocxHtmlTables } from "../src/ingestion/docxTables.js";
+import { numberDocumentXml } from "../src/ingestion/docxNumberDocument.js";
+import { createNumberer, formatNumber, readNumberingDefs } from "../src/ingestion/docxNumbering.js";
 import { parseDocx } from "../src/ingestion/parseDocx.js";
 import {
   NUMPAGES_FIELD_SIMPLE,
   PAGE_FIELD_COMPLEX,
+  W_NS,
+  abstractNum,
   buildDocxPackage,
+  lvl,
+  np,
+  num,
   p,
+  paragraphStyle,
+  startOverride,
   table,
   type DocxPackage,
 } from "./fixtures/docxStructure.js";
@@ -137,5 +146,144 @@ describe("TECH-07 F10: merged table cells", () => {
     );
     const nested = '<table><tr><td colspan="2"><table><tr><td>x</td></tr></table></td></tr></table>';
     expect(expandTableSpans(nested)).toBe(nested);
+  });
+});
+
+describe("TECH-07 F11: Word auto-numbering", () => {
+  const numbering =
+    // list 0: "1." / "1.1." / "(a)"
+    abstractNum(0, [lvl(0, "decimal", "%1."), lvl(1, "decimal", "%1.%2."), lvl(2, "lowerLetter", "(%3)")]) +
+    // list 1: bullets
+    abstractNum(1, [lvl(0, "bullet", "\u2022", "", null)]) +
+    num(1, 0) +
+    num(2, 1) +
+    num(3, 0, startOverride(0, 1)) + // "restart numbering" in Word: same definition, start over
+    num(4, 0); // same definition, no override: continues list 1
+  const styles =
+    paragraphStyle("Heading1", "heading 1") +
+    // clause text styled as level 2 of list 1 through the style, with no numPr in the paragraph
+    paragraphStyle("Clause", "Clause", '<w:numPr><w:ilvl w:val="1"/><w:numId w:val="1"/></w:numPr>');
+  const heading = (numId: number, text: string) => np(numId, 0, text, '<w:pStyle w:val="Heading1"/>');
+
+  const body =
+    heading(1, "Definitions") +
+    np(1, 1, "Deposit means the sum of 1,800 pounds.") +
+    np(1, 1, "Term means twelve months from the start date.") +
+    heading(1, "Termination") +
+    np(1, 1, "Either party may end this agreement with 60 days notice.") +
+    np(1, 2, "by writing to the other party;") +
+    np(1, 2, "by email to the notice address.") +
+    np(1, 1, "Early exit costs one month of rent.") +
+    np(1, 2, "payable within seven days.") +
+    p("Fees are due on the first of the month.", '<w:pStyle w:val="Clause"/>') +
+    np(2, 0, "Bring photo identification") +
+    np(2, 0, "Bring the signed form") +
+    heading(4, "Schedules") +
+    np(3, 0, "Restarted list item") +
+    np(99, 0, "Orphan paragraph with an unknown list");
+
+  async function numbered() {
+    return parse({ body, numbering, styles });
+  }
+
+  it("writes the numbers Word shows: headings 1. 2., clauses 2.1., sub-clauses (a), restart after a shallower item", async () => {
+    const { markdown } = await numbered();
+    const lines = markdown.split("\n").filter((l) => l.trim());
+    expect(lines).toEqual([
+      "# 1. Definitions",
+      "1.1. Deposit means the sum of 1,800 pounds.",
+      "1.2. Term means twelve months from the start date.",
+      "# 2. Termination",
+      "2.1. Either party may end this agreement with 60 days notice.",
+      "(a) by writing to the other party;",
+      "(b) by email to the notice address.",
+      "2.2. Early exit costs one month of rent.",
+      "(a) payable within seven days.",
+      "2.3. Fees are due on the first of the month.",
+      expect.stringMatching(/^[*-]\s+Bring photo identification$/),
+      expect.stringMatching(/^[*-]\s+Bring the signed form$/),
+      // a second w:num on the same definition continues the sequence: 3., not 1.
+      "# 3. Schedules",
+      // a start override restarts it
+      "1\\. Restarted list item", // turndown escapes it so Markdown keeps "1." as text
+      "Orphan paragraph with an unknown list",
+    ]);
+  });
+
+  it("puts 2.1 and (a) in the chunk text so 'what does clause 2.1 say' can match", async () => {
+    const { all } = await numbered();
+    expect(all).toContain("2.1. Either party may end this agreement with 60 days notice.");
+    expect(all).toContain("(a) by writing to the other party;");
+  });
+
+  it("leaves a paragraph with an unresolvable numId and every bullet exactly as before", async () => {
+    const { markdown } = await numbered();
+    expect(markdown).toContain("\nOrphan paragraph with an unknown list");
+    expect(markdown).not.toMatch(/\d\.?\s*Orphan/);
+    expect(markdown).not.toMatch(/[\u2022]\s*Bring|\d\.\s*Bring/);
+  });
+
+  it("changes nothing without numbering definitions, and falls back when a level has no start", async () => {
+    const plain = await parse({ body: p("No lists here.") });
+    expect(plain.markdown).toBe("No lists here.");
+    const noStart = await parse({
+      body: np(1, 0, "Unknown start"),
+      numbering: abstractNum(0, [lvl(0, "decimal", "%1.", "", null)]) + num(1, 0),
+    });
+    // untouched: mammoth's own list item, with no label of ours in front of the text
+    expect(noStart.markdown).toBe("1.  Unknown start");
+  });
+
+  it("ignores numbering kept only as old formatting in a tracked change, and writes inside the real pPr", () => {
+    const defs = readNumberingDefs(
+      `<w:numbering ${W_NS}>${abstractNum(0, [lvl(0, "decimal", "%1.")])}${num(1, 0)}</w:numbering>`,
+      "",
+    );
+    const oldFormatting = '<w:pPrChange w:id="1"><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr></w:pPrChange>';
+    const unnumbered = `<w:p><w:pPr>${oldFormatting}</w:pPr><w:r><w:t>Was a list item once</w:t></w:r></w:p>`;
+    expect(numberDocumentXml(unnumbered, defs)).toBe(unnumbered);
+
+    const numbered = `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>${oldFormatting}</w:pPr><w:r><w:t>Real item</w:t></w:r></w:p>`;
+    const out = numberDocumentXml(numbered, defs);
+    expect(out.indexOf("1. </w:t>")).toBeGreaterThan(out.indexOf("</w:pPr>"));
+    expect(out).toContain(`${oldFormatting}</w:pPr><w:r><w:t xml:space="preserve">1. </w:t></w:r><w:r><w:t>Real item`);
+  });
+
+  it("follows a list that only links to a numbering style", async () => {
+    const { markdown } = await parse({
+      body: np(2, 0, "First linked clause") + np(2, 0, "Second linked clause"),
+      numbering:
+        abstractNum(0, [lvl(0, "decimal", "%1.")], '<w:styleLink w:val="ClauseList"/>') +
+        abstractNum(1, [], '<w:numStyleLink w:val="ClauseList"/>') +
+        num(1, 0) +
+        num(2, 1),
+      styles: paragraphStyle("ClauseList", "Clause List", '<w:numPr><w:numId w:val="1"/></w:numPr>'),
+    });
+    expect(markdown.split("\n").filter((l) => l.trim())).toEqual(["1\\. First linked clause", "2\\. Second linked clause"]);
+  });
+
+  it("formats letters, roman numerals and zero-padded numbers like Word", () => {
+    expect([1, 26, 27, 28].map((n) => formatNumber(n, "lowerLetter"))).toEqual(["a", "z", "aa", "bb"]);
+    expect([4, 9, 14, 1994].map((n) => formatNumber(n, "lowerRoman"))).toEqual(["iv", "ix", "xiv", "mcmxciv"]);
+    expect(formatNumber(3, "upperRoman")).toBe("III");
+    expect(formatNumber(7, "decimalZero")).toBe("07");
+    expect(formatNumber(4, "cardinalText")).toBeNull();
+    expect(formatNumber(4000, "lowerRoman")).toBeNull();
+  });
+
+  it("renders legal-numbering and multi-level templates through the numberer", () => {
+    const defs = readNumberingDefs(
+      `<w:numbering ${W_NS}>${abstractNum(0, [
+        lvl(0, "upperRoman", "Article %1"),
+        lvl(1, "decimal", "%1.%2", "<w:isLgl/>"),
+      ])}${num(1, 0)}</w:numbering>`,
+      "",
+    );
+    const next = createNumberer(defs);
+    const labels = [next("1", 0), next("1", 1), next("1", 1), next("1", 0), next("1", 1)];
+    // w:isLgl prints the referenced Article number as a plain decimal in the sub-clauses
+    expect(labels).toEqual(
+      ["Article I", "1.1", "1.2", "Article II", "2.1"].map((label) => ({ kind: "label", label })),
+    );
   });
 });

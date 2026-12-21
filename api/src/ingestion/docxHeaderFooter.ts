@@ -14,7 +14,7 @@ const PAGE_NUMBER_LINE = /^(?:[-–—\s]*\d+[-–—\s]*|(?:page\s+)?\d+\s*(?:o
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
-function decodeXml(text: string): string {
+export function decodeXml(text: string): string {
   return text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (whole, body: string) => {
     if (body.startsWith("#")) {
       const code = body[1]?.toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);

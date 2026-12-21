@@ -10,6 +10,7 @@ import {
   readDocxImages,
   type DocxImage,
 } from "./docxImages.js";
+import { applyDocxNumbering } from "./docxNumberDocument.js";
 import { normalizeDocxHtmlTables } from "./docxTables.js";
 import { IngestionError, type ParsedDocument } from "./types.js";
 
@@ -18,13 +19,18 @@ export async function parseDocx(filePath: string): Promise<ParsedDocument> {
   const images: DocxImage[] = [];
   try {
     const buffer = await readFile(filePath);
-    // Headers and footers are outside what mammoth reads; a zip that mammoth can open but JSZip
-    // cannot is not worth failing for.
+    // Headers, footers and Word's list numbers live outside what mammoth reads. If JSZip cannot
+    // open the file or a pass fails, keep mammoth's own output rather than failing the upload.
     let headerFooter: HeaderFooterLines = { header: [], footer: [] };
+    let docx: Buffer = buffer;
     try {
-      headerFooter = await readHeaderFooter(await JSZip.loadAsync(buffer));
+      const zip = await JSZip.loadAsync(buffer);
+      headerFooter = await readHeaderFooter(zip);
+      if (await applyDocxNumbering(zip)) {
+        docx = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" });
+      }
     } catch {
-      // keep the body only
+      // body only, numbering as mammoth renders it
     }
     // Never base64: an inlined image makes a ~25k-token chunk that the embedding API rejects.
     // Each image is recorded and replaced by a placeholder that is filled after vision reads it.
@@ -36,7 +42,7 @@ export async function parseDocx(filePath: string): Promise<ParsedDocument> {
       slot.bytes = await image.readAsBuffer();
       return { src: `doclens-image-${ordinal}` };
     });
-    const result = await mammoth.convertToHtml({ buffer }, { convertImage });
+    const result = await mammoth.convertToHtml({ buffer: docx }, { convertImage });
     const turndown = new TurndownService({
       headingStyle: "atx",
       codeBlockStyle: "fenced",
@@ -47,7 +53,9 @@ export async function parseDocx(filePath: string): Promise<ParsedDocument> {
       imageTagsToPlaceholders(normalizeDocxHtmlTables(result.value)),
       headerFooter,
     );
-    markdown = turndown.turndown(html).trim();
+    // turndown escapes the dot of a leading number ("1\. Intro"); in a heading that would only show
+    // as a stray backslash in the section name, and a heading cannot turn into a list item.
+    markdown = turndown.turndown(html).trim().replace(/^(#{1,6} \d+)\\\./gm, "$1.");
   } catch {
     throw new IngestionError("PARSE_FAILED", "Could not read this DOCX file.");
   }
