@@ -271,7 +271,9 @@ export function shouldFallback(err: unknown, callerSignal?: AbortSignal): boolea
   }
   const status = getErrorStatus(err);
   if (status !== null) {
-    return [401, 403, 404, 429].includes(status) || status >= 500;
+    // 400 too: NIM answers "DEGRADED function cannot be invoked" with a 400 when one model is down,
+    // and a request one provider rejects may still suit the other. 422 (content refused) is above.
+    return [400, 401, 403, 404, 429].includes(status) || status >= 500;
   }
   return isTransientProviderError(err);
 }

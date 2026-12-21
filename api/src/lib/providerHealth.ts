@@ -29,6 +29,11 @@ export function isDown(provider: Provider): boolean {
 
 export function markDownForError(provider: Provider, err: unknown): void {
   const status = getErrorStatus(err);
+  // A 400 is about one model or one request (e.g. NIM "DEGRADED function"), not the whole provider:
+  // fall back for this call, but keep the provider's other models (embeddings, vision) in use.
+  if (status === 400) {
+    return;
+  }
   const longOutage = status === 401 || status === 403 || isTerminalQuotaError(err);
   const downMs = longOutage ? LONG_DOWN_MS : TRANSIENT_DOWN_MS;
   markDown(provider, downMs);
