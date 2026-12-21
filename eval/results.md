@@ -1,6 +1,6 @@
 # DocLens Evaluation Results
 
-- **Date:** 2026-12-21T11:43:06.284Z
+- **Date:** 2026-12-21T12:39:58.936Z
 - **Target:** `http://localhost:3000`
 - **Total Questions:** 29 (23 answerable, 6 unanswerable/injection)
 
@@ -13,8 +13,8 @@
 | Not-found recall | 100.0% | 6/6 |
 | Citation correctness | 100.0% | 23/23 |
 | F2 False alarm rate | 0.0% | 0/23 |
-| F2 Supporting text coverage | 90.0% | 27/30 |
-| Follow-up TTFT p50 | 1548 ms | 1548ms, 1328ms, 1563ms |
+| F2 Supporting text coverage | 93.1% | 27/29 |
+| Follow-up TTFT p50 | 1726 ms | 1726ms, 9677ms, 1500ms |
 
 ## F1 What Changed (v1 → v2 Swap)
 
@@ -30,12 +30,12 @@
 
 - **Generation Success Rate:** 100.0% (3/3 documents READY)
 - **Known Watch-out Recall:** 100.0% (11/11 curated clauses caught)
-- **Total Verified Watch-outs Extracted:** 18 (100% quote & number verified)
+- **Total Verified Watch-outs Extracted:** 19 (100% quote & number verified)
 - **Coverage Narrowing Link (`Limits:`):** PASS (roof exclusion linked to p.2 building coverage)
 
 - **home-insurance-policy.pdf:** status=READY, items=7, matched=5/5 (Basement flood exclusion, Roof leak age exclusion, Rs. 10,000 deductible, 30-day claim deadline, Rs. 1,00,000 jewellery cap)
 - **tenancy-agreement.md:** status=READY, items=6, matched=4/4 (11-month lock-in, 2-month notice, Early-exit / deposit deduction, Landlord approval obligation)
-- **benefits-handbook.pdf:** status=READY, items=5, matched=2/2 (Carryover cap (5 days), Receipt requirement ($25))
+- **benefits-handbook.pdf:** status=READY, items=6, matched=2/2 (Carryover cap (5 days), Receipt requirement ($25))
 
 ## F3 Find all (library-wide, all six documents)
 
@@ -44,22 +44,22 @@
 
 | # | Category | Expect | Actual | Items | Receipt | Time | Result | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 30 | find_all_list | answer | COMPLETE | 3 | Read 21 of 21 passages in 6 documents. Found 3 items. | 10s | PASS | OK |
-| 31 | find_all_list | answer | COMPLETE | 3 | Read 21 of 21 passages in 6 documents. Found 3 items. | 12s | PASS | OK |
-| 32 | find_all_not_found | not_found | NOT_FOUND | 0 | Read 21 of 21 passages in 6 documents. Found 0 items. | 2s | PASS | OK |
+| 30 | find_all_list | answer | COMPLETE | 3 | Read 21 of 21 passages in 6 documents. Found 3 items. | 4s | PASS | OK |
+| 31 | find_all_list | answer | COMPLETE | 2 | Read 21 of 21 passages in 6 documents. Found 2 items. | 17s | PASS | OK |
+| 32 | find_all_not_found | not_found | NOT_FOUND | 0 | Read 21 of 21 passages in 6 documents. Found 0 items. | 4s | PASS | OK |
 | 33 | find_all_over_cap | answer | - | 0 | - | - | SKIPPED | skipped: set EVAL_FIND_ALL_CAP to the server's lowered FIND_ALL_MAX_CHUNKS |
 
 ## Calls Per Model
 
-- `gemini-3.1-flash-lite`: 10 call(s)
-- `thinkingmachines/inkling-2-mini`: 15 call(s)
+- `gemini-3.1-flash-lite`: 13 call(s)
+- `thinkingmachines/inkling-2-mini`: 12 call(s)
 - `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`: 35 call(s)
 
 ## Per-Question Breakdown
 
 | # | Category | Expect | Actual | Citations | Answer OK | Citation OK | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | table_cell | answer | COMPLETE | 2 | PASS | PASS | OK |
+| 1 | table_cell | answer | COMPLETE | 1 | PASS | PASS | OK |
 | 2 | table_cell | answer | COMPLETE | 1 | PASS | PASS | OK |
 | 3 | table_cell | answer | COMPLETE | 1 | PASS | PASS | OK |
 | 4 | table_cell | answer | COMPLETE | 1 | PASS | PASS | OK |
