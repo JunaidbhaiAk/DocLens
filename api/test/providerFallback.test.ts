@@ -399,6 +399,25 @@ describe("TECH-03 A2/A3 — provider fallback on the real llm.ts and embeddings.
     expect(query?.column).toBe("embeddingAlt");
   });
 
+  it("Gemini marked down + NIM 400 DEGRADED: Gemini is still tried, not keyword-only (2026-12-21 eval)", async () => {
+    const degraded = () =>
+      new Response(JSON.stringify({ status: 400, detail: "DEGRADED function cannot be invoked" }), { status: 400 });
+
+    markDown("gemini", 60_000);
+    mockFetch.mockResolvedValueOnce(degraded());
+    mockEmbedContent.mockResolvedValueOnce({ embeddings: [{ values: [3, 4, 0, 0] }] });
+    const query = await embedQuery("question");
+    expect(query?.column).toBe("embedding");
+
+    markDown("gemini", 60_000);
+    mockFetch.mockResolvedValueOnce(degraded());
+    mockEmbedContent.mockResolvedValueOnce({ embeddings: [{ values: [3, 4, 0, 0] }] });
+    const docs = await embedDocuments(["chunk"]);
+    expect(docs.primary).not.toBeNull();
+    expect(docs.alt).toBeNull();
+    expect(isDown("openai")).toBe(false);
+  });
+
   it("embedDocuments: throws only when both providers fail", async () => {
     mockEmbedContent.mockRejectedValueOnce(Object.assign(new Error("PERMISSION_DENIED"), { status: 403 }));
     mockFetch.mockResolvedValueOnce(new Response("bad key", { status: 401 }));
@@ -423,10 +442,12 @@ describe("TECH-03 A2/A3 — provider fallback on the real llm.ts and embeddings.
     const body = JSON.parse(String(mockFetch.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
     expect(body.input_type).toBe("query");
 
-    // Gemini is now marked down: only NIM is tried.
+    // Gemini is now marked down: NIM goes first, and Gemini still gets one try after NIM fails.
     mockFetch.mockResolvedValueOnce(new Response("bad key", { status: 401 }));
+    mockEmbedContent.mockRejectedValueOnce(Object.assign(new Error("PERMISSION_DENIED"), { status: 403 }));
     await expect(embedQuery("question")).resolves.toBeNull();
-    expect(mockEmbedContent).toHaveBeenCalledTimes(1);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockEmbedContent).toHaveBeenCalledTimes(2);
   });
 
   it("embedQuery: EMBEDDING_PRIMARY=alt tries NIM first and falls back to Gemini", async () => {
