@@ -92,14 +92,14 @@ async function altBatch(
 }
 
 /**
- * Providers worth calling now. The breaker marks are guesses (a 429 burst marks NIM down for 60 s),
- * so when EVERY configured provider is marked down, try them all: a call that may fail beats
- * failing without a call.
+ * Configured providers split by the breaker. The marks are guesses (one 503 marks Gemini down for
+ * 60 s), so a marked-down provider is still tried once every healthy one has failed: a call that may
+ * fail beats failing without a call. A 400 fails a call without marking anyone down, so "every
+ * provider marked down" alone is not enough to reach this case.
  */
-function usableProviders(order: Provider[]): Provider[] {
+function providersByHealth(order: Provider[]): { healthy: Provider[]; down: Provider[] } {
   const configured = order.filter(isProviderConfigured);
-  const healthy = configured.filter((p) => !isDown(p));
-  return healthy.length > 0 ? healthy : configured;
+  return { healthy: configured.filter((p) => !isDown(p)), down: configured.filter(isDown) };
 }
 
 /**
@@ -161,8 +161,8 @@ export async function embedDocuments(texts: string[]): Promise<DocumentEmbedding
     return { primary: [], alt: [] };
   }
 
-  const usable = usableProviders(["gemini", "openai"]);
-  const run = async (provider: Provider): Promise<Array<number[] | null> | null> => {
+  const { healthy, down } = providersByHealth(["gemini", "openai"]);
+  const run = async (provider: Provider, usable: Provider[]): Promise<Array<number[] | null> | null> => {
     if (!usable.includes(provider)) {
       return null;
     }
@@ -176,7 +176,14 @@ export async function embedDocuments(texts: string[]): Promise<DocumentEmbedding
     }
   };
 
-  const [gemini, alt] = await Promise.allSettled([run("gemini"), run("openai")]);
+  let [gemini, alt] = await Promise.allSettled([run("gemini", healthy), run("openai", healthy)]);
+  const noVectors = (r: PromiseSettledResult<Array<number[] | null> | null>) =>
+    r.status === "rejected" || r.value === null;
+  if (noVectors(gemini) && noVectors(alt) && down.length > 0) {
+    const [g, a] = await Promise.allSettled([run("gemini", down), run("openai", down)]);
+    gemini = g.status === "fulfilled" && g.value === null ? gemini : g;
+    alt = a.status === "fulfilled" && a.value === null ? alt : a;
+  }
   if (gemini.status === "rejected" && alt.status === "fulfilled" && alt.value) {
     logProviderFallback("embedDocuments", "gemini", "openai", gemini.reason);
   }
@@ -204,7 +211,8 @@ export async function embedQuery(
   text: string,
 ): Promise<{ column: EmbeddingColumn; vector: number[] } | null> {
   const order: Provider[] = env.EMBEDDING_PRIMARY === "alt" ? ["openai", "gemini"] : ["gemini", "openai"];
-  const candidates = usableProviders(order);
+  const { healthy, down } = providersByHealth(order);
+  const candidates = [...healthy, ...down];
 
   for (const [index, provider] of candidates.entries()) {
     try {

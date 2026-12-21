@@ -185,8 +185,8 @@ OPENAI_BASE_URL=https://integrate.api.nvidia.com/v1
 OPENAI_API_KEY=your-openai-compatible-key
 
 LLM_MODEL_TRANSCRIBE=gemini-3.1-flash-lite
-LLM_MODEL_ANSWER=nvidia/nemotron-3-ultra-550b-a55b
-LLM_MODEL_FAST=nvidia/nemotron-3-ultra-550b-a55b
+LLM_MODEL_ANSWER=nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+LLM_MODEL_FAST=thinkingmachines/inkling-2-mini
 LLM_MODEL_REWRITE=nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 ```
 
