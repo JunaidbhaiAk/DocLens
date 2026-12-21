@@ -115,7 +115,7 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 
 ## 10. Dependency Allowlist
 
-**api:** express, helmet, cookie-parser, express-rate-limit, multer, zod, @prisma/client, prisma, argon2, pino, pino-http, @google/genai, pdfjs-dist, pdf-lib, @napi-rs/canvas (PDF page rendering for the vision fallback only), mammoth, turndown, turndown-plugin-gfm, file-type · dev: typescript, tsx, vitest, supertest, @types/_
+**api:** express, helmet, cookie-parser, express-rate-limit, multer, zod, @prisma/client, prisma, argon2, pino, pino-http, @google/genai, pdfjs-dist, pdf-lib, @napi-rs/canvas (PDF page rendering for the vision fallback only), mammoth, jszip (reading .docx parts mammoth skips), turndown, turndown-plugin-gfm, file-type · dev: typescript, tsx, vitest, supertest, @types/_
 **web:** next, react, react-dom, tailwindcss, @tailwindcss/postcss, react-markdown, remark-gfm, react-pdf, cn (clsx + tailwind-merge), class-variance-authority, lucide-react, radix-ui, sonner, next-themes · dev: typescript, @types/*, shadcn, tw-animate-css
 
 ## 11. Known Gotchas (read before M0, M3, M4)
