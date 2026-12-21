@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { collectOwnedSubtreeIds } from "../folders/folders.helpers.js";
 import { prisma } from "../lib/prisma.js";
+import { toCoverageDto, type CoverageDto, type StoredCoverage } from "./findAll.js";
 import type { VerificationSummary } from "./numberCheck.js";
 import type { OutdatedInfoDto } from "./outdatedAnswers.js";
 
@@ -36,6 +37,10 @@ export interface MessageDto {
   status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
   notice: string | null;
   verification: VerificationSummary | null;
+  /** Find all receipt (F3); null for normal answers. */
+  coverage: CoverageDto | null;
+  /** A normal answer to a list-like question: the UI offers "Search every passage". */
+  listHint: boolean;
   reaskedFromMessageId: string | null;
   outdatedInfo: OutdatedInfoDto | null;
   createdAt: Date;
@@ -183,6 +188,7 @@ export async function saveAssistantReply(params: {
   status: "COMPLETE" | "NOT_FOUND" | "ERROR";
   notice: string | null;
   verification?: VerificationSummary | null;
+  coverage?: StoredCoverage | null;
   reaskedFromMessageId?: string | null;
   citations?: Array<{
     marker: number;
@@ -209,6 +215,7 @@ export async function saveAssistantReply(params: {
       verification: params.verification
         ? (params.verification as unknown as Prisma.InputJsonValue)
         : Prisma.DbNull,
+      coverage: params.coverage ? (params.coverage as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
       reaskedFromMessageId: params.reaskedFromMessageId ?? null,
       citations: params.citations?.length
         ? {
@@ -234,6 +241,7 @@ export async function saveAssistantReply(params: {
       status: true,
       notice: true,
       verification: true,
+      coverage: true,
       reaskedFromMessageId: true,
       citations: {
         orderBy: { marker: "asc" },
@@ -247,6 +255,8 @@ export async function saveAssistantReply(params: {
     content: created.content,
     status: created.status,
     verification: (created.verification as VerificationSummary | null) ?? null,
+    coverage: toCoverageDto(created.coverage),
+    listHint: false,
     reaskedFromMessageId: created.reaskedFromMessageId,
     outdatedInfo: null as OutdatedInfoDto | null,
     citations: created.citations.map(toCitationDto),
