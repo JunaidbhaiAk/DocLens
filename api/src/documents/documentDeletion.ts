@@ -58,6 +58,8 @@ async function redactCitationsInTx(
       content: REDACTED_MESSAGE,
       status: "REDACTED",
       verification: Prisma.DbNull,
+      // The Find all receipt holds document ids and item counts derived from the deleted source.
+      coverage: Prisma.DbNull,
     },
   });
 

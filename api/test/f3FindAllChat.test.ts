@@ -432,6 +432,30 @@ describe("F3 Find all (integration)", () => {
     }
   });
 
+  it("deleting a cited document redacts the Find all answer and scrubs its receipt; deleting the conversation removes it", async () => {
+    const { user, ids, ask, messages, conversationId } = await setup("f3o@example.com");
+    const final = finalOf(parseSse((await ask("every fee", true)).text));
+    expect(final.coverage).not.toBeNull();
+
+    const del = await request(app)
+      .delete(`/api/documents/${ids[0] as string}`)
+      .set("Origin", env.WEB_ORIGIN)
+      .set("Cookie", user.cookies);
+    expect(del.status).toBe(204);
+
+    const redacted = (await messages()).body.messages.at(-1);
+    expect(redacted).toMatchObject({ status: "REDACTED", coverage: null });
+    const row = await prisma.message.findUnique({ where: { id: final.messageId as string } });
+    expect(row?.coverage).toBeNull();
+
+    await request(app)
+      .delete(`/api/conversations/${conversationId}`)
+      .set("Origin", env.WEB_ORIGIN)
+      .set("Cookie", user.cookies)
+      .expect(204);
+    expect(await prisma.message.count({ where: { conversationId } })).toBe(0);
+  });
+
   it("a normal request without findAll never touches the scan, and findAll must be a boolean", async () => {
     const { ask, conversationId, user } = await setup("f3n@example.com");
     await ask("every fee");
