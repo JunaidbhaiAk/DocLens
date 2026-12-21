@@ -10,32 +10,8 @@ import {
   readDocxImages,
   type DocxImage,
 } from "./docxImages.js";
+import { normalizeDocxHtmlTables } from "./docxTables.js";
 import { IngestionError, type ParsedDocument } from "./types.js";
-
-function normalizeDocxHtmlTables(html: string): string {
-  return html.replace(/<table>[\s\S]*?<\/table>/gi, (tableHtml) => {
-    const flatCells = tableHtml.replace(
-      /<(td|th)([^>]*)>([\s\S]*?)<\/(td|th)>/gi,
-      (_cell, tag: string, attrs: string, inner: string) => {
-        const cleaned = inner
-          .replace(/<\/p>\s*<p>/gi, " ")
-          .replace(/<\/?p>/gi, "")
-          .trim();
-        return `<${tag}${attrs}>${cleaned}</${tag}>`;
-      },
-    );
-
-    if (/<thead[\s>]/i.test(flatCells) || /<th[\s>]/i.test(flatCells)) {
-      return flatCells;
-    }
-
-    return flatCells.replace(
-      /<tr>([\s\S]*?)<\/tr>/i,
-      (_row, inner: string) =>
-        `<thead><tr>${inner.replace(/<td(\b[^>]*)>/gi, "<th$1>").replace(/<\/td>/gi, "</th>")}</tr></thead>`,
-    );
-  });
-}
 
 export async function parseDocx(filePath: string): Promise<ParsedDocument> {
   let markdown: string;

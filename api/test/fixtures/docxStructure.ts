@@ -90,3 +90,31 @@ export async function buildDocxPackage(pkg: DocxPackage): Promise<Buffer> {
   zip.file("word/document.xml", xml(`<w:document ${W_NS}><w:body>${pkg.body}${sect}</w:body></w:document>`));
   return zip.generateAsync({ type: "nodebuffer" });
 }
+
+export interface CellSpec {
+  text: string;
+  /** Horizontal merge: the cell covers this many grid columns. */
+  gridSpan?: number;
+  /** Vertical merge: "restart" starts it, "continue" is a covered cell (Word still writes it). */
+  vMerge?: "restart" | "continue";
+}
+
+/** A table; each row is a list of cells or plain strings. */
+export function table(rows: Array<Array<CellSpec | string>>): string {
+  const body = rows
+    .map((row) => {
+      const cells = row
+        .map((cell) => {
+          const spec = typeof cell === "string" ? { text: cell } : cell;
+          const props =
+            (spec.gridSpan ? `<w:gridSpan w:val="${spec.gridSpan}"/>` : "") +
+            (spec.vMerge === "restart" ? '<w:vMerge w:val="restart"/>' : spec.vMerge === "continue" ? "<w:vMerge/>" : "");
+          const content = spec.vMerge === "continue" ? "<w:p/>" : p(spec.text);
+          return `<w:tc>${props ? `<w:tcPr>${props}</w:tcPr>` : ""}${content}</w:tc>`;
+        })
+        .join("");
+      return `<w:tr>${cells}</w:tr>`;
+    })
+    .join("");
+  return `<w:tbl><w:tblPr/>${body}</w:tbl>`;
+}

@@ -12,12 +12,14 @@ vi.mock("../src/lib/llm.js", () => ({
 
 import { chunkDocument } from "../src/ingestion/chunker.js";
 import { partLines } from "../src/ingestion/docxHeaderFooter.js";
+import { expandTableSpans, normalizeDocxHtmlTables } from "../src/ingestion/docxTables.js";
 import { parseDocx } from "../src/ingestion/parseDocx.js";
 import {
   NUMPAGES_FIELD_SIMPLE,
   PAGE_FIELD_COMPLEX,
   buildDocxPackage,
   p,
+  table,
   type DocxPackage,
 } from "./fixtures/docxStructure.js";
 
@@ -83,5 +85,57 @@ describe("TECH-07 F9: Word headers and footers", () => {
     expect(partLines(p("3") + p("Page 4") + p("- 5 -") + p("3 / 12") + p("Invoice 2024-17"))).toEqual([
       "Invoice 2024-17",
     ]);
+  });
+});
+
+describe("TECH-07 F10: merged table cells", () => {
+  it("repeats a colspan and a rowspan value so every row has the full column count", async () => {
+    const { markdown } = await parse({
+      body: table([
+        ["Plan", "Limit", "Excess"],
+        [{ text: "Gold", vMerge: "restart" }, "50,000", "250"],
+        [{ text: "", vMerge: "continue" }, "75,000", "500"],
+        [{ text: "Silver (all limits)", gridSpan: 2 }, "900"],
+      ]),
+    });
+
+    const rows = markdown.split("\n").filter((line) => line.startsWith("|"));
+    expect(rows).toEqual([
+      "| Plan | Limit | Excess |",
+      "| --- | --- | --- |",
+      "| Gold | 50,000 | 250 |",
+      "| Gold | 75,000 | 500 |",
+      "| Silver (all limits) | Silver (all limits) | 900 |",
+    ]);
+    // 900 is under Excess, not Limit
+    const cells = (row: string | undefined) => (row ?? "").split("|").slice(1, -1).map((c) => c.trim());
+    expect(cells(rows[0])[2]).toBe("Excess");
+    expect(cells(rows[4])[2]).toBe("900");
+    expect(new Set(rows.map((r) => cells(r).length))).toEqual(new Set([3]));
+  });
+
+  it("handles a spanning header, a rowspan reaching the last row and ragged rows", () => {
+    const html =
+      "<table>" +
+      '<tr><td rowspan="2">Region</td><td colspan="2">2024</td></tr>' +
+      "<tr><td>Q1</td><td>Q2</td></tr>" +
+      '<tr><td rowspan="2">North</td><td>10</td><td>11</td></tr>' +
+      "<tr><td>12</td></tr>" +
+      "</table>";
+    expect(normalizeDocxHtmlTables(html)).toBe(
+      "<table><thead><tr><th>Region</th><th>2024</th><th>2024</th></tr></thead>" +
+        "<tr><td>Region</td><td>Q1</td><td>Q2</td></tr>" +
+        "<tr><td>North</td><td>10</td><td>11</td></tr>" +
+        "<tr><td>North</td><td>12</td><td></td></tr></table>",
+    );
+  });
+
+  it("leaves a plain table as it was and leaves nested tables alone", () => {
+    const plain = "<table><tr><td>A</td><td>B</td></tr><tr><td>1</td><td>2</td></tr></table>";
+    expect(normalizeDocxHtmlTables(plain)).toBe(
+      "<table><thead><tr><th>A</th><th>B</th></tr></thead><tr><td>1</td><td>2</td></tr></table>",
+    );
+    const nested = '<table><tr><td colspan="2"><table><tr><td>x</td></tr></table></td></tr></table>';
+    expect(expandTableSpans(nested)).toBe(nested);
   });
 });
