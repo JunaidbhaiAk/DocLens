@@ -90,7 +90,7 @@ Every route except signup/login/health requires auth. Mutating routes check the 
 | PATCH  | `/conversations/:id`                      | `{ title?, scopeDocumentIds? }`                                                                                           |
 | DELETE | `/conversations/:id`                      | Hard delete                                                                                                               |
 | GET    | `/conversations/:id/messages`             | Messages + citations                                                                                                      |
-| POST   | `/conversations/:id/messages`             | `{ question }` → **SSE stream** (§7.4)                                                                                    |
+| POST   | `/conversations/:id/messages`             | `{ question, findAll? }` → **SSE stream** (§7.4, §7.7)                                                                      |
 
 ---
 
