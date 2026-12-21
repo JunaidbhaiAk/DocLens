@@ -195,6 +195,7 @@ model Message {
   status               MessageStatus     @default(COMPLETE)
   notice               String?
   verification         Json?
+  coverage             Json?
   reaskedFromMessageId String?           @db.Uuid
   createdAt            DateTime          @default(now())
   conversation         Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)

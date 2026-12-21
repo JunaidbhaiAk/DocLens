@@ -17,6 +17,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AnswerSummary } from "@/components/chat/AnswerSummary";
 import { CitationChip } from "@/components/chat/CitationChip";
+import { CoverageReceipt, ListHint } from "@/components/chat/FindAllNotes";
 import { AnswerComparePanel, OutdatedBanner } from "@/components/chat/AnswerCompare";
 import { Button } from "@/components/ui/button";
 import { FileIcon, mimeToFileType } from "@/components/ui/FileIcon";
@@ -35,6 +36,8 @@ interface AssistantMessageProps {
   onReask?: () => void;
   reasking?: boolean;
   onRetry?: () => void;
+  /** Set only where the "Search every passage" hint should show (latest answer, F3). */
+  onFindAll?: () => void;
 }
 
 function escapeRegExp(str: string): string {
@@ -302,6 +305,7 @@ export function AssistantMessage({
   onReask,
   reasking = false,
   onRetry,
+  onFindAll,
 }: AssistantMessageProps) {
   const [copied, setCopied] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -379,6 +383,10 @@ export function AssistantMessage({
         <p className="text-xs text-muted-foreground">
           Try widening the scope or checking another folder.
         </p>
+        {message.coverage ? <CoverageReceipt coverage={message.coverage} /> : null}
+        {message.listHint && onFindAll ? (
+          <ListHint onFindAll={onFindAll} disabled={reasking} />
+        ) : null}
       </div>
     );
   }
@@ -410,7 +418,7 @@ export function AssistantMessage({
         </p>
       ) : null}
 
-      <AnswerSummary message={message} />
+      {message.coverage ? null : <AnswerSummary message={message} />}
 
       <div className="space-y-3 font-serif text-[17px] leading-[1.7] text-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-[10px] [&_pre]:border [&_pre]:bg-muted/50 [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_table]:w-full [&_table]:border-collapse [&_table]:font-sans [&_table]:text-[13px] [&_td]:border [&_td]:border-border [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-border [&_th]:bg-muted/60 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_ul]:list-disc [&_ul]:pl-5">
         <ReactMarkdown
@@ -433,6 +441,9 @@ export function AssistantMessage({
           {displayContent}
         </ReactMarkdown>
       </div>
+
+      {message.coverage ? <CoverageReceipt coverage={message.coverage} /> : null}
+      {message.listHint && onFindAll ? <ListHint onFindAll={onFindAll} disabled={reasking} /> : null}
 
       {compareOpen && earlierMessage ? (
         <AnswerComparePanel

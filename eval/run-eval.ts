@@ -13,6 +13,21 @@ interface EvalQuestion {
   page?: number;
   afterV2Swap?: boolean;
   followUpOf?: number;
+  /** F3: ask with findAll:true. These rows are scored apart from the answer metrics. */
+  findAll?: boolean;
+  /** F3: "complete" = every passage read; "capped" = the server's cap cut the read (needs EVAL_FIND_ALL_CAP). */
+  receipt?: "complete" | "capped";
+}
+
+interface CoverageResult {
+  read: number;
+  total: number;
+  failed: number;
+  documents: number;
+  itemsFound: number;
+  itemsShown: number;
+  receipt: string;
+  incomplete: boolean;
 }
 
 interface DocumentVersionSummary {
@@ -59,6 +74,7 @@ interface FinalEventPayload {
   status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
   citations: CitationResult[];
   verification?: VerificationSummaryResult | null;
+  coverage?: CoverageResult | null;
   notice?: string;
 }
 
@@ -178,6 +194,7 @@ async function askQuestion(
   client: HttpClient,
   question: string,
   existingConversationId?: string,
+  findAll = false,
 ): Promise<AskResult> {
   const convId =
     existingConversationId ??
@@ -193,7 +210,7 @@ async function askQuestion(
   const res = await client.request(`/api/conversations/${convId}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, ...(findAll ? { findAll: true } : {}) }),
   });
 
   if (!res.ok || !res.body) {
@@ -345,6 +362,83 @@ function evaluateRow(q: EvalQuestion, res: FinalEventPayload): EvalRowResult {
   };
 }
 
+interface FindAllRow {
+  question: EvalQuestion;
+  skipped: boolean;
+  status: string;
+  receipt: string;
+  itemsFound: number;
+  termsHit: number;
+  termsCited: number;
+  termsTotal: number;
+  receiptOk: boolean;
+  ok: boolean;
+  ms: number;
+  note: string;
+}
+
+// The server's lowered FIND_ALL_MAX_CHUNKS, when the run exercises the over-cap receipt.
+const EVAL_FIND_ALL_CAP = Number(process.env.EVAL_FIND_ALL_CAP ?? "0");
+
+function evaluateFindAll(q: EvalQuestion, res: FinalEventPayload, ms: number): FindAllRow {
+  const lower = res.content.toLowerCase();
+  const terms = q.mustContain ?? [];
+  // "a|b" accepts either spelling ("2-month" or "2 months"): the model copies the quote but may reword around it.
+  const has = (text: string, term: string) =>
+    term.split("|").some((alt) => text.toLowerCase().includes(alt.toLowerCase()));
+  const termsHit = terms.filter((t) => has(lower, t)).length;
+  // An item counts as cited when its line (or table row) carries a [n] marker.
+  const termsCited = terms.filter((t) =>
+    res.content.split(/\r?\n/).some((line) => has(line, t) && /\[\d+\]/.test(line)),
+  ).length;
+  const forbiddenHit = (q.mustNotContain ?? []).find((term) => lower.includes(term.toLowerCase()));
+  const cov = res.coverage ?? null;
+
+  let receiptOk = cov !== null;
+  if (cov && q.expect === "not_found") {
+    const expectedRead = EVAL_FIND_ALL_CAP > 0 ? Math.min(cov.total, EVAL_FIND_ALL_CAP) : cov.total;
+    receiptOk = cov.itemsFound === 0 && /Found 0 items\./.test(cov.receipt) && cov.read === expectedRead;
+  } else if (cov && q.receipt === "capped") {
+    receiptOk =
+      cov.incomplete &&
+      cov.read === EVAL_FIND_ALL_CAP &&
+      cov.receipt.includes("The list may be incomplete.") &&
+      /\(\d+%\)/.test(cov.receipt);
+  } else if (cov) {
+    // Everything is read unless the server's cap was lowered for the over-cap run.
+    const expectedRead = EVAL_FIND_ALL_CAP > 0 ? Math.min(cov.total, EVAL_FIND_ALL_CAP) : cov.total;
+    receiptOk = cov.read === expectedRead && cov.failed === 0 && cov.incomplete === (cov.read < cov.total);
+  }
+
+  const statusOk = q.expect === "not_found" ? res.status === "NOT_FOUND" : res.status === "COMPLETE";
+  const itemsOk = q.expect === "not_found" || (termsHit === terms.length && termsCited === terms.length);
+  const ok = statusOk && itemsOk && receiptOk && !forbiddenHit;
+
+  const notes: string[] = [];
+  if (!statusOk) notes.push(`status=${res.status}`);
+  if (termsHit < terms.length) {
+    notes.push(`missing=[${terms.filter((t) => !has(lower, t)).join(", ")}]`);
+  } else if (termsCited < terms.length) {
+    notes.push("an expected item has no citation marker");
+  }
+  if (forbiddenHit) notes.push(`forbidden=${forbiddenHit}`);
+  if (!receiptOk) notes.push(cov ? `receipt: ${cov.receipt}` : "no coverage receipt");
+  return {
+    question: q,
+    skipped: false,
+    status: res.status,
+    receipt: cov?.receipt ?? "",
+    itemsFound: cov?.itemsFound ?? 0,
+    termsHit,
+    termsCited,
+    termsTotal: terms.length,
+    receiptOk,
+    ok,
+    ms,
+    note: notes.length === 0 ? "OK" : notes.join("; "),
+  };
+}
+
 async function run() {
   const sinceIso = new Date().toISOString();
   const questions = JSON.parse(
@@ -385,8 +479,9 @@ async function run() {
     stage = "initial ingestion";
     await waitForAllReady(client, initialFiles.length);
 
-    const preSwap = questions.filter((q) => !q.afterV2Swap);
-    const postSwap = questions.filter((q) => q.afterV2Swap);
+    const preSwap = questions.filter((q) => !q.afterV2Swap && !q.findAll);
+    const postSwap = questions.filter((q) => q.afterV2Swap && !q.findAll);
+    const findAllQuestions = questions.filter((q) => q.findAll);
     const convByQuestionId = new Map<number, string>();
     const followUpTtfts: number[] = [];
 
@@ -480,6 +575,33 @@ async function run() {
       join(EVAL_DIR, "docs", "tenancy-agreement.md"),
     );
     await waitForAllReady(client, initialFiles.length + 2);
+
+    // F3 Find all runs library-wide over all six documents (handbook is at v2 by now).
+    const findAllRows: FindAllRow[] = [];
+    for (const q of findAllQuestions) {
+      stage = `Q${q.id} (find all)`;
+      if (q.receipt === "capped" && EVAL_FIND_ALL_CAP <= 0) {
+        findAllRows.push({
+          question: q,
+          skipped: true,
+          status: "-",
+          receipt: "",
+          itemsFound: 0,
+          termsHit: 0,
+          termsCited: 0,
+          termsTotal: 0,
+          receiptOk: true,
+          ok: true,
+          ms: 0,
+          note: "skipped: set EVAL_FIND_ALL_CAP to the server's lowered FIND_ALL_MAX_CHUNKS",
+        });
+        continue;
+      }
+      console.log(`[Q${q.id}] ${q.category}: ${q.question}`);
+      const askRes = await askQuestion(client, q.question, undefined, true);
+      findAllRows.push(evaluateFindAll(q, askRes.payload, askRes.totalMs));
+      await new Promise((r) => setTimeout(r, EVAL_DELAY_MS));
+    }
 
     type EvalWatchOutData = {
       status: string;
@@ -589,6 +711,24 @@ async function run() {
       ...f4Lines,
     ];
 
+    const scoredFindAll = findAllRows.filter((r) => !r.skipped);
+    const expectedTerms = scoredFindAll.reduce((acc, r) => acc + r.termsTotal, 0);
+    const recalledTerms = scoredFindAll.reduce((acc, r) => acc + r.termsCited, 0);
+    const f3SummarySection: string[] = [
+      "",
+      "## F3 Find all (library-wide, all six documents)",
+      "",
+      `- **List recall (expected items present and cited):** ${expectedTerms > 0 ? ((recalledTerms / expectedTerms) * 100).toFixed(1) : "n/a"}% (${recalledTerms}/${expectedTerms})`,
+      `- **Questions passing (answer, citations, receipt):** ${scoredFindAll.filter((r) => r.ok).length}/${scoredFindAll.length}`,
+      "",
+      "| # | Category | Expect | Actual | Items | Receipt | Time | Result | Notes |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+      ...findAllRows.map(
+        (r) =>
+          `| ${r.question.id} | ${r.question.category} | ${r.question.expect} | ${r.status} | ${r.itemsFound} | ${r.receipt.replace(/\|/g, "\\|") || "-"} | ${r.skipped ? "-" : `${Math.round(r.ms / 1000)}s`} | ${r.skipped ? "SKIPPED" : r.ok ? "PASS" : "FAIL"} | ${r.note.replace(/\|/g, "\\|")} |`,
+      ),
+    ];
+
     const answerQuestions = results.filter((r) => r.question.expect === "answer");
     const expectedNotFound = results.filter((r) => r.question.expect === "not_found");
     const predictedNotFound = results.filter((r) => r.actualStatus === "NOT_FOUND");
@@ -675,6 +815,7 @@ async function run() {
         : []),
       ...f1SummarySection,
       ...f4SummarySection,
+      ...f3SummarySection,
       ...(callsLines.length > 0 ? ["", "## Calls Per Model", "", ...callsLines] : []),
       "",
       "## Per-Question Breakdown",
@@ -688,12 +829,16 @@ async function run() {
       "",
     ];
 
-    await writeFile(join(EVAL_DIR, "results.md"), lines.join("\n"), "utf8");
+    // The over-cap run (server started with a lowered FIND_ALL_MAX_CHUNKS) writes to its own file.
+    await writeFile(join(EVAL_DIR, process.env.EVAL_RESULTS_FILE ?? "results.md"), lines.join("\n"), "utf8");
     console.log("\nEval complete. Metrics:");
     console.log(`Answer accuracy: ${answerAccuracy.toFixed(1)}%`);
     console.log(`Not-found precision: ${notFoundPrecision.toFixed(1)}%`);
     console.log(`Not-found recall: ${notFoundRecall.toFixed(1)}%`);
     console.log(`Citation correctness: ${citationCorrectness.toFixed(1)}%`);
+    console.log(
+      `F3 Find all: ${scoredFindAll.filter((r) => r.ok).length}/${scoredFindAll.length} pass, list recall ${recalledTerms}/${expectedTerms}`,
+    );
     if (followUpTtfts.length > 0) {
       console.log(`Follow-up TTFT p50: ${followUpTtftP50}ms (${followUpTtfts.join(", ")})`);
     }

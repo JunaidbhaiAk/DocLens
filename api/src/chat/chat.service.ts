@@ -18,6 +18,13 @@ import { NOT_FOUND_MESSAGE, validateCitations, type CitationSourceInput } from "
 import { buildOutdatedInfoByMessageId, getOutdatedConversationIds } from "./outdatedAnswers.js";
 import { fitContext } from "./contextFit.js";
 import { foundDetail, understandingDetail } from "./chatSteps.js";
+import { isListQuestion, itemToSource, toCoverageDto } from "./findAll.js";
+import {
+  releaseFindAll,
+  scanForItems,
+  tryAcquireFindAll,
+  type FindAllScan,
+} from "./findAll.service.js";
 import { getSmallLibraryChunks, getSmallScopeChunks, retrieveChunks, type RetrievedChunk } from "./retrieval.js";
 
 // Retrieval-ranked chunks first so the most relevant passages get the lowest marker numbers.
@@ -161,6 +168,7 @@ export async function listMessages(
       status: true,
       notice: true,
       verification: true,
+      coverage: true,
       reaskedFromMessageId: true,
       reaskedReplies: {
         select: {
@@ -179,18 +187,64 @@ export async function listMessages(
 
   const outdatedMap = await buildOutdatedInfoByMessageId(userId, messages);
 
-  return messages.map((m) => ({
-    id: m.id,
-    role: m.role,
-    content: m.content,
-    status: m.status,
-    notice: m.notice,
-    verification: (m.verification as VerificationSummary | null) ?? null,
-    reaskedFromMessageId: m.reaskedFromMessageId,
-    outdatedInfo: outdatedMap.get(m.id) ?? null,
-    createdAt: m.createdAt,
-    citations: m.citations.map(toCitationDto),
-  }));
+  let previousQuestion = "";
+  return messages.map((m) => {
+    const coverage = toCoverageDto(m.coverage);
+    // Recomputed from the question that precedes the reply, so the hint survives a reload.
+    const listHint =
+      m.role === "ASSISTANT" &&
+      coverage === null &&
+      (m.status === "COMPLETE" || m.status === "NOT_FOUND") &&
+      isListQuestion(previousQuestion);
+    if (m.role === "USER") {
+      previousQuestion = m.content;
+    }
+    return {
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      status: m.status,
+      notice: m.notice,
+      verification: (m.verification as VerificationSummary | null) ?? null,
+      coverage,
+      listHint,
+      reaskedFromMessageId: m.reaskedFromMessageId,
+      outdatedInfo: outdatedMap.get(m.id) ?? null,
+      createdAt: m.createdAt,
+      citations: m.citations.map(toCitationDto),
+    };
+  });
+}
+
+const FIND_ALL_BUSY_MESSAGE = "A Find all search is already running.";
+
+function logFindAllDone(
+  conversationId: string,
+  messageId: string,
+  status: string,
+  scan: FindAllScan,
+  itemsShown: number,
+  answerStart: number,
+): void {
+  // Counts and timings only: never the question, a quote or document text.
+  logger.info(
+    {
+      conversationId,
+      messageId,
+      status,
+      scopeMode: "findAll",
+      chunksRead: scan.coverage.read,
+      chunksTotal: scan.coverage.total,
+      chunksFailed: scan.coverage.failed,
+      batches: scan.batches,
+      failedBatches: scan.failedBatches,
+      itemsFound: scan.coverage.itemsFound,
+      itemsShown,
+      scanMs: scan.scanMs,
+      totalMs: Date.now() - answerStart,
+    },
+    "Find all completed",
+  );
 }
 
 export async function answerQuestionStream(
@@ -198,6 +252,31 @@ export async function answerQuestionStream(
   conversationId: string,
   question: string,
   emit: SseEmitter,
+  signal?: AbortSignal,
+  reaskMessageId?: string,
+  findAll = false,
+): Promise<void> {
+  if (!findAll) {
+    return answerQuestion(userId, conversationId, question, emit, false, signal, reaskMessageId);
+  }
+  // One Find all per user at a time: it is the expensive path (many model calls).
+  if (!tryAcquireFindAll(userId)) {
+    emit("error", { code: "FIND_ALL_BUSY", message: FIND_ALL_BUSY_MESSAGE });
+    return;
+  }
+  try {
+    await answerQuestion(userId, conversationId, question, emit, true, signal, reaskMessageId);
+  } finally {
+    releaseFindAll(userId);
+  }
+}
+
+async function answerQuestion(
+  userId: string,
+  conversationId: string,
+  question: string,
+  emit: SseEmitter,
+  findAll: boolean,
   signal?: AbortSignal,
   reaskMessageId?: string,
 ): Promise<void> {
@@ -272,27 +351,75 @@ export async function answerQuestionStream(
     }
     emit("status", { stage: "searching", text: "Searching your documents…" });
 
-    const retrieval = await retrieveChunks(userId, searchQuery, scope.readyIds);
+    // Find all (F3) reads every passage instead of the top few; its items become the sources below.
+    const scan = findAll
+      ? await scanForItems({
+          userId,
+          question: searchQuery,
+          scopeDocumentIds: scope.readyIds,
+          emit,
+          ...(signal ? { signal } : {}),
+        })
+      : null;
+    if (findAll && !scan) {
+      return; // stopped by the user: nothing is saved, like a normal stop
+    }
+    if (scan?.allFailed) {
+      // Every batch failed: "I couldn't find this" would be a false answer. Use the provider-down
+      // path (ERROR message, AI_UNAVAILABLE or AI_QUOTA_EXCEEDED), with no receipt.
+      throw scan.lastError ?? new AppError(503, "AI_UNAVAILABLE", AI_ERROR_MESSAGE);
+    }
+
+    const retrieval = scan ? null : await retrieveChunks(userId, searchQuery, scope.readyIds);
     if (signal?.aborted) {
       return;
     }
+    const retrievalLog = {
+      retrievalMode: retrieval?.retrievalMode ?? "findAll",
+      embedMs: retrieval?.timing.embedMs ?? 0,
+      sqlMs: retrieval?.timing.sqlMs ?? 0,
+    };
 
     // A small scope is read whole: the model reads the documents and the answer prompt plus
     // validateCitations decide, instead of a similarity score that is low for questions ABOUT a
     // document ("who sent this?"). Explicit scope (TECH-04) and a whole library that is itself
     // small (TECH-06 F4) qualify; anything bigger keeps the threshold gate.
-    const wholeScope =
-      scope.readyIds.length > 0
+    const wholeScope = scan
+      ? null
+      : scope.readyIds.length > 0
         ? await getSmallScopeChunks(userId, scope.readyIds, env.SMALL_SCOPE_MAX_TOKENS)
         : await getSmallLibraryChunks(userId, env.SMALL_SCOPE_MAX_TOKENS);
     if (signal?.aborted) {
       return;
     }
-    const scopeMode = wholeScope ? "whole" : "retrieved";
-    const chunks = wholeScope ? rankedFirst(retrieval.chunks, wholeScope) : retrieval.chunks;
+    const scopeMode = scan ? "findAll" : wholeScope ? "whole" : "retrieved";
+    const chunks = scan
+      ? scan.items.map(itemToSource)
+      : wholeScope
+        ? rankedFirst(retrieval?.chunks ?? [], wholeScope)
+        : (retrieval?.chunks ?? []);
+
+    if (scan && scan.items.length === 0) {
+      // Nothing matched: the exact not-found reply with the receipt, no answer call (US5).
+      emit("token", { text: NOT_FOUND_MESSAGE });
+      const savedNone = await saveAssistantReply({
+        userId,
+        conversationId,
+        content: NOT_FOUND_MESSAGE,
+        status: "NOT_FOUND",
+        notice: scope.notice,
+        coverage: scan.coverage,
+        reaskedFromMessageId: reaskMessageId ?? null,
+      });
+      emit("final", savedNone);
+      logFindAllDone(conversationId, savedNone.messageId, "NOT_FOUND", scan, 0, answerStart);
+      return;
+    }
 
     const belowThreshold =
+      !scan &&
       !wholeScope &&
+      retrieval !== null &&
       (retrieval.chunks.length === 0 ||
         (retrieval.bestSimilarity < retrieval.minRelevance && retrieval.keywordCount === 0));
 
@@ -316,7 +443,7 @@ export async function answerQuestionStream(
         notice: scope.notice,
         reaskedFromMessageId: reaskMessageId ?? null,
       });
-      emit("final", savedNotFound);
+      emit("final", { ...savedNotFound, listHint: isListQuestion(question) });
       logger.info(
         {
           conversationId,
@@ -325,9 +452,7 @@ export async function answerQuestionStream(
           scopeMode,
           isFollowUp: history.length > 0,
           rewriteMs,
-          retrievalMode: retrieval.retrievalMode,
-          embedMs: retrieval.timing.embedMs,
-          sqlMs: retrieval.timing.sqlMs,
+          ...retrievalLog,
           firstTokenMs: Date.now() - answerStart,
           totalMs: Date.now() - answerStart,
         },
@@ -357,11 +482,13 @@ export async function answerQuestionStream(
     }
     const { trimmedSources, trimmedTurns } = fitted;
 
-    emit("status", {
-      stage: "found",
-      text: "Found relevant passages",
-      detail: foundDetail(fitted.chunks),
-    });
+    if (!scan) {
+      emit("status", {
+        stage: "found",
+        text: "Found relevant passages",
+        detail: foundDetail(fitted.chunks),
+      });
+    }
 
     const sources: CitationSourceInput[] = fitted.chunks.map((chunk, idx) => ({
       markerId: idx + 1,
@@ -404,10 +531,16 @@ export async function answerQuestionStream(
       status: validated.status,
       notice: scope.notice,
       verification: validated.verification,
+      // If the answer had to drop items to fit, the receipt says how many it shows.
+      coverage: scan ? { ...scan.coverage, itemsShown: fitted.chunks.length } : null,
       reaskedFromMessageId: reaskMessageId ?? null,
       citations: validated.markers,
     });
-    emit("final", saved);
+    emit("final", { ...saved, listHint: !scan && isListQuestion(question) });
+    if (scan) {
+      logFindAllDone(conversationId, saved.messageId, saved.status, scan, fitted.chunks.length, answerStart);
+      return;
+    }
     logger.info(
       {
         conversationId,
@@ -419,9 +552,7 @@ export async function answerQuestionStream(
         trimmedTurns,
         scopeMode,
         rewriteMs,
-        retrievalMode: retrieval.retrievalMode,
-        embedMs: retrieval.timing.embedMs,
-        sqlMs: retrieval.timing.sqlMs,
+        ...retrievalLog,
         firstTokenMs: firstTokenMs ?? Date.now() - answerStart,
         totalMs: Date.now() - answerStart,
       },

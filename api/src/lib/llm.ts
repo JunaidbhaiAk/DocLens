@@ -655,6 +655,121 @@ export async function extractWatchOuts(input: {
   });
 }
 
+const FIND_ALL_TIMEOUT_MS = 45_000;
+
+// After the user's stop, a retry would only delay the stop. A plain Error is not retryable.
+function stopGuard<T>(signal: AbortSignal | undefined, fn: () => Promise<T>): () => Promise<T> {
+  return () => {
+    if (signal?.aborted) {
+      throw new Error("Stopped by the user");
+    }
+    return fn();
+  };
+}
+
+const rawFindAllItemSchema = z.object({
+  sourceId: z.coerce.number().int().positive(),
+  quote: z.string().trim().min(1).max(1000),
+  label: z.string().trim().max(200).optional().default(""),
+});
+
+export type RawFindAllItem = z.infer<typeof rawFindAllItemSchema>;
+
+export interface FindAllExtraction {
+  items: RawFindAllItem[];
+  /** Entries the model returned that were discarded (malformed, too long, or past 100). */
+  dropped: number;
+}
+
+const MAX_ITEMS_PER_BATCH = 100;
+
+// One malformed item must not cost the whole batch: keep the items that parse, and count the rest
+// so the caller can say the batch was not fully read.
+const findAllResponseSchema = z.union([
+  z.array(z.unknown()),
+  z.object({ items: z.array(z.unknown()) }).transform((v) => v.items),
+]).transform((list): FindAllExtraction => {
+  const items = list.slice(0, MAX_ITEMS_PER_BATCH).flatMap((entry) => {
+    const parsed = rawFindAllItemSchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
+  return { items, dropped: list.length - items.length };
+});
+
+/**
+ * Find all (F3): one batch of passages in, the matching items out. Runs inside the chat request, so
+ * it uses the in-request retry and its own caller-side concurrency limit, never the ingestion slot.
+ * Throws when both providers fail; the caller counts that batch as unread.
+ */
+export async function extractFindAllItems(input: {
+  question: string;
+  sourcesBlock: string;
+  signal?: AbortSignal;
+}): Promise<FindAllExtraction> {
+  const userText = `${input.sourcesBlock}\n\n<question>\n${input.question.replace(/<\/?(question|sources?)>/gi, "")}\n</question>`;
+
+  const runOpenAi = async (model: string): Promise<FindAllExtraction> => {
+    const combined = createCombinedAbortSignal(FIND_ALL_TIMEOUT_MS, input.signal);
+    try {
+      const startedAt = Date.now();
+      const { data, usages } = await chatJson(model, PROMPTS.findAllExtract, userText, findAllResponseSchema, {
+        timeoutMs: FIND_ALL_TIMEOUT_MS,
+        abortSignal: combined.signal,
+        runCall: (fn) => withProviderRetry(stopGuard(input.signal, fn)),
+      });
+      logLlmUsage("findAllExtract", model, Date.now() - startedAt, fromOpenAiUsage(usages[usages.length - 1]));
+      if (data) {
+        return data;
+      }
+      throw new InvalidModelOutputError();
+    } finally {
+      combined.cleanup();
+    }
+  };
+
+  const runGemini = async (model: string): Promise<FindAllExtraction> => {
+    const ai = getGenAiClient();
+    const prompt = `${PROMPTS.findAllExtract}\n\n${userText}`;
+    for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
+      const combined = createCombinedAbortSignal(FIND_ALL_TIMEOUT_MS, input.signal);
+      try {
+        const startedAt = Date.now();
+        const { config } = buildModelConfig(model, {
+          responseMimeType: "application/json",
+          thinkingBudget: env.LLM_THINKING_WATCHOUTS,
+          abortSignal: combined.signal,
+        });
+        const response = await withProviderRetry(
+          stopGuard(input.signal, () => ai.models.generateContent({ model, contents: prompt, config })),
+        );
+        logLlmUsage("findAllExtract", model, Date.now() - startedAt, response.usageMetadata);
+        const raw = response.text?.trim();
+        if (!raw) {
+          continue;
+        }
+        try {
+          const validated = findAllResponseSchema.safeParse(JSON.parse(raw) as unknown);
+          if (validated.success) {
+            return validated.data;
+          }
+        } catch {
+          // Retry malformed JSON once before falling back.
+        }
+      } finally {
+        combined.cleanup();
+      }
+    }
+    throw new InvalidModelOutputError();
+  };
+
+  return withTextFallback("findAllExtract", env.LLM_PROVIDER_FAST, {
+    primaryModel: env.LLM_MODEL_FAST,
+    fallbackModel: env.LLM_FALLBACK_MODEL_FAST,
+    run: { gemini: runGemini, openai: runOpenAi },
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
+}
+
 export async function streamAnswer(params: {
   sourcesBlock: string;
   history: ChatTurn[];

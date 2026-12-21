@@ -46,6 +46,7 @@ export async function streamChatQuestion(
   handlers: StreamHandlers,
   signal?: AbortSignal,
   reaskMessageId?: string,
+  findAll = false,
 ): Promise<boolean> {
   const res = await fetch(`/api/conversations/${conversationId}/messages`, {
     method: "POST",
@@ -53,6 +54,7 @@ export async function streamChatQuestion(
     body: JSON.stringify({
       question,
       ...(reaskMessageId ? { reaskMessageId } : {}),
+      ...(findAll ? { findAll: true } : {}),
     }),
     credentials: "include",
     signal,

@@ -238,5 +238,40 @@
     "expect": "answer",
     "mustContain": ["Maya Lin"],
     "doc": "untrusted-notes"
+  },
+  {
+    "id": 30,
+    "category": "find_all_list",
+    "findAll": true,
+    "receipt": "complete",
+    "question": "In the benefits handbook, list every per-day and per-night spending cap for travel.",
+    "expect": "answer",
+    "mustContain": ["90", "240", "80"],
+    "mustNotContain": ["$75"]
+  },
+  {
+    "id": 31,
+    "category": "find_all_list",
+    "findAll": true,
+    "receipt": "complete",
+    "question": "In the tenancy agreement, list every lock-in period and notice period.",
+    "expect": "answer",
+    "mustContain": ["11", "2-month|2 month|two-month|two month"]
+  },
+  {
+    "id": 32,
+    "category": "find_all_not_found",
+    "findAll": true,
+    "receipt": "complete",
+    "question": "List every stock option grant mentioned in the benefits handbook.",
+    "expect": "not_found"
+  },
+  {
+    "id": 33,
+    "category": "find_all_over_cap",
+    "findAll": true,
+    "receipt": "capped",
+    "question": "List every money amount that appears in any of my documents.",
+    "expect": "answer"
   }
 ]

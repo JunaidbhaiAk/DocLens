@@ -276,6 +276,18 @@ export interface OutdatedInfoDto {
   reaskMessageId: string | null;
 }
 
+// Find all (F3): the receipt text is built on the server from counts only.
+export interface CoverageDto {
+  read: number;
+  total: number;
+  failed: number;
+  documents: number;
+  itemsFound: number;
+  itemsShown: number;
+  receipt: string;
+  incomplete: boolean;
+}
+
 export interface MessageDto {
   id: string;
   role: "USER" | "ASSISTANT";
@@ -283,6 +295,9 @@ export interface MessageDto {
   status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
   notice: string | null;
   verification: VerificationSummary | null;
+  coverage: CoverageDto | null;
+  /** A normal answer to a list-like question: offer "Search every passage". */
+  listHint: boolean;
   reaskedFromMessageId: string | null;
   outdatedInfo: OutdatedInfoDto | null;
   createdAt: string;
@@ -302,6 +317,7 @@ export type SseStatusPayload =
       };
     }
   | { stage: "notFound"; text: string; detail?: { documentsSearched: number } }
+  | { stage: "reading"; text: string; detail?: { read: number; total: number } }
   | { stage: "writing"; text: string }
   | { stage: "verifying"; text: string };
 
@@ -310,6 +326,8 @@ export interface SseFinalPayload {
   content: string;
   status: "COMPLETE" | "NOT_FOUND" | "REDACTED" | "ERROR";
   verification?: VerificationSummary | null;
+  coverage?: CoverageDto | null;
+  listHint?: boolean;
   reaskedFromMessageId?: string | null;
   outdatedInfo?: OutdatedInfoDto | null;
   citations: CitationDto[];

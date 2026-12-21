@@ -18,6 +18,7 @@ interface MessageListProps {
   onCloseInlinePreview?: () => void;
   onOpenPdf?: (citation: CitationDto) => void;
   onReask?: (reaskMessageId: string, question: string) => void;
+  onFindAll?: (question: string) => void;
   suggestedQuestions: string[];
   onPickQuestion: (question: string) => void;
   onRetryQuestion?: (question: string) => void;
@@ -39,6 +40,7 @@ export function MessageList({
   onCloseInlinePreview,
   onOpenPdf,
   onReask,
+  onFindAll,
   suggestedQuestions,
   onPickQuestion,
   onRetryQuestion,
@@ -129,6 +131,12 @@ export function MessageList({
     return flattened;
   }, [messages, messagesById]);
 
+  // The "Search every passage" hint stays on the newest answer only, so older list answers stay quiet.
+  const latestAssistantId = useMemo(
+    () => [...messages].reverse().find((m) => m.role === "ASSISTANT")?.id ?? null,
+    [messages],
+  );
+
   const jumpToBottom = () => {
     nearBottomRef.current = true;
     setShowJumpButton(false);
@@ -215,6 +223,11 @@ export function MessageList({
                       }
                       onRetry={
                         u && onRetryQuestion ? () => onRetryQuestion(u.content) : undefined
+                      }
+                      onFindAll={
+                        u && onFindAll && a.id === latestAssistantId
+                          ? () => onFindAll(u.content)
+                          : undefined
                       }
                     />
                   </div>

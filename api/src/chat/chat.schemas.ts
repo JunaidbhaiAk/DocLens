@@ -24,13 +24,15 @@ export const updateConversationSchema = z.object({
 const questionBodySchema = z.object({
   question: z.string().trim().min(1, "Question cannot be empty."),
   reaskMessageId: z.string().uuid("Invalid re-ask message ID.").optional(),
+  findAll: z.boolean().optional().default(false),
 });
 
 export function parseAskQuestionBody(body: unknown): {
   question: string;
   reaskMessageId?: string;
+  findAll: boolean;
 } {
-  const { question, reaskMessageId } = questionBodySchema.parse(body);
+  const { question, reaskMessageId, findAll } = questionBodySchema.parse(body);
   if (question.length > 2000) {
     throw new AppError(
       400,
@@ -38,5 +40,5 @@ export function parseAskQuestionBody(body: unknown): {
       "Question must be at most 2000 characters.",
     );
   }
-  return { question, ...(reaskMessageId ? { reaskMessageId } : {}) };
+  return { question, findAll, ...(reaskMessageId ? { reaskMessageId } : {}) };
 }

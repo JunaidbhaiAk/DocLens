@@ -58,6 +58,8 @@ async function redactCitationsInTx(
       content: REDACTED_MESSAGE,
       status: "REDACTED",
       verification: Prisma.DbNull,
+      // The Find all receipt holds document ids and item counts derived from the deleted source.
+      coverage: Prisma.DbNull,
     },
   });
 
@@ -79,6 +81,28 @@ async function redactCitationsInTx(
   });
 }
 
+// A Find all receipt names the documents it read, also on replies that have no citation rows
+// (a not-found list, or items that came from other documents), so it is cleared by document id.
+async function scrubCoverageInTx(tx: Prisma.TransactionClient, docIds: string[]): Promise<void> {
+  const owners = await tx.document.findMany({
+    where: { id: { in: docIds } },
+    select: { id: true, userId: true },
+  });
+  const idsByUser = new Map<string, string[]>();
+  for (const doc of owners) {
+    idsByUser.set(doc.userId, [...(idsByUser.get(doc.userId) ?? []), doc.id]);
+  }
+  for (const [userId, ids] of idsByUser) {
+    await tx.$executeRaw`
+      UPDATE "Message"
+      SET "coverage" = NULL
+      WHERE "userId" = ${userId}::uuid
+        AND "coverage" IS NOT NULL
+        AND "coverage"->'documentIds' ?| ${ids}::text[]
+    `;
+  }
+}
+
 export async function deleteDocumentsInTx(
   tx: Prisma.TransactionClient,
   docIds: string[],
@@ -87,6 +111,7 @@ export async function deleteDocumentsInTx(
     return;
   }
   await redactCitationsInTx(tx, { documentId: { in: docIds } });
+  await scrubCoverageInTx(tx, docIds);
   await tx.document.updateMany({
     where: { id: { in: docIds } },
     data: { currentVersionId: null },
