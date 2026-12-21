@@ -31,6 +31,7 @@ const PER_DAY_429 = Object.assign(
 
 describe("TECH-03 A1 — shouldFallback", () => {
   it.each([
+    ["400 (NIM degraded model)", new OpenAiHttpError(400, '{"detail":"DEGRADED function cannot be invoked"}')],
     ["401", new OpenAiHttpError(401, "bad key")],
     ["403", new OpenAiHttpError(403, "suspended")],
     ["404", new OpenAiHttpError(404, "model gone")],
@@ -52,7 +53,6 @@ describe("TECH-03 A1 — shouldFallback", () => {
   });
 
   it.each([
-    ["400", new OpenAiHttpError(400, "bad request")],
     ["422", new OpenAiHttpError(422, "unprocessable")],
     ["plain Error", new Error("boom")],
     ["NO_TEXT", Object.assign(new Error("n"), { code: "NO_TEXT" })],
@@ -242,6 +242,19 @@ describe("TECH-03 A2/A3 — provider fallback on the real llm.ts and embeddings.
       status: 403,
     });
     expect(mockGenerateContent).toHaveBeenCalledTimes(1);
+  });
+
+  it("NIM 400 'DEGRADED function' -> Gemini answers, NIM is not marked down (2026-12-21 outage)", async () => {
+    mockFetch.mockResolvedValueOnce(
+      new Response('{"status":400,"detail":"DEGRADED function cannot be invoked"}', { status: 400 }),
+    );
+    mockGenerateContent.mockResolvedValueOnce({ text: "standalone question" });
+
+    await expect(rewriteQuery(history, "And the notice period?")).resolves.toBe("standalone question");
+    expect(mockGenerateContent).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "gemini-fallback-rewrite" }),
+    );
+    expect(isDown("openai")).toBe(false);
   });
 
   it("both providers marked down: the primary fails, the fallback is still tried (eval Q24 case)", async () => {

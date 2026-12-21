@@ -3,6 +3,8 @@ import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { env } from "../env.js";
 import { imageCoverage } from "./imageCoverage.js";
 import { annotationItems, type PositionedItem } from "./pdfAnnotations.js";
+import { columnReadingOrder } from "./pdfColumns.js";
+import { groupItemsIntoLines, linesToMarkdown, median, type ExtractedLine } from "./pdfLines.js";
 import {
   countNonSpace,
   MIN_TEXT_CHARS,
@@ -17,63 +19,6 @@ const UNREAD_MESSAGE = "Scanned pages couldn't be read right now. Please try aga
 export interface ParsePdfOptions {
   /** Last background attempt: finish with what was read instead of asking for a retry. */
   finalAttempt?: boolean;
-}
-
-interface ExtractedLine {
-  y: number;
-  text: string;
-  maxHeight: number;
-  items: PositionedItem[];
-}
-
-function median(values: number[], fallback: number): number {
-  if (values.length === 0) {
-    return fallback;
-  }
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted[mid] ?? fallback;
-}
-
-function groupItemsIntoLines(items: PositionedItem[], medianHeight: number): ExtractedLine[] {
-  const tolerance = Math.max(2, medianHeight * 0.45);
-  const sorted = [...items].sort((a, b) => b.y - a.y || a.x - b.x);
-  const rows: PositionedItem[][] = [];
-
-  for (const item of sorted) {
-    const currentRow = rows[rows.length - 1];
-    const anchor = currentRow?.[0];
-    if (!currentRow || !anchor || Math.abs(anchor.y - item.y) > tolerance) {
-      rows.push([item]);
-    } else {
-      currentRow.push(item);
-    }
-  }
-
-  return rows.map((row) => {
-    const ordered = [...row].sort((a, b) => a.x - b.x);
-    let text = "";
-    let prevEnd = 0;
-    let maxHeight = 0;
-
-    for (const item of ordered) {
-      if (text.length > 0 && item.x - prevEnd > Math.max(2, item.height * 0.25)) {
-        text += " ";
-      }
-      text += item.str;
-      prevEnd = item.x + item.width;
-      if (item.height > maxHeight) {
-        maxHeight = item.height;
-      }
-    }
-
-    return {
-      y: ordered[0]?.y ?? 0,
-      text: text.replace(/\s+/g, " ").trim(),
-      maxHeight,
-      items: ordered,
-    };
-  });
 }
 
 function classifyPage(
@@ -120,6 +65,7 @@ function classifyPage(
 function extractPageText(
   rawItems: unknown[],
   annotations: unknown[],
+  pageView?: number[],
 ): { markdown: string; vision: VisionReason | null } {
   const items: PositionedItem[] = [];
   for (const raw of rawItems) {
@@ -166,16 +112,24 @@ function extractPageText(
   const medianCharWidth = median(charWidths, medianHeight * 0.5);
 
   const lines = groupItemsIntoLines(items, medianHeight).filter((line) => line.text.length > 0);
-  const markdownLines = lines.map((line) => {
-    const isHeading =
-      line.maxHeight >= medianHeight * 1.25 &&
-      line.text.length <= 140 &&
-      /[a-zA-Z\p{L}]/u.test(line.text);
-    return isHeading ? `## ${line.text}` : line.text;
-  });
-
-  const markdown = markdownLines.join("\n").trim();
-  return { markdown, vision: classifyPage(lines, medianCharWidth, markdown) };
+  let markdown = linesToMarkdown(lines, medianHeight);
+  const vision = classifyPage(lines, medianCharWidth, markdown);
+  if (vision === null) {
+    // Prose in two columns reads left column, then right. Pages headed to vision are left alone.
+    const textLeft = Math.min(...items.map((item) => item.x));
+    const textRight = Math.max(...items.map((item) => item.x + item.width));
+    const [viewLeft = textLeft, , viewRight = textRight] = pageView ?? [];
+    const columns = columnReadingOrder(lines, {
+      left: viewLeft,
+      width: viewRight - viewLeft,
+      medianHeight,
+      medianCharWidth,
+    });
+    if (columns) {
+      markdown = linesToMarkdown(columns, medianHeight);
+    }
+  }
+  return { markdown, vision };
 }
 
 export async function parsePdf(
@@ -219,7 +173,7 @@ export async function parsePdf(
       const page = await pdfDoc.getPage(pageNum);
       const textContent = await page.getTextContent();
       const annotations = await page.getAnnotations().catch(() => []);
-      const extracted = extractPageText(textContent.items, annotations);
+      const extracted = extractPageText(textContent.items, annotations, page.view);
       pages.push({ page: pageNum, markdown: extracted.markdown });
       if (extracted.vision) {
         visionCandidates.push({ page: pageNum, reason: extracted.vision });

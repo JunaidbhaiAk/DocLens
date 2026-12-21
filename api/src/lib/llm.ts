@@ -158,11 +158,27 @@ function fromOpenAiUsage(usage?: OpenAiUsage): UsageMetaLike | undefined {
   };
 }
 
-export interface TranscribePageInput {
-  pdfBase64: string;
+interface TranscribePageBase {
   /** Lazy: the page is rendered to a PNG only when the NIM vision fallback actually runs. */
   renderPng: () => Promise<string>;
 }
+
+/** A single-page PDF, sent to Gemini inline as application/pdf. */
+interface PdfPageInput extends TranscribePageBase {
+  pdfBase64: string;
+  pngBase64?: undefined;
+}
+
+/**
+ * The page already rendered, sent to Gemini inline as image/png. Used for encrypted PDFs, whose
+ * page copied with pdf-lib comes out blank.
+ */
+interface PngPageInput extends TranscribePageBase {
+  pdfBase64?: undefined;
+  pngBase64: string;
+}
+
+export type TranscribePageInput = PdfPageInput | PngPageInput;
 
 export interface TranscribePageResult {
   text: string;
@@ -173,6 +189,11 @@ export interface TranscribePageResult {
 // not application/pdf, so the fallback (LLM_MODEL_VISION_FALLBACK) gets the page rendered to PNG.
 export async function transcribePage(input: TranscribePageInput): Promise<TranscribePageResult> {
   let provider: Provider = "gemini";
+
+  const geminiPage =
+    input.pngBase64 === undefined
+      ? { mimeType: "application/pdf", data: input.pdfBase64 }
+      : { mimeType: "image/png", data: input.pngBase64 };
 
   const runGemini = async (model: string): Promise<string> => {
     const ai = getGenAiClient();
@@ -190,7 +211,7 @@ export async function transcribePage(input: TranscribePageInput): Promise<Transc
               role: "user",
               parts: [
                 { text: PROMPTS.transcribePage },
-                { inlineData: { mimeType: "application/pdf", data: input.pdfBase64 } },
+                { inlineData: geminiPage },
               ],
             },
           ],
