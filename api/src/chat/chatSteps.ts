@@ -29,3 +29,8 @@ export function foundDetail(chunks: RetrievedChunk[]) {
     pages: [...pages.values()],
   };
 }
+
+// Find all progress (F3): counts only, like every other status detail.
+export function readingDetail(read: number, total: number) {
+  return { read, total };
+}

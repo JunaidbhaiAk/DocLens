@@ -80,6 +80,11 @@ export async function retrieveChunks(
   userId: string,
   rawQuery: string,
   scopeDocumentIds: string[],
+  // Find all asks for the whole RRF candidate list (no per-document limit) to read the likeliest chunks first.
+  limits: { topK: number; perDocument: number } = {
+    topK: env.RETRIEVAL_TOP_K,
+    perDocument: MAX_CHUNKS_PER_DOC,
+  },
 ): Promise<RetrievalResult> {
   // Same normalization as the stored text, so look-alike hyphens and ligatures still match.
   const query = normalizeText(rawQuery);
@@ -152,11 +157,11 @@ export async function retrieveChunks(
   const countPerDoc = new Map<string, number>();
 
   for (const item of sorted) {
-    if (selected.length >= env.RETRIEVAL_TOP_K) {
+    if (selected.length >= limits.topK) {
       break;
     }
     const docCount = countPerDoc.get(item.chunk.documentId) ?? 0;
-    if (docCount >= MAX_CHUNKS_PER_DOC) {
+    if (docCount >= limits.perDocument) {
       continue;
     }
     countPerDoc.set(item.chunk.documentId, docCount + 1);
@@ -237,6 +242,70 @@ export async function getSmallLibraryChunks(
   maxTokens: number,
 ): Promise<RetrievedChunk[] | null> {
   return getWholeScopeChunks(userId, Prisma.empty, maxTokens);
+}
+
+export interface FindAllChunkList {
+  /** At most `cap` chunks: `ranked` first, then the rest by document and chunk index. */
+  chunks: RetrievedChunk[];
+  /** Every current chunk in scope, before the cap. */
+  total: number;
+  /** Documents in scope that have current chunks. */
+  documents: number;
+}
+
+/**
+ * Find all (F3): the chunks to read, with exactly the section 7.2 filter. `ranked` comes from
+ * `retrieveChunks` (same filter), so it only decides the order the cap cuts in.
+ */
+export async function listFindAllChunks(
+  userId: string,
+  scopeDocumentIds: string[],
+  ranked: RetrievedChunk[],
+  cap: number,
+): Promise<FindAllChunkList> {
+  const scopeFilter =
+    scopeDocumentIds.length > 0
+      ? Prisma.sql`AND c."documentId" = ANY(${scopeDocumentIds}::uuid[])`
+      : Prisma.empty;
+
+  const counts = await prisma.$queryRaw<Array<{ total: number; documents: number }>>`
+    SELECT COUNT(*)::int AS total, COUNT(DISTINCT c."documentId")::int AS documents
+    FROM "Chunk" c
+    JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
+    WHERE c."userId" = ${userId}::uuid
+      ${scopeFilter}
+  `;
+  const total = counts[0]?.total ?? 0;
+  const documents = counts[0]?.documents ?? 0;
+
+  const head = ranked.slice(0, cap);
+  const room = cap - head.length;
+  if (room <= 0 || total <= head.length) {
+    return { chunks: head, total, documents };
+  }
+
+  const headIds = head.map((c) => c.chunkId);
+  const rest = await prisma.$queryRaw<RetrievedChunk[]>`
+    SELECT
+      c.id AS "chunkId",
+      c."documentId",
+      c."versionId",
+      d.title AS "documentTitle",
+      dv."versionNumber",
+      c.content,
+      c."sectionPath",
+      c."pageStart",
+      c."pageEnd"
+    FROM "Chunk" c
+    JOIN "Document" d ON d.id = c."documentId" AND d."currentVersionId" = c."versionId"
+    JOIN "DocumentVersion" dv ON dv.id = c."versionId"
+    WHERE c."userId" = ${userId}::uuid
+      ${scopeFilter}
+      AND c.id <> ALL(${headIds}::uuid[])
+    ORDER BY c."documentId" ASC, c."chunkIndex" ASC
+    LIMIT ${room}
+  `;
+  return { chunks: [...head, ...rest], total, documents };
 }
 
 export async function getVersionChunksForDiff(userId: string, versionId: string) {
