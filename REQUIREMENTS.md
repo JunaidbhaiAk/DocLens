@@ -45,7 +45,7 @@ monorepo tooling or a shared package, a reranker, LangChain/LlamaIndex, React Qu
 - OAuth, email verification, password reset: needs email infrastructure and slows down reviewers.
 - XLSX/PPTX/images/handwriting: each needs its own parser.
 - Answering from general knowledge: contradicts U1.
-- Whole-document "summarize everything" analysis: a different architecture from top-k RAG.
+- Whole-document "summarize everything" analysis: a different architecture from top-k RAG. Find all (F3, §7.7) reads every passage in scope only to list matches, each quoted and cited.
 - Self-hosted models: quality and time.
 
 ---
@@ -58,6 +58,7 @@ See `api/prisma/schema.prisma`. Key points:
 - `Chunk.embedding` is `Unsupported("vector(1536)")?` (Gemini) and `Chunk.embeddingAlt` is `Unsupported("vector(2048)")?` (NIM fallback). Both are nullable, because a provider can be down at upload time; a backfill job fills the gap. They're written and read **only via raw SQL**, and a question searches the column of the provider that embedded it.
 - Chunks of a **pending** version exist before the swap but are invisible, because retrieval joins on `currentVersionId`.
 - `MessageCitation` stores a snapshot (title, version number, pages, quote) so the UI can render history without joins. All of it is purged when the source is deleted.
+- `Message.coverage` (nullable JSON) holds the Find all receipt (§7.7): counts and document ids only, never text.
 - Emails are stored lowercase and trimmed.
 
 ---
@@ -212,6 +213,7 @@ event: error   data: {"code","message"}
 | `searching`     | before retrieval                                  | none                                                                        |
 | `found`         | retrieval passed the relevance threshold, or the small scope was sent whole | `{ passages, documents: [{id,title}], pages: [{documentId,title,page}] }` (at most 6 pages) |
 | `notFound`      | below threshold, before the not-found `token` + `final` | `{ documentsSearched }`                                              |
+| `reading`       | Find all only (§7.7), while passages are scanned, at most about once a second | `{ read, total }`                                  |
 | `writing`       | before the answer streams                         | none                                                                        |
 | `verifying`     | after the answer streams, before citation checks  | none                                                                        |
 
@@ -242,7 +244,16 @@ Sources are formatted as `<source id="1" document="…" version="2" pages="4-5" 
 - `[n]` becomes a `CitationChip` (hover: document · vN · p.X). Clicking it opens the `SourcePanel` with the quote and an "Open document" button, which opens `PdfViewer` at `pageStart`. DOCX/TXT sources show the quote and section instead.
 - NOT_FOUND answers use a neutral style with tips: rephrase, check the chat's document scope, or wait for processing.
 - Citations from a superseded version show a "superseded" badge. Deleted sources show "source deleted".
-- Every answer shows a footer: "From N passages in M documents".
+- Every answer shows a footer: "From N passages in M documents". A Find all answer shows its coverage receipt instead (§7.7).
+
+### 7.7 Find all (F3, `docs/requirements/F3-find-all.md`)
+
+- Requested per message (`findAll: true` in the request body, from the composer's "Find all" toggle). Never switched on automatically.
+- Reads every current chunk in scope with the §7.2 filter, up to `FIND_ALL_MAX_CHUNKS` (400). Over the cap, chunks are read in retrieval order first, so the receipt reports the shortfall.
+- The fast model extracts matching items from batches (`PROMPTS.findAllExtract`, JSON, zod). An item whose quote is not verbatim in its chunk is dropped. Duplicates are merged. A batch that fails after retry and fallback is counted as unread, not fatal.
+- The items become the sources of a normal answer (`PROMPTS.answer`, citation validator, number check). Zero items → the not-found reply without an answer call.
+- The `final` event and `Message.coverage` carry the receipt: passages read and total, documents, items found and shown. Copy: "Read 214 of 214 passages in 3 documents. Found 7 items."; partial reads add the percent and "The list may be incomplete."
+- A normal answer to a list-like question carries a hint flag in `final`; the UI offers "Search every passage", which re-asks with Find all.
 
 ---
 
@@ -359,4 +370,4 @@ It writes `eval/results.md` with answer accuracy, not-found precision and recall
 4. Document text goes to the AI providers, and their retention policies apply. Deleting in DocLens can't delete provider-side logs.
 5. Backups would keep deleted data. There's no app-level encryption at rest in v1.
 6. One Postgres instance and exact vector search: fine per user today, but needs an ANN index past roughly 50k chunks per user.
-7. Top-k retrieval can't answer "across all 200 pages" questions completely.
+7. Top-k retrieval can't answer "across all 200 pages" questions completely. Find all (§7.7) reads everything in scope up to `FIND_ALL_MAX_CHUNKS` and says when it didn't.
