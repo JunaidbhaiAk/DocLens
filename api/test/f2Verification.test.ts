@@ -86,6 +86,18 @@ describe("F2 Verified Answers — Number Check, Calculation Check & Supporting T
     });
   });
 
+  it("a sum written with unit words between the numbers is checked as a calculation (eval Q26)", () => {
+    const hotel: VerificationSourceInput[] = [
+      { markerId: 1, documentTitle: "h", sectionPath: null, content: "| Meals | $75 per day |\n| Hotel | $240 per night |" },
+    ];
+    expect(verifyAnswerNumbers("$75 per day + $240 per night = $315 [1]", hotel)).toMatchObject({
+      unverifiedCount: 0,
+      badCalculations: 0,
+    });
+    // A bare result is still unverifiable, which is why the answer prompt requires the calculation.
+    expect(verifyAnswerNumbers("The combined total is $315 [1].", hotel)?.unverifiedCount).toBe(1);
+  });
+
   it("AC3 & AC4: validates correct multi-source arithmetic and catches wrong calculations", () => {
     const good = verifyAnswerNumbers("7,500 [1] × ₹375 [2] = ₹28,12,500", SOURCES);
     expect(good).toEqual({

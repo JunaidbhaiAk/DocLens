@@ -28,11 +28,14 @@ export function buildSourcesBlock(chunks: RetrievedChunk[]): string {
   );
 }
 
+/** The latest question and reply: what a follow-up's "it" or "that one" usually points at. */
+const KEEP_RECENT_TURNS = 2;
+
 /**
- * Makes sources + question + history fit `maxTokens` instead of refusing: the lowest-ranked sources
- * go first (down to the best one), then the oldest history turns. Null only when the best source
- * and the question alone do not fit. Pure; marker ids are built from the trimmed list, so they stay
- * contiguous.
+ * Makes sources + question + history fit `maxTokens` instead of refusing. Evidence outranks
+ * history: the oldest turns go first (down to the latest exchange), then the lowest-ranked sources
+ * (down to the best one), then the latest exchange. Null only when the best source and the question
+ * alone do not fit. Pure; marker ids are built from the trimmed list, so they stay contiguous.
  */
 export function fitContext(input: {
   chunks: RetrievedChunk[];
@@ -48,6 +51,9 @@ export function fitContext(input: {
     questionTokens +
     history.reduce((sum, turn) => sum + tokens(turn.content), 0);
 
+  while (history.length > KEEP_RECENT_TURNS && total() > input.maxTokens) {
+    history = history.slice(1);
+  }
   while (chunks.length > 1 && total() > input.maxTokens) {
     chunks = chunks.slice(0, -1);
   }

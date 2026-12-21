@@ -168,7 +168,7 @@ describe("Chat & Retrieval API", () => {
 
   it("instructs answer prompt to show cited calculations using only source numbers", () => {
     expect(PROMPTS.answer).toContain("simple arithmetic");
-    expect(PROMPTS.answer).toContain("show the calculation");
+    expect(PROMPTS.answer).toContain("Never state a calculated number on its own");
     expect(PROMPTS.answer).toContain("cite the source of each input number");
   });
 });
