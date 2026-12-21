@@ -36,6 +36,13 @@ async function transcribeSinglePdfPage(
   buffer: Buffer,
   pageIndex: number,
 ): Promise<{ text: string; provider: Provider }> {
+  if (srcPdf.isEncrypted) {
+    // An owner-password PDF opens without a password, but copying its page with pdf-lib carries
+    // streams it cannot decrypt, so Gemini would get a blank page. pdfjs decrypts it, so send the
+    // rendered page as an image instead (the same render the NIM fallback uses).
+    const png = await renderPdfPageToPng(buffer, pageIndex);
+    return transcribePage({ pngBase64: png, renderPng: async () => png });
+  }
   const singlePageDoc = await PDFDocument.create();
   const [copied] = await singlePageDoc.copyPages(srcPdf, [pageIndex]);
   if (!copied) {
