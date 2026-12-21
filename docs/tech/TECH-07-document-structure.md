@@ -141,3 +141,27 @@ rule needs ≥2 gaps per line, so vision never triggers.
    results (23/23, 6/6 incl. Q23, 3/3 follow-ups, F1 3/3, F4 11/11). If a provider outage blocks it,
    report how far it got.
 5. One commit per item (F9, F10, F11, F8, F5, docs/eval), conventional messages.
+
+## Verification (2026-12-21, branch `tech/doc-structure`)
+
+**Built as specified, with these differences**
+
+- F11: the installed mammoth exposes only `level` and `isOrdered` on `paragraph.numbering` (no `numId`), so the label is computed from `numbering.xml` and written into `word/document.xml` before mammoth reads it, instead of in `transformDocument`. Counters are kept per list definition (`w:abstractNum`), not per `w:num`, because that is how Word continues a list; a start override restarts it. See `decisions.md`.
+- F5: a third guard was added (at least 40% of cased line starts are lower case on each side, i.e. the text flows mid-sentence). The spec's two guards alone reordered a form with long labels and long values. The audit's `pdf-twocol.pdf` has 4 lines per column (spec minimum 6), so it is left unchanged by design; the tests and real-stack check use a generated 8-line two-column page.
+- F11 headings: turndown's escaped dot in a heading ("# 2\. Termination") is unescaped so section names read "2. Termination".
+
+**Tests:** `cd api && npm run typecheck && npm test`: 37 files, 258 tests pass. `cd web && npm run typecheck`: clean.
+
+**F5 regression (before/after text-layer extraction):** 32 PDFs, 52 pages: every `eval/docs` PDF (and `v2`), every committed fixture PDF, every audit PDF, and 12 synthetic layouts (invoices, forms, letter, sidebar, bullets, receipt, single column, prose). Result: **no difference** on the `eval/docs` PDFs, the committed fixtures and the audit PDFs. Synthetic: the two real two-column prose pages changed as intended; invoices, forms (short and long labels), letter, sidebar, bullets, receipt and single column are identical. One known case also changed: a synthetic table whose cells are long wrapped sentences with a clear gutter (geometrically the same as two columns of prose).
+
+**Real stack** (own test user, deleted afterwards; NIM chat and embeddings returned HTTP 400 "DEGRADED function cannot be invoked", Gemini models, chat and embeddings returned 200, so every call below was served by Gemini after the 400 fallback: answers by `gemini-3.5-flash`, vision, overview and watch-outs by `gemini-3.1-flash-lite`, vector retrieval on the Gemini column):
+
+| Item | Question | Cited answer |
+| --- | --- | --- |
+| F9 | Who sent the letter, and what is the reference number? | "sent by the dispatch team at Northwind Supplies Ltd [1]. The reference number is NW-2024-17 [1]." (header and footer text in the chunk; page number absent) |
+| F10 | Excess for the Silver plan? | "the excess for the Silver plan (all limits) is 900 [1][2]" (the merged "Silver (all limits)" value is repeated under Limit and Excess, and 900 sits under Excess) |
+| F11 | What does clause 2.1 say? | "Clause 2.1 states that either party may end the agreement with 60 days notice [2]." (chunk `2.1 Either party may end this agreement with 60 days notice.`) |
+| F8 | Price of the Premium plan (owner-password PDF, table-like page read through vision) | "GBP 89.00 [1]", citing page 1; Gemini received `image/png` (transcribePage, 2.1 s) |
+| F5 | What does the landlord do with the deposit? (right-hand column) | "keeps the deposit of 1,800 pounds in a government protected scheme and returns it within ten days ... [1]" |
+
+**Eval** (`eval/run-eval.ts`, results in `eval/results.md`): run 1 was cut short by a Gemini free-tier daily quota (`gemini-3.5-flash`, 20 requests per day, "retry in 1h50m") because NIM is degraded and every answer fell back to it: Q1-Q8, Q11 and Q12 passed (10/23), the rest returned ERROR (quota, not content). Run 2 set `LLM_FALLBACK_MODEL_ANSWER=gemini-3.1-flash-lite` for the api container (a shell override, not committed) and gave: answer accuracy 23/23, not-found precision 6/6 and recall 6/6 (Q23 included), citations 23/23, follow-ups 3/3, F1 what-changed 3/3, supporting-text coverage 29/29. F4 in that run was 6/11: the insurance policy's watch-outs were saved as UNAVAILABLE after a transient Gemini timeout ("Provider marked down", status null), unrelated to the change (its extracted text is identical before and after). A targeted re-upload of `home-insurance-policy.pdf` gave watch-outs READY with 5/5 curated clauses and the roof-limits link, which with tenancy 4/4 and handbook 2/2 from the run is 11/11. The answer model differs from TECH-06 (NIM `nemotron-3-ultra` then), so latency and wording are not comparable.
