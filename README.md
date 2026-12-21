@@ -86,6 +86,14 @@ flowchart LR
 - Otherwise `streamAnswer` validates total prompt context (`history + <sources> + <question> <= MAX_CONTEXT_TOKENS` = `6000`) and streams tokens over SSE (`event: token`) through the Next.js `/api` rewrite (`Cache-Control: no-transform`, `res.flushHeaders()`).
 - After generation, pure `validateCitations` strips out-of-range `[n]` markers, replaces answers with 0 valid markers with `"I couldn't find this in your documents."`, stores `MessageCitation` snapshots (title, version, pages, 300-char quote), and sends `event: final` so the UI displays the exact validated text.
 
+### 3b. Find all (`F3`, `api/src/chat/findAll.ts`, `findAll.service.ts`)
+
+- Top-k retrieval can silently miss the 9th match of a list question, so a per-message **Find all** toggle in the composer (never automatic) reads every current chunk in scope instead: the same `userId` + current-version + scope filter as retrieval, ordered with the normal RRF-ranked chunks first, then the rest by document and chunk index, up to `FIND_ALL_MAX_CHUNKS` (default `400`).
+- Chunks go to the fast model in batches of at most 12 chunks / about 6k tokens, three batches at a time, with the in-request retry and provider fallback. Each returned item must carry a quote that is a verbatim substring of its chunk (else it is dropped, as in watch-outs); duplicates are merged; a batch that still fails is counted as unread, not fatal. The stop button cancels the scan and no further batch starts.
+- The kept items become the numbered sources of a normal answer, so the citation validator, number check and supporting text all still run. No items means the exact not-found reply without calling the answer model.
+- A **coverage receipt** under the answer says how much was read ("Read 214 of 214 passages in 3 documents. Found 7 items."; over the cap or after failed batches it shows the percent and "The list may be incomplete."). It is saved on `Message.coverage` as counts and document ids only, so it survives a reload. A normal answer to a list-like question ("list all…", "how many…") shows "This list may be incomplete. Search every passage", which re-asks with Find all.
+- Limits: one Find all per user at a time (in-memory, single API process), status events carry counts only, never passage text.
+
 ### 4. Versions & Deletion (`api/src/documents/`)
 
 - **Version swap & What Changed (`F1`):** Uploading a new version checks for active `QUEUED`/`PROCESSING` versions (`409 VERSION_PROCESSING`) and identical `sha256` hashes (`409 DUPLICATE_VERSION`).
@@ -126,7 +134,7 @@ Full decision log lives in [docs/decisions.md](docs/decisions.md). Key trade-off
 4. Document text is sent to Google Gemini APIs under provider retention terms; deleting a document in DocLens cannot delete provider-side logs.
 5. Database/volume backups retain deleted bytes until rotated; v1 has no application-level encryption at rest.
 6. Exact `pgvector` scan per user is fast today, but would need an ANN index past roughly 50k chunks per user.
-7. Top-k retrieval (`RETRIEVAL_TOP_K=8`) cannot exhaustively answer global aggregation questions spanning hundreds of pages.
+7. Top-k retrieval (`RETRIEVAL_TOP_K=8`) cannot exhaustively answer global aggregation questions spanning hundreds of pages. Find all (F3) reads everything in scope up to `FIND_ALL_MAX_CHUNKS` and prints a coverage receipt; it can still miss an item the fast model does not extract, or a batch that fails, and says so only for the failures and the cap.
 
 ---
 
@@ -141,7 +149,7 @@ cd api
 npm run typecheck && npm test
 ```
 
-Current suite: **34 test files, 227 tests passing** (unit + Postgres integration tests covering auth, upload, chunker, ingestion, retrieval, citations, chat/steps/SSE, folders, limits, isolation, versioning, deletion, edge cases, F1/F2/F4, and TECH-03–TECH-06).
+Current suite: **41 test files, 315 tests passing** (unit + Postgres integration tests covering auth, upload, chunker, ingestion, retrieval, citations, chat/steps/SSE, folders, limits, isolation, versioning, deletion, edge cases, F1/F2/F3/F4, and TECH-03–TECH-06).
 
 Web typecheck:
 
@@ -168,6 +176,10 @@ Observed results from [eval/results.md](eval/results.md) (29 questions across PD
 | Citation correctness | 100.0% | 23/23 |
 | F1 v2 number changes | 100.0% | 3/3 |
 | F4 watch-out recall | 100.0% | 11/11 |
+| F3 Find all list recall (5 expected items, all cited) | 100.0% | 5/5 |
+| F3 Find all questions passing (list, list, not-found; receipt checked) | 100.0% | 3/3 |
+
+The Find all questions (30–33) are scored apart from the 29 above so those metrics stay comparable. The over-cap receipt cannot be exercised with the default cap of 400 (the eval library has 21 passages), so Q33 is skipped unless the API runs with a lowered `FIND_ALL_MAX_CHUNKS` and the eval is told the same number: `FIND_ALL_MAX_CHUNKS=10 docker compose up -d api`, then `EVAL_FIND_ALL_CAP=10 EVAL_RESULTS_FILE=results-f3-overcap.md ./api/node_modules/.bin/tsx eval/run-eval.ts` (committed as [eval/results-f3-overcap.md](eval/results-f3-overcap.md): "Read 10 of 21 passages (48%) in 6 documents. ... The list may be incomplete.").
 
 ---
 
