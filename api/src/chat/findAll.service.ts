@@ -41,6 +41,9 @@ export interface FindAllScan {
   coverage: StoredCoverage;
   batches: number;
   failedBatches: number;
+  allFailed: boolean;
+  /** The last batch error, so the caller can classify it (daily quota or unavailable). */
+  lastError: unknown;
   scanMs: number;
 }
 
@@ -117,15 +120,23 @@ export async function scanForItems(params: {
     emitProgress(true);
   }
 
+  // A batch whose model output was partly discarded keeps its valid items but is not "read".
+  const partial = new Set<number>();
+  let lastError: unknown = null;
   await runLimited(batches, FIND_ALL_CONCURRENCY, signal, async (batch, index) => {
     try {
-      const raw = await extractFindAllItems({
+      const { items: raw, dropped } = await extractFindAllItems({
         question,
         sourcesBlock: batchSourcesBlock(batch),
         ...(signal ? { signal } : {}),
       });
       results[index] = verifyBatchItems(raw, batch);
+      if (dropped > 0) {
+        partial.add(index);
+        logger.warn({ batchIndex: index, chunkCount: batch.length, dropped }, "Find all batch output partly discarded");
+      }
     } catch (err) {
+      lastError = err;
       if (!signal?.aborted) {
         const errName = err instanceof Error ? err.name : "UnknownError";
         logger.warn({ batchIndex: index, chunkCount: batch.length, errName }, "Find all batch failed");
@@ -140,7 +151,8 @@ export async function scanForItems(params: {
   emitProgress(true);
 
   const items = mergeItems(results.flatMap((r) => r ?? []));
-  const failedChunks = batches.reduce((sum, b, i) => sum + (results[i] === null ? b.length : 0), 0);
+  const unreadBatch = (i: number) => results[i] === null || partial.has(i);
+  const failedChunks = batches.reduce((sum, b, i) => sum + (unreadBatch(i) ? b.length : 0), 0);
   const documentIds = [...new Set(list.chunks.map((c) => c.documentId))];
   return {
     items,
@@ -154,7 +166,10 @@ export async function scanForItems(params: {
       itemsShown: items.length,
     },
     batches: batches.length,
-    failedBatches: results.filter((r) => r === null).length,
+    failedBatches: batches.filter((_, i) => unreadBatch(i)).length,
+    // Every batch threw after retry and fallback: the providers are down, not "no match".
+    allFailed: batches.length > 0 && results.every((r) => r === null),
+    lastError,
     scanMs: Date.now() - startedAt,
   };
 }

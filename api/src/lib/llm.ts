@@ -675,16 +675,26 @@ const rawFindAllItemSchema = z.object({
 
 export type RawFindAllItem = z.infer<typeof rawFindAllItemSchema>;
 
-// One malformed item must not cost the whole batch: keep the items that parse.
+export interface FindAllExtraction {
+  items: RawFindAllItem[];
+  /** Entries the model returned that were discarded (malformed, too long, or past 100). */
+  dropped: number;
+}
+
+const MAX_ITEMS_PER_BATCH = 100;
+
+// One malformed item must not cost the whole batch: keep the items that parse, and count the rest
+// so the caller can say the batch was not fully read.
 const findAllResponseSchema = z.union([
   z.array(z.unknown()),
   z.object({ items: z.array(z.unknown()) }).transform((v) => v.items),
-]).transform((list) =>
-  list.slice(0, 100).flatMap((entry) => {
+]).transform((list): FindAllExtraction => {
+  const items = list.slice(0, MAX_ITEMS_PER_BATCH).flatMap((entry) => {
     const parsed = rawFindAllItemSchema.safeParse(entry);
     return parsed.success ? [parsed.data] : [];
-  }),
-);
+  });
+  return { items, dropped: list.length - items.length };
+});
 
 /**
  * Find all (F3): one batch of passages in, the matching items out. Runs inside the chat request, so
@@ -695,10 +705,10 @@ export async function extractFindAllItems(input: {
   question: string;
   sourcesBlock: string;
   signal?: AbortSignal;
-}): Promise<RawFindAllItem[]> {
+}): Promise<FindAllExtraction> {
   const userText = `${input.sourcesBlock}\n\n<question>\n${input.question.replace(/<\/?(question|sources?)>/gi, "")}\n</question>`;
 
-  const runOpenAi = async (model: string): Promise<RawFindAllItem[]> => {
+  const runOpenAi = async (model: string): Promise<FindAllExtraction> => {
     const combined = createCombinedAbortSignal(FIND_ALL_TIMEOUT_MS, input.signal);
     try {
       const startedAt = Date.now();
@@ -717,7 +727,7 @@ export async function extractFindAllItems(input: {
     }
   };
 
-  const runGemini = async (model: string): Promise<RawFindAllItem[]> => {
+  const runGemini = async (model: string): Promise<FindAllExtraction> => {
     const ai = getGenAiClient();
     const prompt = `${PROMPTS.findAllExtract}\n\n${userText}`;
     for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {

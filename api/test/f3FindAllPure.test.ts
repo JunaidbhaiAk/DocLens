@@ -91,6 +91,19 @@ describe("F3 isVerbatimQuote", () => {
     expect(isVerbatimQuote("Co-pay applies.", content)).toBe(true);
   });
 
+  it("does not match inside a longer number or word, checking every occurrence", () => {
+    expect(isVerbatimQuote("10 days", "Notice is 110 days.")).toBe(false);
+    expect(isVerbatimQuote("1,000", "The cap is 21,000 per year.")).toBe(false);
+    expect(isVerbatimQuote("notice period", "The unnoticed period... notice periods apply")).toBe(false);
+    // The first occurrence is inside a longer number, the second stands alone.
+    expect(isVerbatimQuote("10 days", "Notice is 110 days. Repairs take 10 days.")).toBe(true);
+    // Edges that are punctuation or the string edge are fine, also for table cells.
+    expect(isVerbatimQuote("10 days", "10 days")).toBe(true);
+    expect(isVerbatimQuote("Fee | 10 days", "| Fee | 10 days |")).toBe(true);
+    expect(isVerbatimQuote("Fee | 10 days", "| Fee | 110 days |")).toBe(false);
+    expect(isVerbatimQuote("(10 days)", "Notice (10 days) applies")).toBe(true);
+  });
+
   it("rejects a paraphrase, a changed number and a too-short quote", () => {
     expect(isVerbatimQuote("The notice period lasts 30 days.", content)).toBe(false);
     expect(isVerbatimQuote("The notice period is 31 days.", content)).toBe(false);
@@ -140,10 +153,10 @@ describe("F3 mergeItems (dedupe)", () => {
     sources: [chunkRef],
   });
 
-  it("merges the same normalized quote and keeps every source", () => {
+  it("merges the same normalized quote within one document and keeps every source", () => {
     const a = chunk("c1", "Late fee is 50 dollars.");
     const b = chunk("c2", "Late fee is 50 dollars. More text.");
-    const c = chunk("c3", "late FEE is 50 dollars.", "d2");
+    const c = chunk("c3", "late FEE is 50 dollars.");
     const merged = mergeItems([
       item("Late fee is 50 dollars.", a),
       item("Late fee is 50 dollars.", b),
@@ -153,14 +166,39 @@ describe("F3 mergeItems (dedupe)", () => {
     expect(merged[0]?.sources.map((s) => s.chunkId)).toEqual(["c1", "c2", "c3"]);
   });
 
+  it("the same text in two documents stays two items, so every document is cited", () => {
+    const a = chunk("c1", "Late fee is 50 dollars.", "d1");
+    const b = chunk("c2", "Late fee is 50 dollars.", "d2");
+    const merged = mergeItems([item("Late fee is 50 dollars.", a), item("Late fee is 50 dollars.", b)]);
+    expect(merged.map((m) => m.sources[0]?.documentId)).toEqual(["d1", "d2"]);
+  });
+
   it("merges overlapping quotes in the same document, keeping the longer quote and its own chunk first", () => {
-    const a = chunk("c1", "Fee: 50 dollars");
+    const a = chunk("c1", "Late payment Fee: 50 dollars per month");
     const b = chunk("c2", "Late payment Fee: 50 dollars per month.");
-    const merged = mergeItems([item("Fee: 50 dollars", a, "short"), item("Late payment Fee: 50 dollars per month.", b, "long")]);
+    const merged = mergeItems([
+      item("Late payment Fee: 50 dollars per month", a, "short"),
+      item("Late payment Fee: 50 dollars per month.", b, "long"),
+    ]);
     expect(merged).toHaveLength(1);
     expect(merged[0]?.quote).toBe("Late payment Fee: 50 dollars per month.");
     expect(merged[0]?.label).toBe("long");
     expect(merged[0]?.sources.map((s) => s.chunkId)).toEqual(["c2", "c1"]);
+  });
+
+  it("keeps a short quote inside a much longer one as its own item", () => {
+    const a = chunk("c1", "Claims must be filed within 30 days of loss.");
+    const b = chunk("c2", "Notice is 30 days.");
+    const merged = mergeItems([item("Claims must be filed within 30 days", a), item("30 days", b)]);
+    expect(merged).toHaveLength(2);
+  });
+
+  it("merges a short quote inside a long one when the short one is at least 40 characters", () => {
+    const long = "Claims must be filed within 30 days of the date of loss, with receipts attached.";
+    const short = "Claims must be filed within 30 days of the date of loss";
+    const merged = mergeItems([item(short, chunk("c1", long)), item(long, chunk("c2", long))]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.quote).toBe(long);
   });
 
   it("keeps overlapping quotes in different documents apart and distinct quotes apart", () => {

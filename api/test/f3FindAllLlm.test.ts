@@ -53,10 +53,14 @@ describe("F3 extractFindAllItems (llm.ts)", () => {
       ),
     );
 
-    await expect(extractFindAllItems(input)).resolves.toEqual([
-      { sourceId: 1, quote: "Fee is 5.", label: "Fee" },
-      { sourceId: 2, quote: "Fee is 6.", label: "" },
-    ]);
+    // The three malformed entries are counted, so the caller can tell the batch was not fully read.
+    await expect(extractFindAllItems(input)).resolves.toEqual({
+      items: [
+        { sourceId: 1, quote: "Fee is 5.", label: "Fee" },
+        { sourceId: 2, quote: "Fee is 6.", label: "" },
+      ],
+      dropped: 3,
+    });
     expect(mockGenerateContent).not.toHaveBeenCalled();
     const body = JSON.parse(String(mockFetch.mock.calls[0]?.[1]?.body)) as {
       model: string;
@@ -69,13 +73,25 @@ describe("F3 extractFindAllItems (llm.ts)", () => {
     expect(body.messages[1]?.content).toContain("<question>\nevery fee\n</question>");
   });
 
+  it("counts an over-long quote and entries past the 100 limit as dropped", async () => {
+    const entries = Array.from({ length: 103 }, (_, i) => ({ sourceId: 1, quote: `Fee number ${i}.`, label: "Fee" }));
+    entries[0] = { sourceId: 1, quote: "x".repeat(1001), label: "too long" };
+    mockFetch.mockResolvedValueOnce(jsonResponse(JSON.stringify({ items: entries })));
+
+    const result = await extractFindAllItems(input);
+
+    // 103 entries: 100 are looked at, one of those is too long (99 kept), 3 are past the limit.
+    expect(result.items).toHaveLength(99);
+    expect(result.dropped).toBe(4);
+  });
+
   it("a provider failure falls back to the Gemini model", async () => {
     mockFetch.mockResolvedValueOnce(new Response("overloaded", { status: 403 }));
     mockGenerateContent.mockResolvedValueOnce({
       text: JSON.stringify([{ sourceId: 1, quote: "Fee is 5.", label: "Fee" }]),
     });
 
-    await expect(extractFindAllItems(input)).resolves.toHaveLength(1);
+    await expect(extractFindAllItems(input)).resolves.toMatchObject({ dropped: 0, items: [{ sourceId: 1 }] });
     expect(mockGenerateContent).toHaveBeenCalledWith(
       expect.objectContaining({
         model: "gemini-fallback-fast",

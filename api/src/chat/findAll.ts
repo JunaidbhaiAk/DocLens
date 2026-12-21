@@ -73,10 +73,41 @@ export function isVerbatimQuote(quote: string, chunkContent: string): boolean {
   if (norm.length < MIN_QUOTE_CHARS) {
     return false;
   }
-  if (normalizeQuote(chunkContent).includes(norm)) {
+  if (includesAtWordEdges(normalizeQuote(chunkContent), norm)) {
     return true;
   }
-  return normalizeTableFriendly(chunkContent).includes(normalizeTableFriendly(quote));
+  return includesAtWordEdges(normalizeTableFriendly(chunkContent), normalizeTableFriendly(quote));
+}
+
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+
+/**
+ * Plain `includes` would accept "10 days" inside "110 days" or "1,000" inside "21,000". A quote that
+ * starts (or ends) with a letter or digit must not continue a longer word or number at that edge.
+ * Every occurrence is checked, not only the first.
+ */
+function includesAtWordEdges(haystack: string, needle: string): boolean {
+  if (needle.length === 0) {
+    return false;
+  }
+  const startsAlnum = LETTER_OR_DIGIT.test(needle.charAt(0));
+  const endsAlnum = LETTER_OR_DIGIT.test(needle.charAt(needle.length - 1));
+  let from = 0;
+  while (from <= haystack.length - needle.length) {
+    const at = haystack.indexOf(needle, from);
+    if (at === -1) {
+      return false;
+    }
+    const before = haystack.charAt(at - 1);
+    const after = haystack.charAt(at + needle.length);
+    const startOk = !startsAlnum || at === 0 || !LETTER_OR_DIGIT.test(before);
+    const endOk = !endsAlnum || at + needle.length >= haystack.length || !LETTER_OR_DIGIT.test(after);
+    if (startOk && endOk) {
+      return true;
+    }
+    from = at + 1;
+  }
+  return false;
 }
 
 // ---------- items ----------
@@ -101,24 +132,36 @@ export function verifyBatchItems(raw: RawFindAllItem[], batch: RetrievedChunk[])
   return verified;
 }
 
-function overlaps(a: string, b: string): boolean {
-  return a.includes(b) || b.includes(a);
+// Containment is only a duplicate when the shorter quote is most of the longer one, or long on its
+// own: "30 days" inside "Claims must be filed within 30 days of loss" is a different item.
+const CONTAINMENT_MIN_RATIO = 0.8;
+const CONTAINMENT_MIN_CHARS = 40;
+
+function sameItemText(a: string, b: string): boolean {
+  if (a === b) {
+    return true;
+  }
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  if (!long.includes(short)) {
+    return false;
+  }
+  return short.length >= CONTAINMENT_MIN_CHARS || short.length >= long.length * CONTAINMENT_MIN_RATIO;
 }
 
 /**
- * Same normalized quote (any document), or the same document with one quote inside the other, is one
- * item. The item keeps every source chunk it came from and the longer quote (first source = the chunk
- * that quote is verbatim in). Order is first seen, so callers pass items in reading order.
+ * Duplicates merge within one document only: the same normalized quote, or one quote inside the
+ * other (see sameItemText). The same text in two documents stays two items, so "which documents
+ * mention X?" cites every document. A merged item keeps every source chunk and the longer quote
+ * (first source = the chunk that quote is verbatim in). Order is first seen, so callers pass items in
+ * reading order.
  */
 export function mergeItems(items: FindAllItem[]): FindAllItem[] {
   const merged: Array<{ item: FindAllItem; norm: string }> = [];
   for (const item of items) {
     const norm = normalizeTableFriendly(item.quote);
-    const incomingDocs = new Set(item.sources.map((s) => s.documentId));
+    const documentId = item.sources[0]?.documentId;
     const target = merged.find(
-      (m) =>
-        m.norm === norm ||
-        (m.item.sources.some((s) => incomingDocs.has(s.documentId)) && overlaps(m.norm, norm)),
+      (m) => m.item.sources[0]?.documentId === documentId && sameItemText(m.norm, norm),
     );
     if (!target) {
       merged.push({ item: { ...item, sources: [...item.sources] }, norm });

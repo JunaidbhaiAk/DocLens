@@ -67,7 +67,7 @@ function fakeExtraction({ sourcesBlock }: { sourcesBlock: string }) {
       items.push({ sourceId: Number(m[1]), quote: hit[0], label: "Fee" });
     }
   }
-  return Promise.resolve(items);
+  return Promise.resolve({ items, dropped: 0 });
 }
 
 /** Cites every source it was given, like a model listing every item. */
@@ -235,10 +235,10 @@ describe("F3 Find all (integration)", () => {
 
   it("acceptance 4: an item whose quote is not in its chunk never reaches the answer", async () => {
     const { ask } = await setup("f3e@example.com");
-    mockExtract.mockImplementation(async (input: { sourcesBlock: string }) => [
-      ...(await fakeExtraction(input)),
+    mockExtract.mockImplementation(async (input: { sourcesBlock: string }) => ({ dropped: 0, items: [
+      ...(await fakeExtraction(input)).items,
       { sourceId: 1, quote: "Rent is free for everyone.", label: "invented" },
-    ]);
+    ] }));
 
     const final = finalOf(parseSse((await ask("every fee", true)).text));
 
@@ -250,7 +250,7 @@ describe("F3 Find all (integration)", () => {
 
   it("acceptance 5: no matches gives the exact not-found reply without calling the answer model, plus the receipt", async () => {
     const { ask, messages } = await setup("f3f@example.com");
-    mockExtract.mockResolvedValue([]);
+    mockExtract.mockResolvedValue({ items: [], dropped: 0 });
 
     const events = parseSse((await ask("every fee", true)).text);
     const final = finalOf(events);
@@ -290,7 +290,7 @@ describe("F3 Find all (integration)", () => {
     const controller = new AbortController();
     mockExtract.mockImplementation(async () => {
       controller.abort();
-      return [];
+      return { items: [], dropped: 0 };
     });
     const emitted: Sse[] = [];
 
@@ -454,6 +454,94 @@ describe("F3 Find all (integration)", () => {
       .set("Cookie", user.cookies)
       .expect(204);
     expect(await prisma.message.count({ where: { conversationId } })).toBe(0);
+  });
+
+  it("deleting a document clears the receipt of a Find all reply that has no citations but names it", async () => {
+    const { user, ids, ask, messages } = await setup("f3p@example.com");
+    mockExtract.mockResolvedValue({ items: [], dropped: 0 });
+    const final = finalOf(parseSse((await ask("every fee", true)).text));
+    expect(final.status).toBe("NOT_FOUND");
+    expect(final.coverage.documents).toBe(3);
+
+    await request(app)
+      .delete(`/api/documents/${ids[0] as string}`)
+      .set("Origin", env.WEB_ORIGIN)
+      .set("Cookie", user.cookies)
+      .expect(204);
+
+    const row = await prisma.message.findUnique({ where: { id: final.messageId as string } });
+    expect(row?.coverage).toBeNull();
+    expect((await messages()).body.messages.at(-1)).toMatchObject({ status: "NOT_FOUND", coverage: null });
+  });
+
+  it("deleting a document leaves another user's receipt alone", async () => {
+    const a = await setup("f3q-a@example.com");
+    const b = await setup("f3q-b@example.com");
+    mockExtract.mockResolvedValue({ items: [], dropped: 0 });
+    const finalB = finalOf(parseSse((await b.ask("every fee", true)).text));
+
+    await request(app)
+      .delete(`/api/documents/${a.ids[0] as string}`)
+      .set("Origin", env.WEB_ORIGIN)
+      .set("Cookie", a.user.cookies)
+      .expect(204);
+
+    const row = await prisma.message.findUnique({ where: { id: finalB.messageId as string } });
+    expect(row?.coverage).not.toBeNull();
+  });
+
+  it("a batch whose model output was partly discarded is not counted as read, but keeps its valid items", async () => {
+    const { ask } = await setup("f3r@example.com");
+    const warn = vi.spyOn(logger, "warn");
+    let calls = 0;
+    mockExtract.mockImplementation(async (input: { sourcesBlock: string }) => {
+      const result = await fakeExtraction(input);
+      calls += 1;
+      return calls === 1 ? { ...result, dropped: 3 } : result;
+    });
+
+    const final = finalOf(parseSse((await ask("every fee", true)).text));
+
+    // 15 chunks make two batches (12 + 3); the first one lost 3 entries.
+    expect(final.coverage).toMatchObject({ read: 3, total: 15, failed: 12, incomplete: true });
+    expect(final.coverage.itemsFound).toBeGreaterThan(0);
+    expect(final.coverage.receipt).toContain("couldn't be read right now. The list may be incomplete.");
+    expect(final.citations.length).toBe(final.coverage.itemsShown);
+    const logged = warn.mock.calls.find((c) => c[1] === "Find all batch output partly discarded");
+    expect(logged?.[0]).toMatchObject({ dropped: 3 });
+    expect(JSON.stringify(logged)).not.toContain("Every fee");
+    warn.mockRestore();
+  });
+
+  it("every batch failing is a provider error, not a 'couldn't find this' answer", async () => {
+    const { ask, messages } = await setup("f3s@example.com");
+    mockExtract.mockRejectedValue(new Error("both providers down"));
+
+    const events = parseSse((await ask("every fee", true)).text);
+
+    expect(events.find((e) => e.event === "final")).toBeUndefined();
+    expect(events.find((e) => e.event === "error")?.data).toMatchObject({ code: "AI_UNAVAILABLE" });
+    expect(mockStreamAnswer).not.toHaveBeenCalled();
+    const saved = (await messages()).body.messages.at(-1);
+    expect(saved).toMatchObject({ role: "ASSISTANT", status: "ERROR", coverage: null });
+  });
+
+  it("some batches failing with no items stays not-found with an incomplete receipt", async () => {
+    const docs = feeDocs({ "charlie.md": "UNREADABLE batch marker." });
+    const { ask } = await setup("f3t@example.com", docs);
+    mockExtract.mockImplementation(async (input: { sourcesBlock: string }) => {
+      if (input.sourcesBlock.includes("UNREADABLE")) {
+        throw new Error("one batch down");
+      }
+      return { items: [], dropped: 0 };
+    });
+
+    const final = finalOf(parseSse((await ask("every fee", true)).text));
+
+    expect(final.status).toBe("NOT_FOUND");
+    expect(final.coverage.incomplete).toBe(true);
+    expect(final.coverage.failed).toBeGreaterThan(0);
+    expect(final.coverage.receipt).toContain("The list may be incomplete.");
   });
 
   it("a normal request without findAll never touches the scan, and findAll must be a boolean", async () => {

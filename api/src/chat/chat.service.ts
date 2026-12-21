@@ -364,6 +364,11 @@ async function answerQuestion(
     if (findAll && !scan) {
       return; // stopped by the user: nothing is saved, like a normal stop
     }
+    if (scan?.allFailed) {
+      // Every batch failed: "I couldn't find this" would be a false answer. Use the provider-down
+      // path (ERROR message, AI_UNAVAILABLE or AI_QUOTA_EXCEEDED), with no receipt.
+      throw scan.lastError ?? new AppError(503, "AI_UNAVAILABLE", AI_ERROR_MESSAGE);
+    }
 
     const retrieval = scan ? null : await retrieveChunks(userId, searchQuery, scope.readyIds);
     if (signal?.aborted) {
