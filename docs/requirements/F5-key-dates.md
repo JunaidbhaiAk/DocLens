@@ -35,8 +35,8 @@ deadlines. Today a user must ask about each document, one at a time, and remembe
 - The quote must be verbatim in the document, with the same check as watch-outs. Otherwise the item is dropped.
 - **Code reads the date from the quote; the model does not decide it.** If the model's date and the parsed date
   differ, the item is not given an exact date.
-- An item gets an exact date only when the quote holds a full, unambiguous day, month and year. These go under
-  **No exact date**, shown as written and never exported:
+- An item gets an exact date only when the quote holds a full, unambiguous day, month and year. All others go under
+  **No exact date**, shown as written and never exported. Examples:
   - `03/04/2027` (could be 3 April or March 4). `25/04/2027` is clear and is accepted.
   - "March 2027" (no day), "the 5th of every month" (repeating).
   - "60 days before expiry" (relative). DocLens does not calculate it.
