@@ -44,6 +44,7 @@ vi.mock("../src/lib/llm.js", () => ({
   streamAnswer: vi.fn(async () => "Answer [1]."),
   summarizeVersionChanges: mockSummarizeVersionChanges,
   extractWatchOuts: mockExtractWatchOuts,
+  extractKeyDates: vi.fn(async () => []),
   isDailyQuotaError: vi.fn((err: unknown) => {
     if (typeof err === "object" && err !== null) {
       const msg = (err as { message?: unknown }).message;
@@ -67,6 +68,9 @@ import {
 import { executeJob } from "../src/jobs/jobQueue.js";
 import { prisma } from "../src/lib/prisma.js";
 import { resetDb, signupUser } from "./helpers.js";
+
+// Ingestion also queues a key dates scan, which would be claimed ahead of the job under test.
+const dropKeyDateJobs = () => prisma.job.deleteMany({ where: { type: "KEY_DATES" } });
 
 describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.2)", () => {
   beforeEach(async () => {
@@ -278,6 +282,7 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
     const v2Id = v2Up.body.latestVersion.id as string;
     mockSummarizeVersionChanges.mockRejectedValueOnce(new Error("Temporary diff failure"));
     await runIngestionPipeline(v2Id);
+    await dropKeyDateJobs();
 
     const bRetry = await request(app)
       .post(`/api/documents/${docId}/versions/${v2Id}/changes/retry`)
@@ -321,6 +326,7 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
     const docId = up.body.id as string;
     const versionId = up.body.latestVersion.id as string;
     await runIngestionPipeline(versionId);
+    await dropKeyDateJobs();
 
     mockExtractWatchOuts.mockRejectedValueOnce(new Error("Timeout"));
     const res = await request(app)

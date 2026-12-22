@@ -321,6 +321,7 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
           data: { status: "SUPERSEDED" },
         });
         await tx.chunk.deleteMany({ where: { versionId: oldVersionId } });
+        await tx.keyDate.deleteMany({ where: { userId: version.userId, versionId: oldVersionId } });
       }
     });
     const swapMs = Date.now() - swapStart;
@@ -333,6 +334,11 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
     if (missingSide) {
       await enqueueJob(version.userId, "EMBED_BACKFILL", versionId).catch(() => undefined);
     }
+
+    // The document is already live: failing to queue only leaves it "not scanned".
+    await enqueueJob(version.userId, "KEY_DATES", versionId).catch(() => {
+      logger.warn({ versionId, documentId }, "Could not queue the key dates scan");
+    });
 
     logger.info(
       {

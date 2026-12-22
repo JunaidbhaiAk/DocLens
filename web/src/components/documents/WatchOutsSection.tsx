@@ -12,6 +12,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { formatQuote } from "@/lib/format";
 import type {
   CitationDto,
   DocumentWatchOutsDto,
@@ -413,7 +414,9 @@ function WatchOutRow({
         onClick={() => onSelectQuote(item.quote, item.page, item.sectionPath)}
         className="mt-1.5 block max-w-full text-left text-[13px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {quoteAddsInfo ? <span className="font-serif italic">&ldquo;{item.quote}&rdquo; </span> : null}
+        {quoteAddsInfo ? (
+          <span className="font-serif italic">&ldquo;{formatQuote(item.quote)}&rdquo; </span>
+        ) : null}
         <span className="whitespace-nowrap underline decoration-border underline-offset-2">
           {quoteAddsInfo ? location : `View clause, ${location}`}
         </span>
@@ -426,7 +429,7 @@ function WatchOutRow({
           className="mt-1 block max-w-full text-left text-[13px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="font-semibold text-foreground">Limits:</span>{" "}
-          <span className="font-serif italic">&ldquo;{item.limitsQuote}&rdquo;</span>
+          <span className="font-serif italic">&ldquo;{formatQuote(item.limitsQuote)}&rdquo;</span>
           {item.limitsPage !== null ? (
             <span className="ml-1 underline decoration-border underline-offset-2">p.{item.limitsPage}</span>
           ) : null}

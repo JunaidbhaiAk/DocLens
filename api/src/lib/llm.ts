@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PROMPTS } from "../chat/prompts.js";
+import { keyDatesResponseSchema, type RawKeyDate } from "../dates/keyDates.schema.js";
 import { env } from "../env.js";
 import { AppError } from "./errors.js";
 import { getGenAiClient, withIngestionLlmSlot } from "./geminiClient.js";
@@ -649,6 +650,57 @@ export async function extractWatchOuts(input: {
   };
 
   return withTextFallback("extractWatchOuts", env.LLM_PROVIDER_FAST, {
+    primaryModel: env.LLM_MODEL_FAST,
+    fallbackModel: env.LLM_FALLBACK_MODEL_FAST,
+    run: { gemini: runGemini, openai: runOpenAi },
+  });
+}
+
+/** F5: same retry, fallback and ingestion slot as extractWatchOuts. */
+export async function extractKeyDates(input: { title: string; body: string }): Promise<RawKeyDate[]> {
+  const title = input.title.replace(/"/g, "'");
+  const docPrompt = `<document title="${title}">\n${escapeDocumentTags(input.body)}\n</document>`;
+
+  const runOpenAi = async (model: string): Promise<RawKeyDate[]> => {
+    const startedAt = Date.now();
+    const { data, usages } = await chatJson(model, PROMPTS.extractKeyDates, docPrompt, keyDatesResponseSchema, {
+      timeoutMs: WATCHOUTS_TIMEOUT_MS,
+      runCall: (fn) => withIngestionLlmSlot(() => withProviderRetry(fn)),
+    });
+    logLlmUsage("extractKeyDates", model, Date.now() - startedAt, fromOpenAiUsage(usages[usages.length - 1]));
+    if (data) {
+      return data;
+    }
+    throw new InvalidModelOutputError();
+  };
+
+  const runGemini = async (model: string): Promise<RawKeyDate[]> => {
+    const ai = getGenAiClient();
+    const prompt = `${PROMPTS.extractKeyDates}\n\n${docPrompt}`;
+    for (let parseAttempt = 0; parseAttempt < 2; parseAttempt++) {
+      const startedAt = Date.now();
+      const { config } = buildModelConfig(model, {
+        responseMimeType: "application/json",
+        thinkingBudget: env.LLM_THINKING_WATCHOUTS,
+        abortSignal: AbortSignal.timeout(WATCHOUTS_TIMEOUT_MS),
+      });
+      const response = await withIngestionLlmSlot(() =>
+        withProviderRetry(() => ai.models.generateContent({ model, contents: prompt, config })),
+      );
+      logLlmUsage("extractKeyDates", model, Date.now() - startedAt, response.usageMetadata);
+      try {
+        const validated = keyDatesResponseSchema.safeParse(JSON.parse(response.text ?? "") as unknown);
+        if (validated.success) {
+          return validated.data;
+        }
+      } catch {
+        // Retry empty or malformed JSON once before falling back.
+      }
+    }
+    throw new InvalidModelOutputError();
+  };
+
+  return withTextFallback("extractKeyDates", env.LLM_PROVIDER_FAST, {
     primaryModel: env.LLM_MODEL_FAST,
     fallbackModel: env.LLM_FALLBACK_MODEL_FAST,
     run: { gemini: runGemini, openai: runOpenAi },

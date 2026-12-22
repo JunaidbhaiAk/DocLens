@@ -54,3 +54,29 @@ export function formatRelativeDate(iso: string): string {
   if (days < 7) return `${days}d`;
   return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
+
+/** Table rows are stored verbatim for highlighting, so pipes are cleaned up for display only. */
+export function formatQuote(quote: string): string {
+  if (!quote.includes("|")) return quote;
+  const cells = quote
+    .split("|")
+    .map((cell) => cell.trim())
+    .filter((cell) => cell !== "" && !/^:?-+:?$/.test(cell));
+  return cells.length > 0 ? cells.join(" · ") : quote;
+}
+
+const TABLE_SEPARATOR_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/**
+ * A passage cut from the middle of a table has no separator row, so Markdown shows its pipes.
+ * Clean those rows into paragraphs; text holding a real table is returned untouched.
+ */
+export function formatOrphanTableRows(text: string): string {
+  const lines = text.split(/\r?\n/);
+  if (lines.some((line) => line.includes("|") && TABLE_SEPARATOR_RE.test(line))) return text;
+  if (!lines.some((line) => line.trimStart().startsWith("|"))) return text;
+  return lines
+    .map((line) => (line.trimStart().startsWith("|") ? `\n${formatQuote(line)}\n` : line))
+    .join("\n")
+    .trim();
+}

@@ -81,7 +81,7 @@ const TIME_OR_PCT_REGEX = /\d\s*(?:%|days?|weeks?|months?|years?|hrs?|hours?)\b|
 const PROMINENT_FIGURE_REGEX =
   /(?:Rs\.?\s*|[$₹€£]\s*)\d(?:[\d.,]*\d)?(?:\s*(?:per\s+\w+))?|\d(?:[\d.,]*\d)?\s*(?:%|days?|weeks?|months?|years?|hrs?|hours?)|\b\d+-(?:day|week|month|year)\b/gi;
 
-function normalizeText(text: string): string {
+export function normalizeText(text: string): string {
   return text
     .toLowerCase()
     .replace(/\*\*|__|`/g, "")
@@ -89,17 +89,18 @@ function normalizeText(text: string): string {
     .trim();
 }
 
-function normalizeTableFriendly(text: string): string {
+export function normalizeTableFriendly(text: string): string {
   return normalizeText(text).replace(/\s*\|\s*/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function findQuoteLocation(
+export function findQuoteLocation(
   quote: string,
   units: WatchOutSourceUnit[],
+  minWords = 3,
 ): { page: number | null; sectionPath: string | null; unitIndex: number } | null {
   const norm = normalizeText(quote);
   const normWords = norm.split(/\s+/).filter(Boolean);
-  if (norm.length < 10 || normWords.length < 3) {
+  if (norm.length < 10 || normWords.length < minWords) {
     return null;
   }
   const tableNorm = normalizeTableFriendly(quote);
@@ -126,7 +127,7 @@ function findQuoteLocation(
   return null;
 }
 
-function titleNumbersMatchQuote(title: string, quote: string): boolean {
+export function titleNumbersMatchQuote(title: string, quote: string): boolean {
   const titleNumbers = extractNumbers(title, { skipListPrefixes: true });
   if (titleNumbers.length === 0) {
     return true;
@@ -240,7 +241,7 @@ export function buildWatchOutInputFromPages(pages: ParsedPage[]): {
 
 export function buildWatchOutInputFromChunks(
   chunks: Array<{ content: string; pageStart: number | null; sectionPath: string | null }>,
-): { body: string; units: WatchOutSourceUnit[]; cappedAtPages: number | null } {
+): { body: string; units: WatchOutSourceUnit[]; cappedAtPages: number | null; truncated: boolean } {
   const units: WatchOutSourceUnit[] = chunks
     .filter((c) => c.content.trim().length > 0)
     .map((c, idx) => ({
@@ -254,6 +255,8 @@ export function buildWatchOutInputFromChunks(
   let charCount = 0;
   let cappedAtPages: number | null = null;
   let lastPage: number | null = null;
+  // Separate from cappedAtPages, which stays null for files without pages.
+  let truncated = false;
 
   for (const unit of units) {
     const header =
@@ -263,6 +266,7 @@ export function buildWatchOutInputFromChunks(
     const block = `${header}\n${unit.text}`;
     if (charCount + block.length > MAX_SCAN_CHARS && parts.length > 0) {
       cappedAtPages = lastPage;
+      truncated = true;
       break;
     }
     parts.push(block);
@@ -272,7 +276,7 @@ export function buildWatchOutInputFromChunks(
     }
   }
 
-  return { body: parts.join("\n\n"), units, cappedAtPages };
+  return { body: parts.join("\n\n"), units, cappedAtPages, truncated };
 }
 
 export function verifyAndRankWatchOuts(

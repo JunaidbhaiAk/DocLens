@@ -1,6 +1,14 @@
 "use client";
 
-import { FolderPlus, MessageSquarePlus, Moon, Settings, Sun, Upload } from "lucide-react";
+import {
+  CalendarDays,
+  FolderPlus,
+  MessageSquarePlus,
+  Moon,
+  Settings,
+  Sun,
+  Upload,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
@@ -87,6 +95,10 @@ export function CommandPalette() {
           >
             {resolvedTheme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
             <span>Toggle theme</span>
+          </CommandItem>
+          <CommandItem onSelect={() => go("/dates")}>
+            <CalendarDays className="size-4" />
+            <span>Dates</span>
           </CommandItem>
           <CommandItem onSelect={() => go("/settings")}>
             <Settings className="size-4" />

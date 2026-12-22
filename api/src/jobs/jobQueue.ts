@@ -1,3 +1,4 @@
+import { executeKeyDatesForVersion } from "../dates/keyDates.job.js";
 import { executeChangeSummaryRetry } from "../documents/versionChanges.service.js";
 import {
   executeWatchOutsForVersion,
@@ -33,6 +34,8 @@ export async function executeJob(jobId: string): Promise<void> {
   try {
     if (job.type === "WATCH_OUTS") {
       await executeWatchOutsForVersion(job.userId, job.targetId);
+    } else if (job.type === "KEY_DATES") {
+      await executeKeyDatesForVersion(job.userId, job.targetId);
     } else if (job.type === "EMBED_BACKFILL") {
       await executeEmbedBackfill(job.userId, job.targetId);
     } else {

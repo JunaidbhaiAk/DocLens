@@ -11,11 +11,13 @@ let runningCount = 0;
 let polling = false;
 const activeTasks = new Set<Promise<void>>();
 
+// "id = (...)", not "IN": the subquery then runs once. With IN, Postgres may run it per row and claim
+// several, of which only the first is started.
 export async function claimNextVersionId(): Promise<string | null> {
   const rows = await prisma.$queryRaw<Array<{ id: string }>>`
     UPDATE "DocumentVersion"
     SET status = 'PROCESSING', attempts = attempts + 1, "runAfter" = NULL, "updatedAt" = NOW()
-    WHERE id IN (
+    WHERE id = (
       SELECT id
       FROM "DocumentVersion"
       WHERE status = 'QUEUED' AND ("runAfter" IS NULL OR "runAfter" <= NOW())
@@ -32,7 +34,7 @@ export async function claimNextJobId(): Promise<string | null> {
   const rows = await prisma.$queryRaw<Array<{ id: string }>>`
     UPDATE "Job"
     SET status = 'RUNNING', attempts = attempts + 1, "runAfter" = NULL, "updatedAt" = NOW()
-    WHERE id IN (
+    WHERE id = (
       SELECT id
       FROM "Job"
       WHERE status = 'QUEUED' AND ("runAfter" IS NULL OR "runAfter" <= NOW())

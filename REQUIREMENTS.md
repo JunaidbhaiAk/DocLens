@@ -59,6 +59,7 @@ See `api/prisma/schema.prisma`. Key points:
 - Chunks of a **pending** version exist before the swap but are invisible, because retrieval joins on `currentVersionId`.
 - `MessageCitation` stores a snapshot (title, version number, pages, quote) so the UI can render history without joins. All of it is purged when the source is deleted.
 - `Message.coverage` (nullable JSON) holds the Find all receipt (§7.7): counts and document ids only, never text.
+- `KeyDate` (§7.8) holds the dates found in one version, with their quotes. It cascades from the user, document and version.
 - Emails are stored lowercase and trimmed.
 
 ---
@@ -91,6 +92,9 @@ Every route except signup/login/health requires auth. Mutating routes check the 
 | DELETE | `/conversations/:id`                      | Hard delete                                                                                                               |
 | GET    | `/conversations/:id/messages`             | Messages + citations                                                                                                      |
 | POST   | `/conversations/:id/messages`             | `{ question, findAll? }` → **SSE stream** (§7.4, §7.7)                                                                      |
+| GET    | `/dates`                                  | Key dates of current versions, and the scan state per document (§7.8)                                                     |
+| POST   | `/dates/scan`                             | Queues a scan for READY documents not scanned yet or failed. 202 `{ queued }`. Rate limited.                              |
+| GET    | `/dates/calendar.ics?from=YYYY-MM-DD`     | Calendar file with the exact dates from that day on (§7.8)                                                                |
 
 ---
 
@@ -254,6 +258,13 @@ Sources are formatted as `<source id="1" document="…" version="2" pages="4-5" 
 - The items become the sources of a normal answer (`PROMPTS.answer`, citation validator, number check). Zero items → the not-found reply without an answer call.
 - The `final` event and `Message.coverage` carry the receipt: passages read and total, documents, items found and shown. Copy: "Read 214 of 214 passages in 3 documents. Found 7 items."; partial reads add the percent and "The list may be incomplete."
 - A normal answer to a list-like question carries a hint flag in `final`; the UI offers "Search every passage", which re-asks with Find all.
+
+### 7.8 Key dates (F5, `docs/requirements/F5-key-dates.md`)
+
+- A `KEY_DATES` job runs after a version becomes READY. It never delays or fails the upload. Older documents are scanned only on request.
+- The fast model lists renewals, expiries, payments, notice deadlines and other deadlines (`PROMPTS.extractKeyDates`, JSON, zod). An item whose quote is not verbatim in the document is dropped.
+- Code parses the date from the quote. It is exact only when it is one full, unambiguous calendar day that agrees with the model's date. Ambiguous, partial, repeating and relative dates are kept as written with no exact date; impossible dates are dropped.
+- `/dates` shows only dates of current versions. The calendar file holds exact dates only, with title, document name and page, and never the quote.
 
 ---
 

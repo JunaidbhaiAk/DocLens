@@ -50,3 +50,20 @@ export const askRateLimit = rateLimit({
     });
   },
 });
+
+export const scanRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 5,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  keyGenerator: (req) => req.userId ?? ipKeyGenerator(req.ip ?? ""),
+  skip: () => env.NODE_ENV === "test",
+  handler: (_req, res) => {
+    res.status(429).json({
+      error: {
+        code: "RATE_LIMITED",
+        message: "Scan limit reached. Please wait a minute and try again.",
+      },
+    });
+  },
+});
