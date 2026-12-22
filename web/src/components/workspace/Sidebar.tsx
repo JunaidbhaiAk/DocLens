@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  CalendarDays,
   Check,
   ChevronDown,
   FileText,
@@ -74,6 +75,12 @@ function SidebarContent({
       label: "Documents",
       Icon: FileText,
       active: pathname.startsWith("/documents"),
+    },
+    {
+      href: "/dates",
+      label: "Dates",
+      Icon: CalendarDays,
+      active: pathname.startsWith("/dates"),
     },
     {
       href: "/chat",

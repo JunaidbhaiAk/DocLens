@@ -14,6 +14,7 @@ export const config = {
     "/home/:path*",
     "/folders/:path*",
     "/documents/:path*",
+    "/dates/:path*",
     "/chat/:path*",
     "/settings/:path*",
   ],
