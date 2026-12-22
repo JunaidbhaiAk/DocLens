@@ -3,6 +3,7 @@ import express from "express";
 import helmet from "helmet";
 import { authRouter } from "./auth/auth.routes.js";
 import { chatRouter } from "./chat/chat.routes.js";
+import { datesRouter } from "./dates/dates.routes.js";
 import { documentsRouter } from "./documents/documents.routes.js";
 import { foldersRouter, workspaceRouter } from "./folders/folders.routes.js";
 import { AppError, asyncHandler, errorHandler } from "./lib/errors.js";
@@ -36,6 +37,7 @@ export function createApp(): express.Express {
   app.use("/api/folders", foldersRouter);
   app.use("/api/documents", documentsRouter);
   app.use("/api/conversations", chatRouter);
+  app.use("/api/dates", datesRouter);
 
   app.use((_req, _res, next) => {
     next(new AppError(404, "NOT_FOUND", "Route not found."));
