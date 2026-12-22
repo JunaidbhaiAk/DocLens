@@ -74,6 +74,9 @@ policy, every mention of a person or term in a folder.
 - Batch text is untrusted document content: the prompt says so, and instructions inside it are ignored.
 - Runs a few batches at a time (a separate small concurrency limit, not the ingestion slot), with the in-request
   retry and the provider fallback (`withTextFallback`, role FAST).
+- Failed batches are sent **once more** after the others finish (added 2026-12-22, owner approved): no sooner than
+  30 s after the last of them was first sent, and at most 60 s for the whole retry phase. Not when every batch
+  failed, and not for a batch the provider refused on safety grounds.
 - A batch that still fails is **counted as unread**, not retried in the background and not fatal: the scan goes
   on and the receipt reflects it (FR6).
 
@@ -129,7 +132,7 @@ Shown under the answer, saved with the message so it survives reload:
    and shows the partial-list hint; Find all lists all 12, each cited, with "Read N of N passages".
 2. An over-cap scope reads exactly `FIND_ALL_MAX_CHUNKS` passages, best-ranked first, and the receipt shows the
    percent and "may be incomplete".
-3. A batch that fails on both providers lowers the read count and adds the incomplete label; the answer still
+3. A batch that fails on both providers, and again on its one retry, lowers the read count and adds the incomplete label; the answer still
    arrives.
 4. An item whose quote isn't in its chunk never reaches the answer.
 5. No matches → exact not-found reply and "Read N of N passages. Found 0 items."

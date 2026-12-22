@@ -250,7 +250,7 @@ Sources are formatted as `<source id="1" document="…" version="2" pages="4-5" 
 
 - Requested per message (`findAll: true` in the request body, from the composer's "Find all" toggle). Never switched on automatically.
 - Reads every current chunk in scope with the §7.2 filter, up to `FIND_ALL_MAX_CHUNKS` (400). Over the cap, chunks are read in retrieval order first, so the receipt reports the shortfall.
-- The fast model extracts matching items from batches (`PROMPTS.findAllExtract`, JSON, zod). An item whose quote is not verbatim in its chunk is dropped. Duplicates are merged. A batch that fails after retry and fallback is counted as unread, not fatal.
+- The fast model extracts matching items from batches (`PROMPTS.findAllExtract`, JSON, zod). An item whose quote is not verbatim in its chunk is dropped. Duplicates are merged. Batches that fail after the per-call retry and fallback are sent once more after the other batches finish, unless every batch failed or the provider refused the text. The retry waits until 30 s after the last failed batch was first sent (rate limits), and the whole retry phase takes at most 60 s. A batch that still fails is counted as unread, not fatal.
 - The items become the sources of a normal answer (`PROMPTS.answer`, citation validator, number check). Zero items → the not-found reply without an answer call.
 - The `final` event and `Message.coverage` carry the receipt: passages read and total, documents, items found and shown. Copy: "Read 214 of 214 passages in 3 documents. Found 7 items."; partial reads add the percent and "The list may be incomplete."
 - A normal answer to a list-like question carries a hint flag in `final`; the UI offers "Search every passage", which re-asks with Find all.

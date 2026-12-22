@@ -71,13 +71,14 @@ function buildRows(steps: SseStatusPayload[]): StepRow[] {
     const read = reading.detail?.read ?? 0;
     const total = reading.detail?.total ?? 0;
     const stillReading = latest === "reading";
+    const doneLabel = read < total ? `Read ${read} of ${plural(total, "passage")}` : `Read ${plural(total, "passage")}`;
     rows.push({ key: "search", state: "done", label: "Searched your documents" });
     rows.push({
       key: "reading",
       state: stillReading ? "active" : "done",
       label: stillReading
         ? `Reading every passage… ${read} of ${total}`
-        : `Read ${plural(total, "passage")}`,
+        : doneLabel,
     });
   } else if (steps.length === 0 || latest === "understanding") {
     // Follow-ups spend a moment rewriting the query before the first event arrives.
