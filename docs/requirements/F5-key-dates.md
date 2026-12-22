@@ -1,6 +1,6 @@
 # F5: Key dates
 
-**Status:** DRAFT, waiting for owner approval (2026-12-22)
+**Status:** APPROVED by the owner on 2026-12-22, section 10 as recommended
 **Depends on:** F4 (quote check), the job queue (Phase 2)
 
 ## 1. Problem

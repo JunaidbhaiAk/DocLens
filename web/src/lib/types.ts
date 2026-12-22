@@ -333,3 +333,43 @@ export interface SseFinalPayload {
   citations: CitationDto[];
   notice?: string;
 }
+
+/** F5 key dates. Mirrors api/src/dates/dates.types.ts. */
+export type KeyDateType = "RENEWAL" | "EXPIRY" | "PAYMENT_DUE" | "NOTICE_DEADLINE" | "OTHER_DEADLINE";
+
+export interface KeyDateDto {
+  id: string;
+  type: KeyDateType;
+  title: string;
+  quote: string;
+  page: number | null;
+  sectionPath: string | null;
+  /** The date exactly as the document writes it. */
+  dateText: string;
+  /** YYYY-MM-DD, only when the quote holds one full, unambiguous date. Otherwise null. */
+  date: string | null;
+  documentId: string;
+  documentTitle: string;
+  versionId: string;
+  versionNumber: number;
+  mimeType: string;
+}
+
+export type KeyDateScanState = "SCANNED" | "SCANNING" | "FAILED" | "NOT_SCANNED";
+
+export interface KeyDateDocumentDto {
+  documentId: string;
+  title: string;
+  state: KeyDateScanState;
+  /** Dates kept for the current version. */
+  found: number;
+  /** The document was too long to scan fully, or had more dates than we keep. */
+  capped: boolean;
+}
+
+/** GET /api/dates. Dated items first in date order, then undated ones. */
+export interface KeyDatesDto {
+  dates: KeyDateDto[];
+  /** Every document that has a current version. */
+  documents: KeyDateDocumentDto[];
+}
