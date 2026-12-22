@@ -3,6 +3,7 @@
 import { ExternalLink, FileText } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "@/components/ui/button";
@@ -14,7 +15,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatDisplayName } from "@/lib/format";
+import { formatDisplayName, formatOrphanTableRows } from "@/lib/format";
 import type { CitationDto } from "@/lib/types";
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
@@ -111,7 +112,7 @@ export function SourceDetail({
             className={`rounded-[10px] border border-border border-l-[3px] border-l-brand bg-sheet p-4 ${markdownBodyClasses}`}
           >
             <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
-              {supportingText}
+              {formatOrphanTableRows(supportingText)}
             </ReactMarkdown>
           </div>
         </div>
@@ -124,7 +125,7 @@ export function SourceDetail({
           ) : null}
           <div className={`rounded-[10px] border border-border bg-card p-4 ${markdownBodyClasses}`}>
             <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
-              {citation.quote}
+              {formatOrphanTableRows(citation.quote)}
             </ReactMarkdown>
           </div>
         </div>
@@ -266,9 +267,25 @@ export function SourcePanel({
   onClose,
   onOpenPdf,
 }: SourcePanelProps) {
+  // The sheet has no Radix trigger, so Radix has nowhere to return focus to on close.
+  const openerRef = useRef<HTMLElement | null>(null);
+
   return (
     <Sheet open={citation !== null} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="right" className="flex w-full flex-col p-0 sm:max-w-lg">
+      <SheetContent
+        side="right"
+        className="flex w-full flex-col p-0 sm:max-w-lg"
+        onOpenAutoFocus={() => {
+          openerRef.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          const opener = openerRef.current;
+          if (!opener?.isConnected) return;
+          event.preventDefault();
+          opener.focus();
+        }}
+      >
         <SheetHeader className="border-b border-border px-6 py-4">
           <SheetTitle className="text-[13px] font-semibold text-muted-foreground">
             {titleLabel ?? `Source [${citation?.marker}]`}
