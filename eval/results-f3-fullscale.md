@@ -16,3 +16,13 @@ The passages were cut by the real chunker but written straight to the database f
 **What went wrong:** near the 30th batch NVIDIA answered 429 (rate limit) and the Gemini fallback did not respond. The last two batches were counted unread, as REQUIREMENTS 7.7 says. The one missed amount was not in the list, and the receipt told the user the list may be incomplete.
 
 **Upload attempt:** the same handbooks (about 32,000 tokens each) could not be uploaded. Gemini embeddings returned 429 and NVIDIA embeddings did not respond; the first document ended as `EMBEDDING_FAILED` after its retries. We did not establish which Gemini limit was hit.
+
+## After adding the end-of-scan retry (same day, same documents and question)
+
+| Run | Passages read | Planted found | Batches retried | Time |
+|---|---|---|---|---|
+| One scan | 392 of 392 | 20 of 20 | 0 | 101.6 s |
+| Two scans at once, first | 392 of 392 | 20 of 20 | 0 | 65.8 s |
+| Two scans at once, second | 392 of 392 | 20 of 20 | 1, recovered | 75.6 s |
+
+No batch failed in the single scan, so it says nothing about the retry. Two scans at once were run to provoke the rate limit: NVIDIA and Gemini both answered 429, one batch failed on both, and the retry read it.
