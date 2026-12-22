@@ -84,11 +84,11 @@ export function daysBetween(fromDate: string, targetDate: string): number | null
   return Math.round((targetMs - fromMs) / MS_PER_DAY);
 }
 
-export function formatDateOnly(value: string): string {
+export function formatDateOnly(value: string, month: "short" | "long" = "short"): string {
   const timestamp = parseDateOnlyUtc(value);
   if (timestamp === null) return value;
   return new Intl.DateTimeFormat(undefined, {
-    month: "short",
+    month,
     day: "numeric",
     year: "numeric",
     timeZone: "UTC",

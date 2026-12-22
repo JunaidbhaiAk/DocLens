@@ -80,3 +80,14 @@ export function formatOrphanTableRows(text: string): string {
     .join("\n")
     .trim();
 }
+
+/** Splits a quote around the first occurrence of its date, tolerating different whitespace. */
+export function splitOnDate(quote: string, dateText: string): [string, string, string] | null {
+  const words = formatQuote(dateText).trim().split(/\s+/);
+  if (words[0] === "") return null;
+  const pattern = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+  const match = new RegExp(pattern).exec(quote);
+  if (!match) return null;
+  const end = match.index + match[0].length;
+  return [quote.slice(0, match.index), match[0], quote.slice(end)];
+}

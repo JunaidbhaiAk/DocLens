@@ -13,9 +13,9 @@ import { toCitationFromKeyDate } from "@/lib/keyDates";
 import type { CitationDto, KeyDateDto } from "@/lib/types";
 import { AddToCalendarDialog } from "./AddToCalendarDialog";
 import { KeyDatePdfDialog, type KeyDatePdfModalState } from "./KeyDatePdfDialog";
+import { KeyDatesBody } from "./KeyDatesBody";
 import { KeyDatesHeader } from "./KeyDatesHeader";
-import { KeyDatesList } from "./KeyDatesList";
-import { KeyDateStatusNotices } from "./KeyDateStatusNotices";
+import { useCalendarView } from "./useCalendarView";
 import { useKeyDates } from "./useKeyDates";
 
 function KeyDatesSkeleton() {
@@ -33,6 +33,7 @@ function KeyDatesSkeleton() {
 
 export function KeyDatesClient() {
   const state = useKeyDates();
+  const { view, changed, chooseView } = useCalendarView();
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState<KeyDateDto | null>(null);
   const [pdfModal, setPdfModal] = useState<KeyDatePdfModalState | null>(null);
@@ -57,19 +58,14 @@ export function KeyDatesClient() {
   }, []);
 
   const hasDocuments = (state.data?.documents.length ?? 0) > 0;
-  const noDatesFound = state.data !== null && state.data.dates.length === 0;
-  const allScannedEmpty =
-    hasDocuments &&
-    noDatesFound &&
-    state.summary.scanning.length === 0 &&
-    state.summary.notScanned.length === 0 &&
-    state.summary.failed.length === 0;
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <KeyDatesHeader
         showCalendarButton={!state.loading && !state.error && hasDocuments}
         canExport={state.canExport}
+        view={view}
+        onViewChange={chooseView}
         onOpenCalendar={() => setCalendarOpen(true)}
       />
 
@@ -88,27 +84,7 @@ export function KeyDatesClient() {
           }
         />
       ) : (
-        <div className="space-y-6">
-          <KeyDateStatusNotices
-            summary={state.summary}
-            scanningRequest={state.scanningRequest}
-            scanError={state.scanError}
-            onScan={() => void state.handleScan()}
-          />
-          {allScannedEmpty ? (
-            <EmptyState
-              title="No key dates found"
-              description="No renewals, expiries, payments, or deadlines were found in your documents."
-            />
-          ) : noDatesFound && state.summary.scannedCount > 0 ? (
-            <p className="rounded-[14px] border border-dashed border-border bg-card/40 px-4 py-8 text-center text-[13px] text-muted-foreground">
-              No key dates found in the scanned documents.
-            </p>
-          ) : null}
-          {state.grouped ? (
-            <KeyDatesList grouped={state.grouped} onSelectItem={setSelectedItem} />
-          ) : null}
-        </div>
+        <KeyDatesBody state={state} view={view} animate={changed} onSelectItem={setSelectedItem} />
       )}
 
       {state.today ? (

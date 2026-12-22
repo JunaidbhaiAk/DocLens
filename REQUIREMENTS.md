@@ -112,7 +112,8 @@ Every route except signup/login/health requires auth. Mutating routes check the 
 ### 6.2 Worker (`ingestion/worker.ts`, runs inside the API process)
 
 - Every 2s, claim up to `2 - running` jobs with raw SQL:
-  `UPDATE "DocumentVersion" SET status='PROCESSING', attempts = attempts + 1 WHERE id IN (SELECT id FROM "DocumentVersion" WHERE status='QUEUED' ORDER BY "createdAt" LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`
+  `UPDATE "DocumentVersion" SET status='PROCESSING', attempts = attempts + 1, "runAfter" = NULL, "updatedAt" = NOW() WHERE id = (SELECT id FROM "DocumentVersion" WHERE status='QUEUED' AND ("runAfter" IS NULL OR "runAfter" <= NOW()) ORDER BY "createdAt" LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`
+  Use `id = (...)`, not `IN`: with `IN`, Postgres may run the subquery per row and claim several versions while only one starts.
 - Run `pipeline(versionId)`. Update `stage` (`parsing` | `embedding` | `summarizing`) for the UI.
 - **Startup recovery (`cleanup.ts`):** versions in PROCESSING at boot were interrupted. Delete their chunks. Set them to QUEUED, or to FAILED `INTERRUPTED` if `attempts >= 3`. Then sweep orphan files (files with no version row). Repeat the orphan sweep and expired-session cleanup hourly.
 - Before each stage, check that the version still exists. If not, stop quietly (the delete flow already removed the file).
