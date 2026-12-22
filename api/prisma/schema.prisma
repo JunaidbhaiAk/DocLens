@@ -36,6 +36,15 @@ enum JobType {
   WATCH_OUTS
   CHANGE_SUMMARY
   EMBED_BACKFILL
+  KEY_DATES
+}
+
+enum KeyDateType {
+  RENEWAL
+  EXPIRY
+  PAYMENT_DUE
+  NOTICE_DEADLINE
+  OTHER_DEADLINE
 }
 
 enum JobStatus {
@@ -60,6 +69,7 @@ model User {
   messages              Message[]
   versionChangeSummaries VersionChangeSummary[]
   jobs                  Job[]
+  keyDates              KeyDate[]
 }
 
 model Session {
@@ -105,6 +115,7 @@ model Document {
   chunks           Chunk[]
   citations        MessageCitation[]
   changeSummaries  VersionChangeSummary[]
+  keyDates         KeyDate[]
 
   @@index([userId, updatedAt])
   @@index([userId, folderId])
@@ -127,6 +138,8 @@ model DocumentVersion {
   parseStats    Json?
   overview      Json?
   watchOuts     Json?
+  keyDatesScannedAt DateTime?
+  keyDatesCapped    Boolean   @default(false)
   errorCode     String?
   errorMessage  String?
   readyAt       DateTime?
@@ -139,6 +152,7 @@ model DocumentVersion {
   citations           MessageCitation[]
   changeSummariesFrom VersionChangeSummary[] @relation("ChangeSummaryFrom")
   changeSummaryTo     VersionChangeSummary?  @relation("ChangeSummaryTo")
+  keyDates            KeyDate[]
 
   @@unique([documentId, versionNumber])
   @@index([status, runAfter, createdAt])
@@ -252,6 +266,27 @@ model MessageCitation {
   chunk         Chunk?           @relation(fields: [chunkId], references: [id], onDelete: SetNull)
 
   @@index([messageId])
+  @@index([documentId])
+  @@index([versionId])
+}
+
+model KeyDate {
+  id          String          @id @default(uuid()) @db.Uuid
+  userId      String          @db.Uuid
+  documentId  String          @db.Uuid
+  versionId   String          @db.Uuid
+  type        KeyDateType
+  title       String
+  quote       String
+  page        Int?
+  sectionPath String?
+  dateText    String
+  date        DateTime?       @db.Date
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  document    Document        @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version     DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@index([userId, versionId])
   @@index([documentId])
   @@index([versionId])
 }
