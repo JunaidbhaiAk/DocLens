@@ -237,6 +237,7 @@ function logFindAllDone(
       chunksTotal: scan.coverage.total,
       chunksFailed: scan.coverage.failed,
       batches: scan.batches,
+      retriedBatches: scan.retriedBatches,
       failedBatches: scan.failedBatches,
       itemsFound: scan.coverage.itemsFound,
       itemsShown,

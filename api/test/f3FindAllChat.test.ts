@@ -32,6 +32,7 @@ vi.mock("../src/lib/llm.js", () => ({
 
 import { app } from "../src/app.js";
 import { answerQuestionStream } from "../src/chat/chat.service.js";
+import { FIND_ALL_RETRY } from "../src/chat/findAll.service.js";
 import { NOT_FOUND_MESSAGE } from "../src/chat/citations.js";
 import { env } from "../src/env.js";
 import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
@@ -136,6 +137,7 @@ const finalOf = (events: Sse[]) => events.find((e) => e.event === "final")?.data
 const mutableEnv = env as unknown as { FIND_ALL_MAX_CHUNKS: number; MAX_CONTEXT_TOKENS: number };
 const origCap = env.FIND_ALL_MAX_CHUNKS;
 const origContext = env.MAX_CONTEXT_TOKENS;
+const origRetry = { ...FIND_ALL_RETRY };
 
 describe("F3 Find all (integration)", () => {
   beforeEach(async () => {
@@ -143,6 +145,8 @@ describe("F3 Find all (integration)", () => {
     vi.clearAllMocks();
     mutableEnv.FIND_ALL_MAX_CHUNKS = origCap;
     mutableEnv.MAX_CONTEXT_TOKENS = origContext;
+    // No quiet time before the retry of failed batches, except in the tests about it.
+    Object.assign(FIND_ALL_RETRY, { ...origRetry, quietMs: 0 });
     mockExtract.mockImplementation(fakeExtraction);
     mockStreamAnswer.mockImplementation(citeEverything);
     mockRewriteQuery.mockImplementation(async (_history: unknown, q: string) => q);
@@ -151,6 +155,7 @@ describe("F3 Find all (integration)", () => {
   afterAll(async () => {
     mutableEnv.FIND_ALL_MAX_CHUNKS = origCap;
     mutableEnv.MAX_CONTEXT_TOKENS = origContext;
+    Object.assign(FIND_ALL_RETRY, origRetry);
     await resetDb();
     await prisma.$disconnect();
   });
@@ -209,7 +214,7 @@ describe("F3 Find all (integration)", () => {
     expect(final.coverage.receipt).toContain("The list may be incomplete.");
   });
 
-  it("acceptance 3: a batch that fails on both providers is counted unread and the answer still arrives", async () => {
+  it("acceptance 3: a batch that fails, and fails its one retry too, is counted unread and the answer still arrives", async () => {
     const docs = feeDocs({ "charlie.md": "UNREADABLE batch marker." });
     const { ask } = await setup("f3d@example.com", docs);
     const failedSizes: number[] = [];
@@ -225,7 +230,8 @@ describe("F3 Find all (integration)", () => {
     const events = parseSse(res.text);
     expect(events.find((e) => e.event === "error")).toBeUndefined();
     const final = finalOf(events);
-    expect(failedSizes).toHaveLength(1);
+    // Sent twice: the first pass and the one retry.
+    expect(failedSizes).toHaveLength(2);
     expect(final.coverage.failed).toBe(failedSizes[0]);
     expect(final.coverage.read).toBe(15 - (failedSizes[0] ?? 0));
     expect(final.coverage.incomplete).toBe(true);
@@ -513,6 +519,95 @@ describe("F3 Find all (integration)", () => {
     warn.mockRestore();
   });
 
+  it("a batch that fails once is read by the retry, and the count never claims it early", async () => {
+    const docs = feeDocs({ "charlie.md": "FLAKY batch marker." });
+    const { ask } = await setup("f3u@example.com", docs);
+    let failedOnce = false;
+    mockExtract.mockImplementation(async (input: { sourcesBlock: string }) => {
+      if (input.sourcesBlock.includes("FLAKY") && !failedOnce) {
+        failedOnce = true;
+        throw new Error("rate limited");
+      }
+      return fakeExtraction(input);
+    });
+
+    const events = parseSse((await ask("every fee", true)).text);
+
+    const final = finalOf(events);
+    expect(mockExtract).toHaveBeenCalledTimes(3);
+    expect(final.coverage).toMatchObject({ read: 15, total: 15, failed: 0, itemsFound: 12, incomplete: false });
+    expect(final.citations).toHaveLength(12);
+    const counts = events
+      .filter((e) => e.data?.stage === "reading")
+      .map((e) => (e.data?.detail as { read: number }).read);
+    expect(counts.at(-1)).toBe(15);
+    expect(counts.at(-2)).toBeGreaterThan(0);
+    expect(counts.at(-2)).toBeLessThan(15);
+  });
+
+  it("a safety refusal is not retried", async () => {
+    const docs = feeDocs({ "charlie.md": "REFUSED batch marker." });
+    const { ask } = await setup("f3v@example.com", docs);
+    mockExtract.mockImplementation(async (input: { sourcesBlock: string }) => {
+      if (input.sourcesBlock.includes("REFUSED")) {
+        throw Object.assign(new Error("content rejected"), { status: 422 });
+      }
+      return fakeExtraction(input);
+    });
+
+    const final = finalOf(parseSse((await ask("every fee", true)).text));
+
+    expect(mockExtract).toHaveBeenCalledTimes(2);
+    expect(final.coverage.incomplete).toBe(true);
+  });
+
+  it("a retry that hangs is cut off by the budget and the answer still arrives", async () => {
+    FIND_ALL_RETRY.budgetMs = 200;
+    const docs = feeDocs({ "charlie.md": "HANGING batch marker." });
+    const { ask } = await setup("f3w@example.com", docs);
+    let sends = 0;
+    mockExtract.mockImplementation(async (input: { sourcesBlock: string; signal?: AbortSignal }) => {
+      if (!input.sourcesBlock.includes("HANGING")) {
+        return fakeExtraction(input);
+      }
+      sends += 1;
+      if (sends === 1) {
+        throw new Error("rate limited");
+      }
+      return new Promise((_resolve, reject) => {
+        input.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      });
+    });
+
+    const final = finalOf(parseSse((await ask("every fee", true)).text));
+
+    expect(sends).toBe(2);
+    expect(final.status).toBe("COMPLETE");
+    expect(final.coverage.incomplete).toBe(true);
+  });
+
+  it("stop during the wait before the retry ends the scan at once and saves nothing", async () => {
+    FIND_ALL_RETRY.quietMs = 25_000;
+    const docs = feeDocs({ "charlie.md": "FLAKY batch marker." });
+    const { user, conversationId } = await setup("f3x@example.com", docs);
+    const controller = new AbortController();
+    mockExtract.mockImplementation(async (input: { sourcesBlock: string }) => {
+      if (input.sourcesBlock.includes("FLAKY")) {
+        throw new Error("rate limited");
+      }
+      return fakeExtraction(input);
+    });
+
+    const startedAt = Date.now();
+    setTimeout(() => controller.abort(), 1500);
+    await answerQuestionStream(user.id, conversationId, "every fee", () => undefined, controller.signal, undefined, true);
+
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1400);
+    expect(Date.now() - startedAt).toBeLessThan(15_000);
+    expect(mockExtract).toHaveBeenCalledTimes(2);
+    expect(await prisma.message.count({ where: { conversationId, role: "ASSISTANT" } })).toBe(0);
+  });
+
   it("every batch failing is a provider error, not a 'couldn't find this' answer", async () => {
     const { ask, messages } = await setup("f3s@example.com");
     mockExtract.mockRejectedValue(new Error("both providers down"));
@@ -521,6 +616,8 @@ describe("F3 Find all (integration)", () => {
 
     expect(events.find((e) => e.event === "final")).toBeUndefined();
     expect(events.find((e) => e.event === "error")?.data).toMatchObject({ code: "AI_UNAVAILABLE" });
+    // Two batches, no second pass: with every batch down the user hears it at once.
+    expect(mockExtract).toHaveBeenCalledTimes(2);
     expect(mockStreamAnswer).not.toHaveBeenCalled();
     const saved = (await messages()).body.messages.at(-1);
     expect(saved).toMatchObject({ role: "ASSISTANT", status: "ERROR", coverage: null });
