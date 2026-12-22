@@ -2,16 +2,27 @@
 
 import { CalendarPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "./Segmented";
+import type { DatesView } from "./useCalendarView";
+
+const VIEWS = [
+  { value: "list", text: "List" },
+  { value: "calendar", text: "Calendar" },
+] as const;
 
 interface KeyDatesHeaderProps {
   showCalendarButton: boolean;
   canExport: boolean;
+  view: DatesView;
+  onViewChange: (view: DatesView) => void;
   onOpenCalendar: () => void;
 }
 
 export function KeyDatesHeader({
   showCalendarButton,
   canExport,
+  view,
+  onViewChange,
   onOpenCalendar,
 }: KeyDatesHeaderProps) {
   return (
@@ -24,19 +35,22 @@ export function KeyDatesHeader({
       </div>
 
       {showCalendarButton ? (
-        <div className="flex flex-col items-start gap-1 sm:items-end">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!canExport}
-            aria-describedby={!canExport ? "calendar-export-reason" : undefined}
-            onClick={onOpenCalendar}
-            className="shrink-0"
-          >
-            <CalendarPlus aria-hidden="true" className="size-4" />
-            Add to calendar
-          </Button>
+        <div className="flex shrink-0 flex-col items-start gap-1 sm:items-end">
+          <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+            <Segmented label="View" options={VIEWS} value={view} onChange={onViewChange} />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!canExport}
+              aria-describedby={!canExport ? "calendar-export-reason" : undefined}
+              onClick={onOpenCalendar}
+              className="h-11 shrink-0 sm:h-8"
+            >
+              <CalendarPlus aria-hidden="true" className="size-4" />
+              Add to calendar
+            </Button>
+          </div>
           {!canExport ? (
             <p id="calendar-export-reason" className="text-xs text-muted-foreground">
               No exact dates from today on to export.
