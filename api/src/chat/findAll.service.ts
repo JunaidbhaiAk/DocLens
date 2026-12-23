@@ -27,21 +27,7 @@ export const FIND_ALL_RETRY = { quietMs: 30_000, budgetMs: 60_000 };
 /** RRF candidate pool (30 vector + 30 keyword) used only to order the chunks the cap cuts in. */
 const RANKED_POOL = 60;
 
-// ponytail: per-process set. With several API instances one user could run one Find all per
-// instance; a DB-backed lock is the fix when the API is scaled out.
-const running = new Set<string>();
-
-export function tryAcquireFindAll(userId: string): boolean {
-  if (running.has(userId)) {
-    return false;
-  }
-  running.add(userId);
-  return true;
-}
-
-export function releaseFindAll(userId: string): void {
-  running.delete(userId);
-}
+export { releaseFindAll, tryAcquireFindAll, type FindAllLease } from "./findAllLock.js";
 
 export interface FindAllScan {
   items: FindAllItem[];
