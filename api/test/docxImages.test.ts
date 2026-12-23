@@ -33,13 +33,14 @@ import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
 import { buildDocx, makeLargePng, makeLogoPng } from "./fixtures/docxBuilder.js";
 import { resetDb, signupUser } from "./helpers.js";
+import { TEST_FILES_DIR } from "./testFilesDir.js";
 
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const TRANSCRIPT = "Warranty certificate. The warranty period is 36 months from purchase.";
 
 async function writeDocx(name: string, buf: Buffer): Promise<string> {
-  await mkdir(env.UPLOAD_DIR, { recursive: true });
-  const path = join(env.UPLOAD_DIR, name);
+  await mkdir(TEST_FILES_DIR, { recursive: true });
+  const path = join(TEST_FILES_DIR, name);
   await writeFile(path, buf);
   return path;
 }

@@ -36,7 +36,6 @@ if (process.env.LIVE_LLM_TESTS !== "1") {
   process.env.OPENAI_API_KEY = "test-key";
 }
 process.env.NODE_ENV = "test";
-process.env.UPLOAD_DIR = join(tmpdir(), "doclens-test-uploads");
 if (process.env.TEST_DATABASE_URL) {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 }

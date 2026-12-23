@@ -18,6 +18,7 @@ import { parsePdf } from "../src/ingestion/parsePdf.js";
 import { RENDER_LONG_SIDE_PX, renderPdfPageToPng } from "../src/ingestion/renderPage.js";
 import { transcribePage } from "../src/lib/llm.js";
 import { isDown, markDown } from "../src/lib/providerHealth.js";
+import { TEST_FILES_DIR } from "./testFilesDir.js";
 
 const EVAL_PDF = fileURLToPath(new URL("../../eval/docs/benefits-handbook.pdf", import.meta.url));
 const SCANNED_FIXTURE = fileURLToPath(new URL("./fixtures/scanned-sample.pdf", import.meta.url));
@@ -191,8 +192,8 @@ describe("TECH-03 Phase B: NIM vision fallback", () => {
         .addPage([595, 842])
         .drawText("This page has a normal text layer of plain prose.", { x: 50, y: 750, size: 12, font });
       pdf.addPage([595, 842]).drawText("p2", { x: 50, y: 750, size: 12, font });
-      await mkdir(env.UPLOAD_DIR, { recursive: true });
-      const path = join(env.UPLOAD_DIR, "vision-both-fail.pdf");
+      await mkdir(TEST_FILES_DIR, { recursive: true });
+      const path = join(TEST_FILES_DIR, "vision-both-fail.pdf");
       await writeFile(path, Buffer.from(await pdf.save()));
 
       // TECH-06 F6: before the last attempt this would ask for a retry instead.

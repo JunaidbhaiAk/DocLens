@@ -51,6 +51,7 @@ import { prisma } from "../src/lib/prisma.js";
 import { isDown } from "../src/lib/providerHealth.js";
 import { fakeEmbedAlt, fakeEmbedText } from "./fakes.js";
 import { resetDb, signupUser } from "./helpers.js";
+import { TEST_FILES_DIR } from "./testFilesDir.js";
 
 const LEAVE_TEXT = "# Leave\n\nEmployees receive 15 days of annual leave each year.";
 
@@ -289,8 +290,8 @@ describe("TECH-03 A4 — PDF vision degrades to the text layer", () => {
     pdfDoc
       .addPage([595, 842])
       .drawText("This page has a normal text layer of plain prose.", { x: 50, y: 750, size: 12, font });
-    await mkdir(env.UPLOAD_DIR, { recursive: true });
-    const path = join(env.UPLOAD_DIR, name);
+    await mkdir(TEST_FILES_DIR, { recursive: true });
+    const path = join(TEST_FILES_DIR, name);
     await writeFile(path, Buffer.from(await pdfDoc.save()));
     return path;
   }
