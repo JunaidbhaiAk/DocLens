@@ -30,10 +30,14 @@ import { app } from "../src/app.js";
 import { env } from "../src/env.js";
 import { parsePdf } from "../src/ingestion/parsePdf.js";
 import { orderVisionCandidates } from "../src/ingestion/pdfVision.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { AppError } from "../src/lib/errors.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import {
+  resetDb,
+  signupUser,
+  processVersion,
+  setVersionAttempts,
+} from "./helpers.js";
 import { TEST_FILES_DIR } from "./testFilesDir.js";
 
 const UNREAD_MESSAGE = "Scanned pages couldn't be read right now. Please try again later.";
@@ -178,14 +182,14 @@ describe("TECH-06 F6 + F7: unread scanned pages", () => {
     const user = await signupUser("unread1@example.com");
     const { versionId } = await upload(user.cookies, await buildPdf(["blank"]));
 
-    await runIngestionPipeline(versionId);
+    await processVersion(versionId);
     const retry = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
     expect(retry.status).toBe("QUEUED");
     expect(retry.runAfter).not.toBeNull();
     expect(retry.errorCode).toBeNull();
 
-    await prisma.documentVersion.update({ where: { id: versionId }, data: { attempts: 2, runAfter: null } });
-    await runIngestionPipeline(versionId);
+    await setVersionAttempts(versionId, 2);
+    await processVersion(versionId);
     const failed = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
     expect(failed.status).toBe("FAILED");
     expect(failed.errorCode).toBe("VISION_UNAVAILABLE");
@@ -196,9 +200,9 @@ describe("TECH-06 F6 + F7: unread scanned pages", () => {
     mockTranscribePage.mockRejectedValue(outage());
     const user = await signupUser("unread2@example.com");
     const { documentId, versionId } = await upload(user.cookies, await buildPdf(["text", "blank"]));
-    await prisma.documentVersion.update({ where: { id: versionId }, data: { attempts: 2 } });
+    await setVersionAttempts(versionId, 2);
 
-    await runIngestionPipeline(versionId);
+    await processVersion(versionId);
 
     const detail = await request(app).get(`/api/documents/${documentId}`).set("Cookie", user.cookies);
     expect(detail.status).toBe(200);
@@ -213,7 +217,7 @@ describe("TECH-06 F6 + F7: unread scanned pages", () => {
     const user = await signupUser("unread3@example.com");
     const { documentId, versionId } = await upload(user.cookies, await buildPdf(Array(12).fill("blank")));
 
-    await runIngestionPipeline(versionId);
+    await processVersion(versionId);
 
     const detail = await request(app).get(`/api/documents/${documentId}`).set("Cookie", user.cookies);
     const version = detail.body.versions[0];

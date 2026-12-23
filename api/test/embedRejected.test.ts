@@ -19,7 +19,6 @@ vi.mock("../src/lib/llm.js", () => ({
 
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { embedDocuments, embedDocumentsWith } from "../src/lib/embeddings.js";
 import { OpenAiHttpError } from "../src/lib/openaiCompat.js";
 import { prisma } from "../src/lib/prisma.js";
@@ -30,7 +29,12 @@ import {
   isRetryableProviderError,
   shouldFallback,
 } from "../src/lib/retryPolicy.js";
-import { resetDb, signupUser } from "./helpers.js";
+import {
+  resetDb,
+  signupUser,
+  processVersion,
+  setVersionAttempts,
+} from "./helpers.js";
 
 const BAD = "REJECTME";
 const mutableEnv = env as unknown as Record<string, string | number>;
@@ -133,7 +137,7 @@ describe("TECH-06 F19: a rejected chunk does not fail the batch", () => {
       .attach("file", Buffer.from(sections.join("\n\n"), "utf8"), "clauses.md");
     const versionId = up.body.latestVersion.id as string;
 
-    await runIngestionPipeline(versionId);
+    await processVersion(versionId);
 
     const version = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
     expect(version.status).toBe("READY");
@@ -161,9 +165,9 @@ describe("TECH-06 F19: a rejected chunk does not fail the batch", () => {
       .set("Cookie", user.cookies)
       .attach("file", Buffer.from(`# Only\n\nA single chunk ${BAD} here.`, "utf8"), "one.md");
     const versionId = up.body.latestVersion.id as string;
-    await prisma.documentVersion.update({ where: { id: versionId }, data: { attempts: 2 } });
+    await setVersionAttempts(versionId, 2);
 
-    await runIngestionPipeline(versionId);
+    await processVersion(versionId);
 
     const version = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
     expect(version.status).toBe("FAILED");

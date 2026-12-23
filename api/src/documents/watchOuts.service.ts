@@ -2,7 +2,8 @@ import type { Prisma } from "@prisma/client";
 import { getVersionChunksForDiff } from "../chat/retrieval.js";
 import { parseStoredWatchOuts } from "../ingestion/watchOuts.js";
 import { generateDocumentWatchOuts } from "../ingestion/watchOutsGenerate.js";
-import { wakeIngestionWorker } from "../ingestion/worker.js";
+import type { ClaimedJob } from "../jobs/jobLease.js";
+import { type JobOutcome, NOTHING_TO_WRITE } from "../jobs/jobRunner.js";
 import { enqueueJob, type JobDto } from "../jobs/jobStore.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
@@ -33,17 +34,12 @@ export async function requestDocumentWatchOutsGeneration(
     throw new AppError(400, "VERSION_NOT_READY", "Document is not ready yet.");
   }
 
-  const { job, created } = await enqueueJob(userId, "WATCH_OUTS", doc.currentVersion.id);
-  if (created) {
-    wakeIngestionWorker();
-  }
+  const { job } = await enqueueJob(userId, "WATCH_OUTS", doc.currentVersion.id);
   return job;
 }
 
-export async function executeWatchOutsForVersion(
-  userId: string,
-  versionId: string,
-): Promise<void> {
+export async function executeWatchOutsForVersion(job: ClaimedJob): Promise<JobOutcome> {
+  const { userId, targetId: versionId } = job;
   const version = await prisma.documentVersion.findFirst({
     where: { id: versionId, userId },
     select: {
@@ -55,7 +51,7 @@ export async function executeWatchOutsForVersion(
   });
 
   if (!version) {
-    return;
+    return NOTHING_TO_WRITE;
   }
 
   const [chunks, previousVersion] = await Promise.all([
@@ -82,24 +78,30 @@ export async function executeWatchOutsForVersion(
     throwOnFailure: true,
   });
 
-  await prisma.documentVersion.updateMany({
-    where: { id: version.id, userId },
-    data: { watchOuts: watchOuts as unknown as Prisma.InputJsonValue },
-  });
+  return {
+    write: async (tx) => {
+      await tx.documentVersion.updateMany({
+        where: { id: version.id, userId },
+        data: { watchOuts: watchOuts as unknown as Prisma.InputJsonValue },
+      });
+      return [];
+    },
+  };
 }
 
 export async function markWatchOutsUnavailableIfNull(
+  tx: Prisma.TransactionClient,
   userId: string,
   versionId: string,
 ): Promise<void> {
-  const version = await prisma.documentVersion.findFirst({
+  const version = await tx.documentVersion.findFirst({
     where: { id: versionId, userId },
     select: { id: true, versionNumber: true, watchOuts: true },
   });
   if (!version || version.watchOuts !== null) {
     return;
   }
-  await prisma.documentVersion.updateMany({
+  await tx.documentVersion.updateMany({
     where: { id: version.id, userId },
     data: {
       watchOuts: {

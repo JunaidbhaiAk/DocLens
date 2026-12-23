@@ -41,9 +41,8 @@ import { app } from "../src/app.js";
 import { NOT_FOUND_MESSAGE } from "../src/chat/citations.js";
 import { formatSourcesBlock } from "../src/chat/prompts.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
-import { isStored, resetDb, signupUser } from "./helpers.js";
+import { isStored, resetDb, signupUser, processVersion } from "./helpers.js";
 
 function parseSseEvents(raw: string): Array<{ event: string; data: unknown }> {
   return raw
@@ -90,7 +89,7 @@ describe("Edge Cases (§10)", () => {
 
     expect(up.status).toBe(201);
     const v1Id = up.body.latestVersion.id as string;
-    await runIngestionPipeline(v1Id);
+    await processVersion(v1Id);
 
     const ver = await prisma.documentVersion.findUnique({ where: { id: v1Id } });
     expect(ver?.status).toBe("FAILED");
@@ -119,7 +118,7 @@ describe("Edge Cases (§10)", () => {
       return { primary: texts.map(fakeEmbedText), alt: texts.map(fakeEmbedAlt) };
     });
 
-    await runIngestionPipeline(v1Id);
+    await processVersion(v1Id);
 
     expect(await prisma.document.count({ where: { id: docId } })).toBe(0);
     expect(await prisma.documentVersion.count({ where: { id: v1Id } })).toBe(0);
@@ -136,7 +135,7 @@ describe("Edge Cases (§10)", () => {
       .set("Cookie", user.cookies)
       .attach("file", Buffer.from("Annual leave is 12 days.", "utf8"), "leave.txt");
     const d1Id = d1.body.id as string;
-    await runIngestionPipeline(d1.body.latestVersion.id as string);
+    await processVersion(d1.body.latestVersion.id as string);
 
     const d2 = await request(app)
       .post("/api/documents")
@@ -212,7 +211,7 @@ describe("Edge Cases (§10)", () => {
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", user.cookies)
       .attach("file", Buffer.from("Annual leave is 12 days.", "utf8"), "doc.txt");
-    await runIngestionPipeline(d1.body.latestVersion.id as string);
+    await processVersion(d1.body.latestVersion.id as string);
 
     const conv = await request(app)
       .post("/api/conversations")
@@ -251,7 +250,7 @@ describe("Edge Cases (§10)", () => {
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", user.cookies)
       .attach("file", Buffer.from("Annual leave is 12 days.", "utf8"), "doc.txt");
-    await runIngestionPipeline(d1.body.latestVersion.id as string);
+    await processVersion(d1.body.latestVersion.id as string);
 
     const conv = await request(app)
       .post("/api/conversations")

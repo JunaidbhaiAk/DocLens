@@ -42,10 +42,11 @@ services:
       timeout: 5s
       retries: 12
 
-  # Rate limits, locks and provider health. Kept in memory only, so visitor addresses never reach a disk.
+  # Rate limits, locks, provider health and job delivery. Kept in memory only, so visitor addresses never
+  # reach a disk. Losing it loses no job: Postgres holds them and the worker sends them again.
   valkey:
     image: valkey/valkey:9-alpine
-    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb"]
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
@@ -64,10 +65,10 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
-    environment:
+    environment: &api-env
       NODE_ENV: production
       API_PORT: 4000
-      # Size connection_limit per API process: 2 worker slots + HTTP concurrency + headroom (well under Postgres max_connections=100).
+      # Size connection_limit per process (API and worker each have their own pool) (well under Postgres max_connections=100).
       DATABASE_URL: postgresql://doclens:doclens@db:5432/doclens?connection_limit=10
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
@@ -78,6 +79,10 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-doclens-local-secret}
       S3_FORCE_PATH_STYLE: "true"
       REDIS_URL: redis://valkey:6379
+      WORKER_DOCUMENTS: ${WORKER_DOCUMENTS:-2}
+      WORKER_EXTRAS: ${WORKER_EXTRAS:-3}
+      MAX_ACTIVE_DOCUMENTS: ${MAX_ACTIVE_DOCUMENTS:-4}
+      MAX_ACTIVE_EXTRAS: ${MAX_ACTIVE_EXTRAS:-6}
       MAX_FILE_MB: ${MAX_FILE_MB:-10}
       MAX_DOCS_PER_USER: ${MAX_DOCS_PER_USER:-20}
       MAX_PAGES: ${MAX_PAGES:-50}
@@ -121,6 +126,33 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  # Processes documents and background jobs. Add copies with --scale worker=2.
+  worker:
+    build:
+      context: ./api
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      storage:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    environment: *api-env
+    command: ["node", "dist/worker.js"]
+    # Without it node is process 1 and ignores a stop signal that comes before its handler is set.
+    init: true
+    # Longer than the worker's own 60 s limit for finishing running jobs.
+    stop_grace_period: 75s
+    healthcheck:
+      test: ["CMD", "node", "dist/workerHealth.js"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 15s
+    restart: unless-stopped
 
   web:
     build:

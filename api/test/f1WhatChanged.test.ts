@@ -52,10 +52,8 @@ import {
   verifyGeneratedChanges,
   verifySingleChange,
 } from "../src/ingestion/versionDiff.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
-import { executeJob } from "../src/jobs/jobQueue.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion, runJobNow } from "./helpers.js";
 
 describe("F1 What Changed — Diff, Change Summary, Outdated Banners & Re-ask", () => {
   beforeEach(async () => {
@@ -212,7 +210,7 @@ describe("F1 What Changed — Diff, Change Summary, Outdated Banners & Re-ask", 
     expect(upload1.status).toBe(201);
     const docId = upload1.body.id as string;
     const v1Id = upload1.body.latestVersion.id as string;
-    await runIngestionPipeline(v1Id);
+    await processVersion(v1Id);
 
     // Ask two questions on v1: annual leave (will change) and sick leave (stays identical)
     const convRes = await request(app)
@@ -276,7 +274,7 @@ describe("F1 What Changed — Diff, Change Summary, Outdated Banners & Re-ask", 
       .attach("file", Buffer.from(v2Text, "utf8"), "handbook-v2.md");
     expect(upload2.status).toBe(201);
     const v2Id = upload2.body.latestVersion.id as string;
-    await runIngestionPipeline(v2Id);
+    await processVersion(v2Id);
 
     const docAfterV2 = await request(app).get(`/api/documents/${docId}`).set("Cookie", userA.cookies);
     expect(docAfterV2.body.currentVersionId).toBe(v2Id);
@@ -295,7 +293,7 @@ describe("F1 What Changed — Diff, Change Summary, Outdated Banners & Re-ask", 
       .send({});
     expect(retryJobRes.status).toBe(202);
     expect(retryJobRes.body.status).toBe("QUEUED");
-    await executeJob(retryJobRes.body.id as string);
+    await runJobNow(retryJobRes.body.id as string);
 
     const retryRes = await request(app)
       .get(`/api/documents/${docId}/versions/${v2Id}/changes`)

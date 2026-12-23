@@ -35,9 +35,8 @@ vi.mock("../src/lib/llm.js", () => ({
 
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 
 const SOURCES: VerificationSourceInput[] = [
   {
@@ -211,7 +210,7 @@ describe("F2 Verified Answers — Number Check, Calculation Check & Supporting T
       );
     const docId = upload.body.id as string;
     const versionId = upload.body.latestVersion.id as string;
-    await runIngestionPipeline(versionId);
+    await processVersion(versionId);
 
     const conv = await request(app)
       .post("/api/conversations")

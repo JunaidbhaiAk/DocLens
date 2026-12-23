@@ -40,9 +40,8 @@ vi.mock("../src/lib/llm.js", () => ({
 import { app } from "../src/app.js";
 import { PROMPTS } from "../src/chat/prompts.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 
 function parseSseEvents(raw: string): Array<{ event: string; data: unknown }> {
   const blocks = raw.split(/\r?\n\r?\n/).filter((b) => b.trim().length > 0);
@@ -84,7 +83,7 @@ describe("Chat & Retrieval API", () => {
         "handbook.md",
       );
     const versionId = upload.body.latestVersion.id as string;
-    await runIngestionPipeline(versionId);
+    await processVersion(versionId);
 
     const convRes = await request(app)
       .post("/api/conversations")

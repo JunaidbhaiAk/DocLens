@@ -29,7 +29,6 @@ import { app } from "../src/app.js";
 import { createDocument } from "../src/documents/documents.service.js";
 import { env } from "../src/env.js";
 import { sweepOrphanFiles } from "../src/ingestion/cleanup.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
 import { s3 } from "../src/lib/s3.js";
 import {
@@ -43,7 +42,14 @@ import {
   saveUploadedFile,
   statStoredFile,
 } from "../src/lib/storage.js";
-import { isStored, resetDb, signupUser } from "./helpers.js";
+import {
+  isStored,
+  resetDb,
+  signupUser,
+  processVersion,
+  versionJob,
+  queueVersionJob,
+} from "./helpers.js";
 
 const LATER = () => Date.now() + 2 * 60 * 60 * 1000;
 
@@ -248,10 +254,11 @@ describe("ingestion without its file", () => {
     const { versionId } = await upload(user.cookies);
     await removeFileIfExists(`${user.id}/${versionId}`);
 
-    await runIngestionPipeline(versionId);
+    await processVersion(versionId);
 
     const version = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
-    expect(version).toMatchObject({ status: "FAILED", errorCode: "PARSE_FAILED", attempts: 1 });
+    expect(version).toMatchObject({ status: "FAILED", errorCode: "PARSE_FAILED" });
+    expect(await versionJob(versionId)).toMatchObject({ status: "FAILED", attempts: 1 });
   });
 });
 
@@ -271,7 +278,7 @@ describe.each([
       app: (await import("../src/app.js")).app,
       storage: await import("../src/lib/storage.js"),
       cleanup: await import("../src/ingestion/cleanup.js"),
-      pipeline: await import("../src/ingestion/pipeline.js"),
+      jobRunner: await import("../src/jobs/jobRunner.js"),
       prisma: (await import("../src/lib/prisma.js")).prisma,
     };
   }
@@ -301,12 +308,16 @@ describe.each([
     expect(get.status).toBe(503);
     expect(get.headers["cache-control"] ?? "").not.toContain("immutable");
 
-    await broken.pipeline.runIngestionPipeline(versionId);
+    await broken.jobRunner.runJob(await queueVersionJob(versionId));
     const version = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
-    expect(version).toMatchObject({ status: "QUEUED", errorCode: null, attempts: 1 });
+    expect(version).toMatchObject({ status: "QUEUED", errorCode: null });
+    // Our own outage uses up no attempt.
+    const job = await versionJob(versionId);
+    expect(job).toMatchObject({ status: "QUEUED", attempts: 0 });
+    expect(job.waitingSince).not.toBeNull();
     expect(version.runAfter).not.toBeNull();
 
-    await expect(broken.cleanup.runStartupCleanup()).resolves.toBeUndefined();
+    await expect(broken.cleanup.runWorkerStartup()).resolves.toBeUndefined();
 
     const del = await request(broken.app)
       .delete("/api/auth/account")

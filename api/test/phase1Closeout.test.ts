@@ -56,10 +56,13 @@ vi.mock("../src/lib/llm.js", () => ({
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
 import { parsePdf } from "../src/ingestion/parsePdf.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
-import { wakeIngestionWorker } from "../src/ingestion/worker.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import {
+  resetDb,
+  signupUser,
+  processVersion,
+  versionJob,
+} from "./helpers.js";
 import { TEST_FILES_DIR } from "./testFilesDir.js";
 
 describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & Worker Wake", () => {
@@ -83,7 +86,7 @@ describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & W
       .attach("file", Buffer.from("Annual leave is 15 days.", "utf8"), "leave.md");
     expect(upV1.status).toBe(201);
     const docId = upV1.body.id as string;
-    await runIngestionPipeline(upV1.body.latestVersion.id as string);
+    await processVersion(upV1.body.latestVersion.id as string);
 
     // Fail watch-outs & return null overview + fail change summary on v2; v2 must still become READY
     mockGenerateOverview.mockResolvedValueOnce(null);
@@ -98,7 +101,7 @@ describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & W
     expect(upV2.status).toBe(201);
     const v2Id = upV2.body.latestVersion.id as string;
 
-    await runIngestionPipeline(v2Id);
+    await processVersion(v2Id);
 
     const detail = await request(app).get(`/api/documents/${docId}`).set("Cookie", user.cookies);
     expect(detail.status).toBe(200);
@@ -115,7 +118,7 @@ describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & W
     expect(changesRes.body.summary.status).toBe("UNAVAILABLE");
   });
 
-  it("vision output preserves page order even when earlier pages resolve slower; wakeIngestionWorker is a safe no-op when unstarted", async () => {
+  it("vision output preserves page order even when earlier pages resolve slower; an upload is left for the worker", async () => {
     const pdfDoc = await PDFDocument.create();
     const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
     // Two scanned-like (< 20 chars) pages so both enter targets
@@ -145,7 +148,7 @@ describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & W
     expect(parsed.pages[1]?.markdown).toBe("Page Two Fast Output");
     expect(parsed.parseStats.visionPages).toEqual([1, 2]);
 
-    // wakeIngestionWorker() does nothing when startIngestionWorker() was not called
+    // The API only writes the job; no worker runs in this process.
     const user = await signupUser("wake-noop@example.com");
     const up = await request(app)
       .post("/api/documents")
@@ -154,7 +157,6 @@ describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & W
       .attach("file", Buffer.from("Queued only text.", "utf8"), "queued.md");
     expect(up.status).toBe(201);
 
-    wakeIngestionWorker();
     await new Promise((r) => setTimeout(r, 30));
 
     const vRow = await prisma.documentVersion.findUnique({
@@ -162,5 +164,7 @@ describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & W
       select: { status: true },
     });
     expect(vRow?.status).toBe("QUEUED");
+    const job = await versionJob(up.body.latestVersion.id as string);
+    expect(job).toMatchObject({ status: "QUEUED", attempts: 0 });
   });
 });

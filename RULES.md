@@ -42,13 +42,14 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 - Wrap every async route with `asyncHandler`. Throw `new AppError(status, CODE, userMessage)`. The central `errorHandler` formats `{ error: { code, message } }` and logs unknown errors with only `{ err.name, err.message, requestId }`.
 - Never send stack traces or Prisma errors to the client.
 - Status codes: 200/201/204 success, 400 validation, 401 no session, 404 not found or not yours, 409 conflict, 413 too large, 429 rate limit, 500 unknown, 503 AI provider down.
+- Background work goes through a `Job` row (`jobs/jobStore.ts`) and writes its results only inside `commitJob`, which checks the worker's lease.
 - Multi-step writes (swap, delete + redact) use a single `prisma.$transaction`. Delete stored files **after** the transaction commits.
 - Every external call (LLM, embeddings) has a timeout (60s generation, 30s others) and at most 3 retries with exponential backoff, on 429/5xx/network errors only.
 
 ## 4. Prisma & SQL
 
 - One client in `lib/prisma.ts`. Never create another one.
-- Use Prisma's query API for everything except: the vector column, full-text search, and job claiming (`FOR UPDATE SKIP LOCKED`). Those use tagged raw SQL.
+- Use Prisma's query API for everything except: the vector column, full-text search, and job leases (`jobs/jobLease.ts`). Those use tagged raw SQL.
 - In raw SQL, quote identifiers: `"Chunk"`, `"documentId"`. Cast UUID params with `::uuid`. Pass vectors as the string `'[0.1,0.2,…]'` with `::vector`.
 - Optional SQL fragments use `Prisma.sql` / `Prisma.empty`. Never interpolate raw strings.
 - Schema changes go through `prisma migrate dev --name <what>` only. Edit the generated SQL only to add the pgvector extension, if needed.
@@ -115,7 +116,7 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 
 ## 10. Dependency Allowlist
 
-**api:** express, helmet, cookie-parser, express-rate-limit, multer, zod, @prisma/client, prisma, argon2, pino, pino-http, @google/genai, pdfjs-dist, pdf-lib, @napi-rs/canvas (PDF page rendering for the vision fallback only), mammoth, jszip (reading .docx parts mammoth skips), turndown, turndown-plugin-gfm, file-type, @aws-sdk/client-s3 (any S3-compatible storage), ioredis, rate-limit-redis · dev: typescript, tsx, vitest, supertest, @types/_
+**api:** express, helmet, cookie-parser, express-rate-limit, multer, zod, @prisma/client, prisma, argon2, pino, pino-http, @google/genai, pdfjs-dist, pdf-lib, @napi-rs/canvas (PDF page rendering for the vision fallback only), mammoth, jszip (reading .docx parts mammoth skips), turndown, turndown-plugin-gfm, file-type, @aws-sdk/client-s3 (any S3-compatible storage), ioredis, rate-limit-redis, bullmq · dev: typescript, tsx, vitest, supertest, @types/_
 **web:** next, react, react-dom, tailwindcss, @tailwindcss/postcss, react-markdown, remark-gfm, react-pdf, cn (clsx + tailwind-merge), class-variance-authority, lucide-react, radix-ui, sonner, next-themes · dev: typescript, @types/*, shadcn, tw-animate-css
 
 ## 11. Known Gotchas (read before M0, M3, M4)

@@ -28,9 +28,8 @@ vi.mock("../src/lib/llm.js", () => ({
 import { app } from "../src/app.js";
 import { retrieveChunks } from "../src/chat/retrieval.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 
 describe("Document Versioning", () => {
   beforeEach(async () => {
@@ -57,7 +56,7 @@ describe("Document Versioning", () => {
       );
     const docId = v1Up.body.id as string;
     const v1Id = v1Up.body.latestVersion.id as string;
-    await runIngestionPipeline(v1Id);
+    await processVersion(v1Id);
 
     const r1 = await retrieveChunks(user.id, "annual leave days", [docId]);
     expect(r1.chunks.some((c) => c.content.includes("10 days"))).toBe(true);
@@ -79,7 +78,7 @@ describe("Document Versioning", () => {
     expect(rWhileQueued.chunks.some((c) => c.content.includes("15 days"))).toBe(false);
 
     // Ingest v2 -> atomic swap
-    await runIngestionPipeline(v2Id);
+    await processVersion(v2Id);
 
     const v1ChunksAfterSwap = await prisma.chunk.count({ where: { versionId: v1Id } });
     const v2ChunksAfterSwap = await prisma.chunk.count({ where: { versionId: v2Id } });
@@ -98,7 +97,7 @@ describe("Document Versioning", () => {
       .set("Cookie", user.cookies)
       .attach("file", Buffer.from("   ", "utf8"), "policy-v3.txt");
     const v3Id = v3Up.body.latestVersion.id as string;
-    await runIngestionPipeline(v3Id);
+    await processVersion(v3Id);
 
     const docAfterFail = await prisma.document.findUnique({ where: { id: docId } });
     expect(docAfterFail?.currentVersionId).toBe(v2Id);

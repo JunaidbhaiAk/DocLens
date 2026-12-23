@@ -36,9 +36,8 @@ vi.mock("../src/lib/llm.js", () => ({
 
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 
 function parseSseEvents(raw: string): Array<{ event: string; data: unknown }> {
   return raw
@@ -123,7 +122,7 @@ describe("Free-tier Boundaries & Validation", () => {
       expect(up.status).toBe(201);
 
       const vId = up.body.latestVersion.id as string;
-      await runIngestionPipeline(vId);
+      await processVersion(vId);
 
       const ver = await prisma.documentVersion.findUnique({ where: { id: vId } });
       expect(ver?.status).toBe("FAILED");
@@ -155,7 +154,7 @@ describe("Free-tier Boundaries & Validation", () => {
       expect(up.status).toBe(201);
 
       const vId = up.body.latestVersion.id as string;
-      await runIngestionPipeline(vId);
+      await processVersion(vId);
 
       const ver = await prisma.documentVersion.findUnique({ where: { id: vId } });
       expect(ver?.status).toBe("FAILED");
@@ -172,7 +171,7 @@ describe("Free-tier Boundaries & Validation", () => {
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", user.cookies)
       .attach("file", Buffer.from("Annual leave policy grants 20 days per year.", "utf8"), "leave.txt");
-    await runIngestionPipeline(up.body.latestVersion.id as string);
+    await processVersion(up.body.latestVersion.id as string);
 
     const conv = await request(app)
       .post("/api/conversations")

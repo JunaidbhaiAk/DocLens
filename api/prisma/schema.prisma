@@ -33,6 +33,7 @@ enum MessageStatus {
 }
 
 enum JobType {
+  PROCESS_VERSION
   WATCH_OUTS
   CHANGE_SUMMARY
   EMBED_BACKFILL
@@ -128,7 +129,7 @@ model DocumentVersion {
   versionNumber Int
   status        VersionStatus     @default(QUEUED)
   stage         String?
-  attempts      Int               @default(0)
+  /// When the next attempt starts, for the UI. The job row decides.
   runAfter      DateTime?
   storageKey    String
   mimeType      String
@@ -155,7 +156,6 @@ model DocumentVersion {
   keyDates            KeyDate[]
 
   @@unique([documentId, versionNumber])
-  @@index([status, runAfter, createdAt])
   @@index([userId, documentId])
 }
 
@@ -299,11 +299,17 @@ model Job {
   status    JobStatus @default(QUEUED)
   attempts  Int       @default(0)
   runAfter  DateTime?
+  /// Set while RUNNING. Results are only accepted from the holder of the token.
+  leaseToken   String?   @db.Uuid
+  leaseUntil   DateTime?
+  /// First failure caused by our own services being down; such waits do not use up attempts.
+  waitingSince DateTime?
   errorCode String?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([status, runAfter])
+  @@index([status, leaseUntil])
   @@index([type, targetId, status])
 }

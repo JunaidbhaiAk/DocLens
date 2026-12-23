@@ -57,30 +57,27 @@ vi.mock("../src/lib/llm.js", () => ({
 
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
-import { recoverInterruptedVersions } from "../src/ingestion/cleanup.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
-import {
-  claimNextJobId,
-  claimNextVersionId,
-  startIngestionWorker,
-  stopIngestionWorker,
-} from "../src/ingestion/worker.js";
-import { executeJob } from "../src/jobs/jobQueue.js";
+import { claimJob, findJobsToDispatch } from "../src/jobs/jobLease.js";
+import { runJob } from "../src/jobs/jobRunner.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import {
+  resetDb,
+  signupUser,
+  processVersion,
+  runJobNow,
+  versionJob,
+} from "./helpers.js";
 
 // Ingestion also queues a key dates scan, which would be claimed ahead of the job under test.
 const dropKeyDateJobs = () => prisma.job.deleteMany({ where: { type: "KEY_DATES" } });
 
 describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.2)", () => {
   beforeEach(async () => {
-    await stopIngestionWorker();
     await resetDb();
     vi.clearAllMocks();
   });
 
   afterAll(async () => {
-    await stopIngestionWorker();
     await resetDb();
     await prisma.$disconnect();
   });
@@ -99,46 +96,41 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
 
     mockEmbedDocuments.mockRejectedValueOnce(new Error("Embedding outage"));
     const tBefore1 = Date.now();
-    await runIngestionPipeline(v1Id);
+    await processVersion(v1Id);
 
     const afterTry1 = await prisma.documentVersion.findUnique({ where: { id: v1Id } });
     expect(afterTry1?.status).toBe("QUEUED");
     expect(afterTry1?.stage).toBeNull();
-    expect(afterTry1?.attempts).toBe(1);
+    expect((await versionJob(v1Id)).attempts).toBe(1);
     expect(afterTry1?.runAfter).not.toBeNull();
     const delay1Ms = afterTry1!.runAfter!.getTime() - tBefore1;
     expect(delay1Ms).toBeGreaterThanOrEqual(55_000);
 
     // 2. Worker claim respects runAfter gate
-    expect(await claimNextVersionId()).toBeNull();
-
-    await prisma.documentVersion.update({
-      where: { id: v1Id },
-      data: { runAfter: new Date(Date.now() - 1000) },
-    });
-    expect(await claimNextVersionId()).toBe(v1Id);
+    const { id: jobId } = await versionJob(v1Id);
+    expect(await claimJob(jobId)).toBeNull();
+    const makeDue = () =>
+      prisma.job.update({ where: { id: jobId }, data: { runAfter: new Date(Date.now() - 1000) } });
+    await makeDue();
 
     // 3. Provider retryDelay > exponential (180s > 120s for attempt 2) takes larger delay
     mockEmbedDocuments.mockRejectedValueOnce(
       Object.assign(new Error('{"details":[{"retryDelay":"180s"}]}'), { status: 503 }),
     );
     const tBefore2 = Date.now();
-    await runIngestionPipeline(v1Id);
+    await runJob(jobId);
     const afterTry2 = await prisma.documentVersion.findUnique({ where: { id: v1Id } });
     expect(afterTry2?.status).toBe("QUEUED");
-    expect(afterTry2?.attempts).toBe(2);
+    expect((await versionJob(v1Id)).attempts).toBe(2);
     expect(afterTry2!.runAfter!.getTime() - tBefore2).toBeGreaterThanOrEqual(170_000);
 
     // 4. Attempt 3 reaches MAX_BACKGROUND_ATTEMPTS -> FAILED
-    await prisma.documentVersion.update({
-      where: { id: v1Id },
-      data: { runAfter: new Date(Date.now() - 1000) },
-    });
+    await makeDue();
     mockEmbedDocuments.mockRejectedValueOnce(new Error("Still down"));
-    await runIngestionPipeline(v1Id);
+    await runJob(jobId);
     const afterTry3 = await prisma.documentVersion.findUnique({ where: { id: v1Id } });
     expect(afterTry3?.status).toBe("FAILED");
-    expect(afterTry3?.attempts).toBe(3);
+    expect((await versionJob(v1Id)).attempts).toBe(3);
     expect(afterTry3?.runAfter).toBeNull();
     expect(afterTry3?.errorCode).toBe("EMBEDDING_FAILED");
 
@@ -149,13 +141,13 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
       .set("Cookie", user.cookies)
       .attach("file", Buffer.from("   \n  ", "utf8"), "empty.txt");
     expect(permUp.status).toBe(201);
-    await runIngestionPipeline(permUp.body.latestVersion.id as string);
+    await processVersion(permUp.body.latestVersion.id as string);
     const permRow = await prisma.documentVersion.findUnique({
       where: { id: permUp.body.latestVersion.id as string },
     });
     expect(permRow?.status).toBe("FAILED");
     expect(permRow?.errorCode).toBe("NO_TEXT");
-    expect(permRow?.attempts).toBe(1);
+    expect((await versionJob(permUp.body.latestVersion.id as string)).attempts).toBe(1);
 
     // 6. Daily-quota 429 (>15m retryDelay) goes straight to FAILED without retry
     const quotaUp = await request(app)
@@ -170,11 +162,11 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
         status: 429,
       }),
     );
-    await runIngestionPipeline(quotaVId);
+    await processVersion(quotaVId);
     const quotaRow = await prisma.documentVersion.findUnique({ where: { id: quotaVId } });
     expect(quotaRow?.status).toBe("FAILED");
     expect(quotaRow?.errorCode).toBe("AI_QUOTA_EXCEEDED");
-    expect(quotaRow?.attempts).toBe(1);
+    expect((await versionJob(quotaVId)).attempts).toBe(1);
     expect(quotaRow?.runAfter).toBeNull();
 
     // 7. Per-minute 429 asking for a 60s–15m wait re-queues at the provider delay (not FAILED)
@@ -191,7 +183,7 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
       }),
     );
     const tBeforeRate = Date.now();
-    await runIngestionPipeline(rateVId);
+    await processVersion(rateVId);
     const rateRow = await prisma.documentVersion.findUnique({ where: { id: rateVId } });
     expect(rateRow?.status).toBe("QUEUED");
     expect(rateRow?.errorCode).toBeNull();
@@ -210,7 +202,7 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
     expect(up.status).toBe(201);
     const docId = up.body.id as string;
     const v1Id = up.body.latestVersion.id as string;
-    await runIngestionPipeline(v1Id);
+    await processVersion(v1Id);
 
     // Simulate legacy pre-F4 doc with null watchOuts
     await prisma.documentVersion.update({
@@ -249,28 +241,19 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
     expect(detailQueued.body.watchOutsJob?.id).toBe(jobRes1.body.id);
     expect(detailQueued.body.watchOutsJob?.status).toBe("QUEUED");
 
-    // Test startup recovery for interrupted RUNNING job
-    await prisma.job.update({ where: { id: jobRes1.body.id as string }, data: { status: "RUNNING" } });
-    await recoverInterruptedVersions();
-    const recoveredJob = await prisma.job.findUnique({ where: { id: jobRes1.body.id as string } });
-    expect(recoveredJob?.status).toBe("QUEUED");
+    // A worker that died mid-job: the dispatcher finds it and another worker finishes it.
+    const jobId = jobRes1.body.id as string;
+    await prisma.job.update({
+      where: { id: jobId },
+      data: { status: "RUNNING", attempts: 1, leaseUntil: new Date(Date.now() - 1000) },
+    });
+    expect((await findJobsToDispatch(100)).map((job) => job.id)).toContain(jobId);
+    await runJob(jobId);
 
-    // Start worker -> claims job, runs it, updates watchOuts cleanly
-    startIngestionWorker();
-    const deadline = Date.now() + 5000;
-    let completed = false;
-    while (Date.now() < deadline) {
-      const detail = await request(app).get(`/api/documents/${docId}`).set("Cookie", userA.cookies);
-      if (detail.body.watchOutsJob?.status === "COMPLETED") {
-        expect(detail.body.versions[0].watchOuts.status).toBe("READY");
-        expect(detail.body.versions[0].watchOuts.items).toHaveLength(1);
-        completed = true;
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    expect(completed).toBe(true);
-    await stopIngestionWorker();
+    const detail = await request(app).get(`/api/documents/${docId}`).set("Cookie", userA.cookies);
+    expect(detail.body.watchOutsJob?.status).toBe("COMPLETED");
+    expect(detail.body.versions[0].watchOuts.status).toBe("READY");
+    expect(detail.body.versions[0].watchOuts.items).toHaveLength(1);
 
     // Verify change summary retry job idempotency, 404 isolation, and execution
     const v2Up = await request(app)
@@ -281,7 +264,7 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
     expect(v2Up.status).toBe(201);
     const v2Id = v2Up.body.latestVersion.id as string;
     mockSummarizeVersionChanges.mockRejectedValueOnce(new Error("Temporary diff failure"));
-    await runIngestionPipeline(v2Id);
+    await processVersion(v2Id);
     await dropKeyDateJobs();
 
     const bRetry = await request(app)
@@ -304,9 +287,9 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
     expect(cRetry2.status).toBe(202);
     expect(cRetry2.body.id).toBe(cRetry1.body.id);
 
-    const claimedId = await claimNextJobId();
-    expect(claimedId).toBe(cRetry1.body.id);
-    await executeJob(claimedId!);
+    const queued = await prisma.job.findMany({ where: { status: "QUEUED" }, select: { id: true } });
+    expect(queued).toEqual([{ id: cRetry1.body.id }]);
+    await runJobNow(cRetry1.body.id as string);
 
     const changesDetail = await request(app)
       .get(`/api/documents/${docId}/versions/${v2Id}/changes`)
@@ -325,7 +308,7 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
       .attach("file", Buffer.from("Claims must be filed within 30 days.", "utf8"), "t.md");
     const docId = up.body.id as string;
     const versionId = up.body.latestVersion.id as string;
-    await runIngestionPipeline(versionId);
+    await processVersion(versionId);
     await dropKeyDateJobs();
 
     mockExtractWatchOuts.mockRejectedValueOnce(new Error("Timeout"));
@@ -334,7 +317,7 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", user.cookies);
     expect(res.status).toBe(202);
-    await executeJob((await claimNextJobId())!);
+    await runJobNow(res.body.id as string);
 
     const retried = await prisma.job.findUnique({ where: { id: res.body.id as string } });
     expect(retried?.status).toBe("QUEUED");
@@ -343,7 +326,7 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
 
     await prisma.job.update({ where: { id: retried!.id }, data: { runAfter: new Date(Date.now() - 1000) } });
     mockExtractWatchOuts.mockRejectedValueOnce(new Error("Schema mismatch"));
-    await executeJob((await claimNextJobId())!);
+    await runJobNow(res.body.id as string);
     const failed = await prisma.job.findUnique({ where: { id: retried!.id } });
     expect(failed?.status).toBe("FAILED");
   });

@@ -16,7 +16,7 @@ Private document Q&A workspace built from scratch with retrieval-augmented gener
 
    Edit `.env` and set `GEMINI_API_KEY=...` (all other defaults work out of the box).
 
-2. Build and start PostgreSQL (with `pgvector`), the Express API + ingestion worker, and the Next.js web app:
+2. Build and start PostgreSQL (with `pgvector`), the file storage, Valkey, the Express API, the document worker, and the Next.js web app:
 
    ```bash
    docker compose up --build
@@ -37,7 +37,9 @@ flowchart LR
   Api -->|"Prisma + raw SQL ($queryRaw)"| Db["db (PostgreSQL 16 + pgvector)"]
   Api -->|"S3 API, {userId}/{versionId}"| Files["storage (RustFS, S3-compatible)"]
   Api -->|"Rate limits, locks, provider health"| Valkey["valkey (Redis-compatible)"]
-  Worker["Ingestion Worker (woken by uploads, 15 s backup poll)"] -->|"FOR UPDATE SKIP LOCKED"| Db
+  Api -->|"Job messages (BullMQ)"| Valkey
+  Valkey -->|"Job messages"| Worker["worker container (documents and extras queues)"]
+  Worker -->|"Claims jobs, writes results"| Db
   Worker -->|"Read uploaded files"| Files
   Worker -->|"Page transcription, overview, embeddings"| Gemini["Google Gemini (@google/genai)"]
   Api -->|"Query rewrite, streaming answers, query embed"| Gemini
@@ -63,7 +65,7 @@ flowchart LR
 ### 1. Ingestion (`api/src/ingestion/`)
 
 - **Upload validation:** `multer` writes uploads to a temp file (`MAX_FILE_MB=10`), `file-type` verifies magic bytes for PDF/DOCX, and `.txt`/`.md` files require valid UTF-8 with no null bytes. Files go to a private S3-compatible bucket under `{userId}/{versionId}` (never using user filenames) and start `QUEUED`. (`MAX_DOCS_PER_USER=20`, `MAX_PAGES=50`, `MAX_VISION_PAGES=10`, `VISION_IMAGE_COVERAGE=0.25`, `MAX_CHUNKS_PER_DOC=100`.)
-- **Worker & recovery:** A DB-polling worker inside the `api` process claims up to 2 concurrent `QUEUED` jobs, when woken by an upload and every 15 seconds as a backup, via `UPDATE ... FOR UPDATE SKIP LOCKED`. At startup, `cleanup.ts` resets interrupted `PROCESSING` jobs (`attempts < 3` → `QUEUED`, `attempts >= 3` → `FAILED` `INTERRUPTED`), deletes partial chunks, and sweeps orphan files (repeated hourly with expired-session cleanup).
+- **Worker & recovery:** An upload creates its version and a `Job` row in one transaction, then sends the job id through BullMQ on Valkey to the separate `worker` container. Postgres is the truth and the queue only delivers: every 15 seconds the worker sends again whatever is due, so losing Valkey loses no job. A worker holds a job for 60 seconds at a time and renews that every 20; if it dies, another one takes the job over, and the old one can no longer write. After three interrupted runs the document fails with `INTERRUPTED`. Waiting for our own storage does not use up attempts. More workers can run side by side (`docker compose up -d --scale worker=2`), and `MAX_ACTIVE_DOCUMENTS` / `MAX_ACTIVE_EXTRAS` cap what they do together. The worker also sweeps orphan files and expired sessions at startup and hourly.
 - **Parsing:**
   - **PDF (`parsePdf.ts`):** `pdfjs-dist` (`4.10.38`) extracts text per page and marks headings (`>= 1.25×` median font height). Scanned (`< 20` non-space chars) or table-like pages (`>= 4` multi-gap lines or `> 40%` numeric tokens) are extracted with `pdf-lib` and sent inline as `application/pdf` to Gemini (`PROMPTS.transcribePage`). If Gemini is unavailable the page is rendered to PNG and read by NIM vision instead, and only if both fail does it fall back to the extracted text.
   - **DOCX (`parseDocx.ts`):** `mammoth` → HTML table normalization → `turndown` + `turndown-plugin-gfm` → Markdown tables (`pageStart`/`pageEnd` null).
@@ -109,7 +111,7 @@ flowchart LR
 
 Full decision log lives in [docs/decisions.md](docs/decisions.md). Key trade-offs:
 
-- **DB-backed job queue over BullMQ (for now):** `FOR UPDATE SKIP LOCKED` inside the API process recovers cleanly on boot. Run one API copy only until this moves out of the API (scaling phase 2).
+- **BullMQ delivers, Postgres decides (`TECH-09`):** job state, attempts and results stay in Postgres in the same transactions as the documents, so Valkey needs no backup and a wiped queue refills itself.
 - **Exact per-user vector search over HNSW/RLS:** Per-user `userId` scoping in `retrieval.ts` keeps queries tiny and isolated without maintaining ANN indexes or Postgres RLS session state.
 - **Dual AI providers with automatic fallback (`TECH-03`):** Google Gemini (`@google/genai`, 1536-dim L2-normalized `embedding`) paired with an OpenAI-compatible fallback (NVIDIA NIM, 2048-dim `embeddingAlt`) for text, embeddings, and PDF vision; either provider takes over when the other is down.
 - **`MIN_RELEVANCE=0.35` / `MIN_RELEVANCE_ALT=0.25`:** Validated by the 29-question live eval (`100%` answer accuracy and `100%` not-found precision/recall).

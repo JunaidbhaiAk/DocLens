@@ -29,10 +29,8 @@ vi.mock("../src/lib/llm.js", () => ({
 
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
-import { executeJob } from "../src/jobs/jobQueue.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion, runJobNow } from "./helpers.js";
 
 type User = Awaited<ReturnType<typeof signupUser>>;
 
@@ -48,9 +46,9 @@ async function scanDocument(user: User, items: Array<{ title: string; quote: str
     .attach("file", Buffer.from(items.map((item) => item.quote).join("\n\n"), "utf8"), "policy.md");
   expect(res.status).toBe(201);
   const versionId = res.body.latestVersion.id as string;
-  await runIngestionPipeline(versionId);
+  await processVersion(versionId);
   const job = await prisma.job.findFirstOrThrow({ where: { type: "KEY_DATES", targetId: versionId } });
-  await executeJob(job.id);
+  await runJobNow(job.id);
 }
 
 const dated = (title: string, day: string) => ({

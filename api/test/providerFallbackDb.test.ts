@@ -45,12 +45,17 @@ import { retrieveChunks } from "../src/chat/retrieval.js";
 import { env } from "../src/env.js";
 import { enqueueEmbedBackfills } from "../src/ingestion/cleanup.js";
 import { parsePdf } from "../src/ingestion/parsePdf.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
-import { executeJob } from "../src/jobs/jobQueue.js";
 import { prisma } from "../src/lib/prisma.js";
 import { isDown } from "../src/lib/providerHealth.js";
 import { fakeEmbedAlt, fakeEmbedText } from "./fakes.js";
-import { resetDb, signupUser } from "./helpers.js";
+import {
+  resetDb,
+  signupUser,
+  processVersion,
+  runJobNow,
+  setVersionAttempts,
+  versionJob,
+} from "./helpers.js";
 import { TEST_FILES_DIR } from "./testFilesDir.js";
 
 const LEAVE_TEXT = "# Leave\n\nEmployees receive 15 days of annual leave each year.";
@@ -68,7 +73,7 @@ async function uploadAndIngest(email: string, text = LEAVE_TEXT) {
     .attach("file", Buffer.from(text, "utf8"), "handbook.md");
   expect(up.status).toBe(201);
   const versionId = up.body.latestVersion.id as string;
-  await runIngestionPipeline(versionId);
+  await processVersion(versionId);
   return { user, versionId, documentId: up.body.id as string };
 }
 
@@ -149,7 +154,7 @@ describe("TECH-03 A3 — dual embedding columns, retrieval and backfill", () => 
     const version = await prisma.documentVersion.findUnique({ where: { id: versionId } });
     expect(version?.status).toBe("QUEUED");
     expect(version?.runAfter).not.toBeNull();
-    expect(version?.attempts).toBe(1);
+    expect((await versionJob(versionId)).attempts).toBe(1);
     expect((await nullCounts(versionId)).total).toBe(0);
     expect(await prisma.job.count({ where: { type: "EMBED_BACKFILL" } })).toBe(0);
   });
@@ -233,7 +238,7 @@ describe("TECH-03 A3 — dual embedding columns, retrieval and backfill", () => 
     const { versionId } = await uploadAndIngest("backfill@example.com");
     const job = await prisma.job.findFirstOrThrow({ where: { type: "EMBED_BACKFILL" } });
 
-    await executeJob(job.id);
+    await runJobNow(job.id);
 
     expect(mockEmbedDocumentsWith).toHaveBeenCalledTimes(1);
     expect(mockEmbedDocumentsWith.mock.calls[0]?.[0]).toBe("gemini");
@@ -254,7 +259,7 @@ describe("TECH-03 A3 — dual embedding columns, retrieval and backfill", () => 
       Object.assign(new Error("NIM overloaded"), { status: 503 }),
     );
 
-    await executeJob(job.id);
+    await runJobNow(job.id);
 
     const after = await prisma.job.findUnique({ where: { id: job.id } });
     expect(after?.status).toBe("QUEUED");
@@ -345,9 +350,9 @@ describe("TECH-03 A4 — PDF vision degrades to the text layer", () => {
     expect(up.status).toBe(201);
     const versionId = up.body.latestVersion.id as string;
     // TECH-06 F6: before the last attempt an unreadable scanned page asks for a retry instead.
-    await prisma.documentVersion.update({ where: { id: versionId }, data: { attempts: 2 } });
+    await setVersionAttempts(versionId, 2);
 
-    await runIngestionPipeline(versionId);
+    await processVersion(versionId);
 
     const version = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
     expect(version.status).toBe("READY");

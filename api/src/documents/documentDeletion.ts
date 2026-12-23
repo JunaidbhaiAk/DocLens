@@ -110,6 +110,8 @@ export async function deleteDocumentsInTx(
   if (docIds.length === 0) {
     return;
   }
+  // Before the citations, the order a version swap locks them in: otherwise the two can deadlock.
+  await tx.$queryRaw`SELECT "id" FROM "Document" WHERE "id" = ANY(${docIds}::uuid[]) ORDER BY "id" FOR UPDATE`;
   await redactCitationsInTx(tx, { documentId: { in: docIds } });
   await scrubCoverageInTx(tx, docIds);
   await tx.document.updateMany({

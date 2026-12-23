@@ -29,10 +29,9 @@ import { app } from "../src/app.js";
 import { env } from "../src/env.js";
 import { fillImagePlaceholders } from "../src/ingestion/docxImages.js";
 import { parseDocx } from "../src/ingestion/parseDocx.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
 import { buildDocx, makeLargePng, makeLogoPng } from "./fixtures/docxBuilder.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 import { TEST_FILES_DIR } from "./testFilesDir.js";
 
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -172,7 +171,7 @@ describe("TECH-06 F1: images in Word files", () => {
       .attach("file", buf, { filename: name, contentType: DOCX_MIME });
     expect(upload.status).toBe(201);
     const versionId = upload.body.latestVersion.id as string;
-    await runIngestionPipeline(versionId);
+    await processVersion(versionId);
     const chunks = await prisma.chunk.findMany({ where: { versionId }, orderBy: { chunkIndex: "asc" } });
     const version = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
     return { chunks, version };

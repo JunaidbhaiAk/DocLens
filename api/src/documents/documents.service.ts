@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { env } from "../env.js";
-import { wakeIngestionWorker } from "../ingestion/worker.js";
 import { parseStoredWatchOuts } from "../ingestion/watchOuts.js";
-import { findLatestJob } from "../jobs/jobStore.js";
+import { notifyJob } from "../jobs/queue.js";
+import { createJobInTx, findLatestJob } from "../jobs/jobStore.js";
 import {
   buildFolderBreadcrumbs,
   listUserFolderRecords,
@@ -90,8 +90,8 @@ export async function createDocument(
 
     storedKey = await saveUploadedFile(file.path, userId, versionId);
 
-    const created = await prisma.$transaction(async (tx) => {
-      return tx.document.create({
+    const { created, job } = await prisma.$transaction(async (tx) => {
+      const document = await tx.document.create({
         data: {
           id: documentId,
           userId,
@@ -112,9 +112,11 @@ export async function createDocument(
         },
         select: documentSelect,
       });
+      const queued = await createJobInTx(tx, userId, "PROCESS_VERSION", versionId);
+      return { created: document, job: queued.job };
     });
 
-    wakeIngestionWorker();
+    await notifyJob(job);
     return toDocumentListDto(created, 0);
   } catch (err) {
     if (storedKey) {
@@ -158,7 +160,7 @@ export async function createDocumentVersion(
     const versionId = randomUUID();
     storedKey = await saveUploadedFile(file.path, userId, versionId);
 
-    const updated = await prisma.$transaction(async (tx) => {
+    const { updated, job } = await prisma.$transaction(async (tx) => {
       await tx.documentVersion.create({
         data: {
           id: versionId,
@@ -173,14 +175,16 @@ export async function createDocumentVersion(
         },
       });
 
-      return tx.document.update({
+      const queued = await createJobInTx(tx, userId, "PROCESS_VERSION", versionId);
+      const document = await tx.document.update({
         where: { id: doc.id },
         data: { updatedAt: new Date() },
         select: documentSelect,
       });
+      return { updated: document, job: queued.job };
     });
 
-    wakeIngestionWorker();
+    await notifyJob(job);
     const citedMap = await getCitedCountsByDocument([doc.id]);
     return toDocumentListDto(updated, citedMap.get(doc.id) ?? 0);
   } catch (err) {

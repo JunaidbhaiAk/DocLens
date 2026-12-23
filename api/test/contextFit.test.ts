@@ -29,10 +29,9 @@ import { app } from "../src/app.js";
 import { fitContext } from "../src/chat/contextFit.js";
 import type { RetrievedChunk } from "../src/chat/retrieval.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { logger } from "../src/lib/logger.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 
 function chunk(n: number, chars: number): RetrievedChunk {
   return {
@@ -146,7 +145,7 @@ describe("TECH-06 F12: chat trims instead of refusing", () => {
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", user.cookies)
       .attach("file", Buffer.from(body, "utf8"), "clauses.md");
-    await runIngestionPipeline(up.body.latestVersion.id as string);
+    await processVersion(up.body.latestVersion.id as string);
     const conv = await request(app)
       .post("/api/conversations")
       .set("Origin", env.WEB_ORIGIN)

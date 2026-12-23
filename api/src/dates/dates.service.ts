@@ -1,5 +1,4 @@
 import type { JobStatus } from "@prisma/client";
-import { wakeIngestionWorker } from "../ingestion/worker.js";
 import { enqueueJob } from "../jobs/jobStore.js";
 import { prisma } from "../lib/prisma.js";
 import { buildCalendar } from "./calendar.js";
@@ -96,7 +95,6 @@ export async function scanKeyDates(userId: string): Promise<{ queued: number }> 
     const { created } = await enqueueJob(userId, "KEY_DATES", version.id);
     if (created) queued += 1;
   }
-  if (queued > 0) wakeIngestionWorker();
   return { queued };
 }
 

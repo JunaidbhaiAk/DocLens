@@ -34,9 +34,8 @@ vi.mock("../src/lib/llm.js", () => ({
 
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 
 function parseSseEvents(raw: string): Array<{ event: string; data: unknown }> {
   const blocks = raw.split(/\r?\n\r?\n/).filter((b) => b.trim().length > 0);
@@ -71,7 +70,7 @@ async function setup(email: string) {
       Buffer.from("# Leave\n\nEmployees receive 15 days of annual leave each year.", "utf8"),
       "handbook.md",
     );
-  await runIngestionPipeline(upload.body.latestVersion.id as string);
+  await processVersion(upload.body.latestVersion.id as string);
   const conv = await request(app)
     .post("/api/conversations")
     .set("Origin", env.WEB_ORIGIN)

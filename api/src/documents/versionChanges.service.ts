@@ -5,7 +5,8 @@ import {
 import { getLiveTextsByVersionIds } from "../chat/retrieval.js";
 import type { StoredPendingDiffs } from "../ingestion/changeSummary.js";
 import { type VerifiedChangeItem, verifyGeneratedChanges } from "../ingestion/versionDiff.js";
-import { wakeIngestionWorker } from "../ingestion/worker.js";
+import type { ClaimedJob } from "../jobs/jobLease.js";
+import { type JobOutcome, NOTHING_TO_WRITE } from "../jobs/jobRunner.js";
 import { enqueueJob, findLatestJob, type JobDto } from "../jobs/jobStore.js";
 import { AppError } from "../lib/errors.js";
 import { summarizeVersionChanges } from "../lib/llm.js";
@@ -191,17 +192,12 @@ export async function requestVersionChangesRetry(
     throw new AppError(503, "AI_UNAVAILABLE", "Change summary data is unavailable.");
   }
 
-  const { job, created } = await enqueueJob(userId, "CHANGE_SUMMARY", versionId);
-  if (created) {
-    wakeIngestionWorker();
-  }
+  const { job } = await enqueueJob(userId, "CHANGE_SUMMARY", versionId);
   return job;
 }
 
-export async function executeChangeSummaryRetry(
-  userId: string,
-  versionId: string,
-): Promise<void> {
+export async function executeChangeSummaryRetry(job: ClaimedJob): Promise<JobOutcome> {
+  const { userId, targetId: versionId } = job;
   const existing = await prisma.versionChangeSummary.findFirst({
     where: { userId, toVersionId: versionId },
     select: {
@@ -212,7 +208,7 @@ export async function executeChangeSummaryRetry(
   });
 
   if (!existing || existing.status === "READY") {
-    return;
+    return NOTHING_TO_WRITE;
   }
 
   const pending = existing.pendingDiffs as unknown as StoredPendingDiffs | null;
@@ -228,14 +224,20 @@ export async function executeChangeSummaryRetry(
     pending.newCorpus,
   );
 
-  await prisma.versionChangeSummary.update({
-    where: { id: existing.id },
-    data: {
-      status: "READY",
-      totalChanges: verified.length,
-      mostlyChanged: pending.mostlyChanged,
-      changes: verified as unknown as Prisma.InputJsonValue,
-      pendingDiffs: Prisma.DbNull,
+  return {
+    write: async (tx) => {
+      // updateMany: a deleted document has taken the row with it, which is not a failure.
+      await tx.versionChangeSummary.updateMany({
+        where: { id: existing.id, userId },
+        data: {
+          status: "READY",
+          totalChanges: verified.length,
+          mostlyChanged: pending.mostlyChanged,
+          changes: verified as unknown as Prisma.InputJsonValue,
+          pendingDiffs: Prisma.DbNull,
+        },
+      });
+      return [];
     },
-  });
+  };
 }

@@ -31,9 +31,8 @@ vi.mock("../src/lib/llm.js", () => ({
 
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
-import { isStored, resetDb, signupUser } from "./helpers.js";
+import { isStored, resetDb, signupUser, processVersion } from "./helpers.js";
 
 describe("Deletion & Redaction", () => {
   beforeEach(async () => {
@@ -56,7 +55,7 @@ describe("Deletion & Redaction", () => {
       .attach("file", Buffer.from("Annual equipment stipend is $500 per year.", "utf8"), "stipend.txt");
     const docId = up.body.id as string;
     const v1Id = up.body.latestVersion.id as string;
-    await runIngestionPipeline(v1Id);
+    await processVersion(v1Id);
     expect(await isStored(user.id, v1Id)).toBe(true);
 
     const conv = await request(app)
@@ -126,7 +125,7 @@ describe("Deletion & Redaction", () => {
       .attach("file", Buffer.from("Equipment stipend v1 is $400.", "utf8"), "doc.txt");
     const docId = v1Up.body.id as string;
     const v1Id = v1Up.body.latestVersion.id as string;
-    await runIngestionPipeline(v1Id);
+    await processVersion(v1Id);
 
     // Cannot delete current READY version
     const blockRes = await request(app)
@@ -154,7 +153,7 @@ describe("Deletion & Redaction", () => {
       .set("Cookie", user.cookies)
       .attach("file", Buffer.from("Equipment stipend v2 is $600.", "utf8"), "doc-v2.txt");
     const v2Id = v2Up.body.latestVersion.id as string;
-    await runIngestionPipeline(v2Id);
+    await processVersion(v2Id);
 
     // Delete SUPERSEDED v1 -> removes v1 file & redacts answer citing v1
     const delV1 = await request(app)
@@ -179,5 +178,34 @@ describe("Deletion & Redaction", () => {
       .send({ password: "password-12345" });
     expect(accDel.status).toBe(204);
     expect(await isStored(user.id)).toBe(false);
+  });
+
+  it("deletes a cited document while a new version is going live", async () => {
+    const user = await signupUser("del-swap@example.com");
+    const send = (method: "post" | "delete", path: string) =>
+      request(app)[method](path).set("Origin", env.WEB_ORIGIN).set("Cookie", user.cookies);
+    const up = await send("post", "/api/documents").attach(
+      "file",
+      Buffer.from("Annual equipment stipend is $500 per year.", "utf8"),
+      "stipend.txt",
+    );
+    const docId = up.body.id as string;
+    await processVersion(up.body.latestVersion.id as string);
+    const conv = await send("post", "/api/conversations").send({});
+    await send("post", `/api/conversations/${conv.body.id as string}/messages`).send({
+      question: "How much is the equipment stipend?",
+    });
+    expect(await prisma.messageCitation.count({ where: { documentId: docId } })).toBeGreaterThan(0);
+
+    // The swap's locks: the document, then the citations whose chunks it removes.
+    let deleting: Promise<number> | undefined;
+    const swap = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Document" WHERE "id" = ${docId}::uuid FOR UPDATE`;
+      deleting = send("delete", `/api/documents/${docId}`).then((res) => res.status);
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await tx.chunk.deleteMany({ where: { documentId: docId } });
+    });
+    await expect(swap).resolves.toBeUndefined();
+    expect(await deleting).toBe(204);
   });
 });

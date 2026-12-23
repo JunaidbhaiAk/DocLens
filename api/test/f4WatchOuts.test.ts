@@ -37,8 +37,6 @@ vi.mock("../src/lib/llm.js", () => ({
 
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
-import { executeJob } from "../src/jobs/jobQueue.js";
 import {
   annotateWatchOutsWithPrevious,
   buildWatchOutInputFromPages,
@@ -46,7 +44,7 @@ import {
   type WatchOutSourceUnit,
 } from "../src/ingestion/watchOuts.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion, runJobNow } from "./helpers.js";
 
 describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", () => {
   beforeEach(async () => {
@@ -266,7 +264,7 @@ describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", ()
     const docId = upRes.body.id as string;
     const v1Id = upRes.body.latestVersion.id as string;
 
-    await runIngestionPipeline(v1Id);
+    await processVersion(v1Id);
 
     const detailFailed = await request(app)
       .get(`/api/documents/${docId}`)
@@ -310,7 +308,7 @@ describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", ()
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", userA.cookies);
     expect(retryJobRes.status).toBe(202);
-    await executeJob(retryJobRes.body.id as string);
+    await runJobNow(retryJobRes.body.id as string);
 
     const afterRetryDetail = await request(app)
       .get(`/api/documents/${docId}`)
@@ -363,7 +361,7 @@ describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", ()
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", userA.cookies);
     expect(backfillJobRes.status).toBe(202);
-    await executeJob(backfillJobRes.body.id as string);
+    await runJobNow(backfillJobRes.body.id as string);
     const backfillDetail = await request(app)
       .get(`/api/documents/${docId}`)
       .set("Cookie", userA.cookies);
@@ -377,7 +375,7 @@ describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", ()
       .set("Cookie", userA.cookies)
       .attach("file", Buffer.from("Office opens at 9:00 AM daily.", "utf8"), "notes.md");
     expect(plainRes.status).toBe(201);
-    await runIngestionPipeline(plainRes.body.latestVersion.id as string);
+    await processVersion(plainRes.body.latestVersion.id as string);
     const plainDetail = await request(app)
       .get(`/api/documents/${plainRes.body.id}`)
       .set("Cookie", userA.cookies);
@@ -404,7 +402,7 @@ describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", ()
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", userA.cookies);
     expect(resetWatchJob.status).toBe(202);
-    await executeJob(resetWatchJob.body.id as string);
+    await runJobNow(resetWatchJob.body.id as string);
 
     mockExtractWatchOuts.mockResolvedValueOnce([
       {
@@ -427,7 +425,7 @@ describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", ()
       .attach("file", Buffer.from(v2Text, "utf8"), "home-policy-v2.md");
     expect(v2Up.status).toBe(201);
     const v2Id = v2Up.body.latestVersion.id as string;
-    await runIngestionPipeline(v2Id);
+    await processVersion(v2Id);
 
     const v2Detail = await request(app)
       .get(`/api/documents/${docId}`)
