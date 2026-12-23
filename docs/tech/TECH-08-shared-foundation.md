@@ -1,6 +1,6 @@
 # TECH-08: Shared foundation (scaling phase 1)
 
-**Status:** DRAFT, waiting for the owner's approval of section 9
+**Status:** APPROVED by the owner on 2026-12-23 (section 9, with RustFS as the storage), built and checked on 2026-12-23. Open: removing the old upload volume and then the `migrate-files` step
 **Goal:** move everything that lives inside one API process or on one disk to shared services, so later phases can run
 several copies. Users see no change, except fairer login limits.
 
@@ -24,11 +24,11 @@ Two existing faults were found while reading the code and belong here:
 
 | Part | Choice | Why |
 |---|---|---|
-| File storage | **SeaweedFS** container, spoken to only through the S3 API | Apache-2.0, maintained, one container. MinIO's community edition is archived. Moving to Amazon S3 or Cloudflare R2 later is a settings change |
+| File storage | **RustFS** 1.1.0 container, spoken to only through the S3 API | Apache-2.0, one container, runs as non-root. No AWS account. It is young, and its docs advise backups for a single disk, so set up backups or managed storage (for example Cloudflare R2) before real users. Rejected: MinIO (community edition archived), SeaweedFS (more internal ports to lock down). Changing storage later is a settings change plus a file copy |
 | Shared memory | **Valkey** container (Redis-compatible) | BSD licence; same protocol and clients as Redis |
 | Packages (api) | `@aws-sdk/client-s3`, `ioredis`, `rate-limit-redis` | S3 client; Redis client that BullMQ also supports; shared store for the limiter we already use |
 
-Image versions are pinned. Neither container publishes a port to the host.
+Image versions are pinned. Neither container publishes a port to the host, and the RustFS web console is off.
 
 ## 3. File storage
 
@@ -41,6 +41,7 @@ Image versions are pinned. Neither container publishes a port to the host.
 - The PDF viewer keeps working with range requests, the same headers, and 404 for a missing file.
 - Storage is down: uploads and previews return 503 `STORAGE_UNAVAILABLE`. Chat, search and dates keep working. A queued
   document is retried under the existing retry rules, not failed at once.
+- An outage longer than the three ingestion attempts (about 3 minutes) still marks a waiting document as failed.
 - **Deletion promise:** deleting a document, version, folder or account removes its objects. A failed removal is logged
   and finished by the hourly sweep.
 - The sweep lists the bucket first and the database second, and skips objects younger than one hour.
@@ -58,6 +59,8 @@ Image versions are pinned. Neither container publishes a port to the host.
 ## 4. Rate limits
 
 - The four limits keep their numbers and messages, but are counted in Valkey.
+- Next.js does not add the visitor's address when it proxies `/api`, so the web container appends it
+  (`web/forwarded-for.cjs`). A proxy placed in front of the web container later needs the trusted hop count raised.
 - The API trusts exactly one proxy hop, so login limits count per visitor. Spoofed `X-Forwarded-For` values sent by a
   browser must not give a fresh limit; the build must prove this through the real web container, since Next.js passes
   that header along. If it cannot be made safe there, login is limited per email address as well.
@@ -88,28 +91,28 @@ by the move step.
 
 ## 8. Done when
 
-1. All existing API tests pass, with storage tests against a real SeaweedFS and limit tests against a real Valkey.
+1. All existing API tests pass, with storage tests against a real RustFS and limit tests against a real Valkey.
 2. The owner's current files are all copied and verified; every existing PDF opens.
 3. Upload, preview (with range request), new version, delete version, delete document, delete folder and delete account
    are checked in Docker, and the bucket is empty for the deleted items.
 4. Two app instances in a test share one limit and one Find all lock.
 5. Two visitors have separate login limits through the real web container, and a spoofed header gives no extra attempts.
-6. Stopping Valkey: login, upload and chat still work. Stopping SeaweedFS: chat works, upload returns 503, and a queued
+6. Stopping Valkey: login, upload and chat still work. Stopping RustFS: chat works, upload returns 503, and a queued
    document finishes after it returns.
 7. A file uploaded during a sweep survives.
 8. No keys, file names or document text in logs.
 
-## 9. Needs the owner's approval
+## 9. Approved by the owner
 
 | # | What | Recommended |
 |---|---|---|
-| 1 | Two new containers | SeaweedFS and Valkey |
+| 1 | Two new containers | RustFS and Valkey |
 | 2 | Three new packages | As in section 2 |
 | 3 | When Valkey is down | Fall back to per-process limits, keep the app up |
 | 4 | API port 4000 only on this computer | Yes |
 | 5 | Remove the old upload volume after checking | Yes, asked again at that moment |
 | 6 | `REQUIREMENTS.md` changes | §2: add S3-type storage and Valkey to the stack, and take **Redis** off the "not used" list (BullMQ stays there until phase 2). §6.1: files go to the bucket. §6.2: "Every 2s" becomes "when woken, and every 15 s as a backup"; the sweep covers the bucket. §5: login limit is per visitor, counted in Valkey. §11: the new settings from section 6 |
-| 7 | `RULES.md` changes | §10: allow the three packages. §8: tests use a real SeaweedFS and Valkey, like Postgres |
+| 7 | `RULES.md` changes | §10: allow the three packages. §8: tests use a real RustFS and Valkey, like Postgres |
 
 ## 10. Who builds what
 

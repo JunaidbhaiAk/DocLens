@@ -35,9 +35,10 @@ flowchart LR
   Browser["Browser (Next.js App Router)"] -->|"/api/* (rewrite + SSE)"| Web["web container (:3000)"]
   Web -->|"API_INTERNAL_URL"| Api["api container (:4000, Express)"]
   Api -->|"Prisma + raw SQL ($queryRaw)"| Db["db (PostgreSQL 16 + pgvector)"]
-  Api -->|"UPLOAD_DIR/{userId}/{versionId}"| Disk["Local Volume (uploads)"]
-  Worker["Ingestion Worker (2s DB poll)"] -->|"FOR UPDATE SKIP LOCKED"| Db
-  Worker -->|"Read uploaded files"| Disk
+  Api -->|"S3 API, {userId}/{versionId}"| Files["storage (RustFS, S3-compatible)"]
+  Api -->|"Rate limits, locks, provider health"| Valkey["valkey (Redis-compatible)"]
+  Worker["Ingestion Worker (woken by uploads, 15 s backup poll)"] -->|"FOR UPDATE SKIP LOCKED"| Db
+  Worker -->|"Read uploaded files"| Files
   Worker -->|"Page transcription, overview, embeddings"| Gemini["Google Gemini (@google/genai)"]
   Api -->|"Query rewrite, streaming answers, query embed"| Gemini
 ```
@@ -53,7 +54,7 @@ flowchart LR
 | U3 | "I often upload a newer version. I can't have answers coming from the old one." | Explicit `DocumentVersion` rows. A new version goes live in one transaction that updates `Document.currentVersionId` and deletes the old version's chunks. Retrieval joins on `currentVersionId`. | `versioning.test.ts` |
 | U4 | "My files are long PDFs full of tables, not neat text." | Page-by-page PDF extraction (`pdfjs-dist`). Scanned or table-like pages are extracted with `pdf-lib` and transcribed to GFM tables by Gemini (`application/pdf`). Tables never split mid-row and repeat caption + header rows on split. | `chunker.test.ts`, `eval/run-eval.ts` |
 | U5 | "Half my documents were written by other people. I don't always know what's in them." | Auto-generated overview per document (summary, key topics, 5 suggested questions). Document text is wrapped in `<sources>` with closing tags escaped, and Markdown rendering disables HTML, images, and clickable external links. | `edgeCases.test.ts`, `untrusted-notes.md` in eval |
-| U6 | "When I delete something, I expect it to be gone." | Hard delete of files, versions, chunks, and overviews. Chat answers citing deleted sources are redacted in the same transaction and citations are scrubbed. Account deletion removes everything and deletes `UPLOAD_DIR/{userId}`. Orphan files are swept on boot and hourly. | `deletion.test.ts` |
+| U6 | "When I delete something, I expect it to be gone." | Hard delete of files, versions, chunks, and overviews. Chat answers citing deleted sources are redacted in the same transaction and citations are scrubbed. Account deletion removes everything and deletes every stored file under `{userId}/`. Orphan files are swept on boot and hourly. | `deletion.test.ts` |
 
 ---
 
@@ -61,8 +62,8 @@ flowchart LR
 
 ### 1. Ingestion (`api/src/ingestion/`)
 
-- **Upload validation:** `multer` writes uploads to a temp file (`MAX_FILE_MB=10`), `file-type` verifies magic bytes for PDF/DOCX, and `.txt`/`.md` files require valid UTF-8 with no null bytes. Files move to `UPLOAD_DIR/{userId}/{versionId}` (never using user filenames) and start `QUEUED`. (`MAX_DOCS_PER_USER=20`, `MAX_PAGES=50`, `MAX_VISION_PAGES=10`, `VISION_IMAGE_COVERAGE=0.25`, `MAX_CHUNKS_PER_DOC=100`.)
-- **Worker & recovery:** A DB-polling worker inside the `api` process claims up to 2 concurrent `QUEUED` jobs every 2 seconds via `UPDATE ... FOR UPDATE SKIP LOCKED`. At startup, `cleanup.ts` resets interrupted `PROCESSING` jobs (`attempts < 3` → `QUEUED`, `attempts >= 3` → `FAILED` `INTERRUPTED`), deletes partial chunks, and sweeps orphan files (repeated hourly with expired-session cleanup).
+- **Upload validation:** `multer` writes uploads to a temp file (`MAX_FILE_MB=10`), `file-type` verifies magic bytes for PDF/DOCX, and `.txt`/`.md` files require valid UTF-8 with no null bytes. Files go to a private S3-compatible bucket under `{userId}/{versionId}` (never using user filenames) and start `QUEUED`. (`MAX_DOCS_PER_USER=20`, `MAX_PAGES=50`, `MAX_VISION_PAGES=10`, `VISION_IMAGE_COVERAGE=0.25`, `MAX_CHUNKS_PER_DOC=100`.)
+- **Worker & recovery:** A DB-polling worker inside the `api` process claims up to 2 concurrent `QUEUED` jobs, when woken by an upload and every 15 seconds as a backup, via `UPDATE ... FOR UPDATE SKIP LOCKED`. At startup, `cleanup.ts` resets interrupted `PROCESSING` jobs (`attempts < 3` → `QUEUED`, `attempts >= 3` → `FAILED` `INTERRUPTED`), deletes partial chunks, and sweeps orphan files (repeated hourly with expired-session cleanup).
 - **Parsing:**
   - **PDF (`parsePdf.ts`):** `pdfjs-dist` (`4.10.38` for Node 20) extracts text per page and marks headings (`>= 1.25×` median font height). Scanned (`< 20` non-space chars) or table-like pages (`>= 4` multi-gap lines or `> 40%` numeric tokens) are extracted with `pdf-lib` and sent inline as `application/pdf` to Gemini (`PROMPTS.transcribePage`). If Gemini is unavailable the page is rendered to PNG and read by NIM vision instead, and only if both fail does it fall back to the extracted text.
   - **DOCX (`parseDocx.ts`):** `mammoth` → HTML table normalization → `turndown` + `turndown-plugin-gfm` → Markdown tables (`pageStart`/`pageEnd` null).
@@ -108,7 +109,7 @@ flowchart LR
 
 Full decision log lives in [docs/decisions.md](docs/decisions.md). Key trade-offs:
 
-- **DB-polling worker over Redis/BullMQ:** A 2-second `FOR UPDATE SKIP LOCKED` poll inside the API process avoids running a broker container and recovers cleanly on boot.
+- **DB-backed job queue over BullMQ (for now):** `FOR UPDATE SKIP LOCKED` inside the API process recovers cleanly on boot. Run one API copy only until this moves out of the API (scaling phase 2).
 - **Exact per-user vector search over HNSW/RLS:** Per-user `userId` scoping in `retrieval.ts` keeps queries tiny and isolated without maintaining ANN indexes or Postgres RLS session state.
 - **Dual AI providers with automatic fallback (`TECH-03`):** Google Gemini (`@google/genai`, 1536-dim L2-normalized `embedding`) paired with an OpenAI-compatible fallback (NVIDIA NIM, 2048-dim `embeddingAlt`) for text, embeddings, and PDF vision; either provider takes over when the other is down.
 - **`MIN_RELEVANCE=0.35` / `MIN_RELEVANCE_ALT=0.25`:** Validated by the 29-question live eval (`100%` answer accuracy and `100%` not-found precision/recall).
@@ -143,7 +144,9 @@ Full decision log lives in [docs/decisions.md](docs/decisions.md). Key trade-off
 
 ### Integration & Unit Tests (`api`)
 
-Requires Postgres with `pgvector` reachable at `TEST_DATABASE_URL` (e.g., `postgresql://doclens:doclens@localhost:5434/doclens_test` with migrations applied):
+Start the throwaway storage and Valkey first (nothing in them is kept): `docker compose -f docker-compose.test.yml up -d --wait`.
+
+Also requires Postgres with `pgvector` reachable at `TEST_DATABASE_URL` (e.g., `postgresql://doclens:doclens@localhost:5434/doclens_test` with migrations applied):
 
 ```bash
 cd api
