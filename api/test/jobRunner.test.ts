@@ -48,9 +48,13 @@ const vectors = async (texts: string[]) => ({
   primary: texts.map(() => [1, ...new Array<number>(1535).fill(0)]),
   alt: texts.map(() => [1, ...new Array<number>(2047).fill(0)]),
 });
-const overview = async () => null;
+const overview = async () => ({
+  summary: "Notice period.",
+  keyTopics: ["Notice"],
+  suggestedQuestions: ["How long is the notice period?"],
+});
 const transcribe = async () => ({ text: "The notice period is 30 days.", provider: "gemini" });
-const STAGES = ["parsing", "embedding", "summarizing", "swapping"] as const;
+const STAGES = ["parsing", "embedding", "swapping"] as const;
 type Stage = (typeof STAGES)[number];
 
 async function upload(user: User, stage: Stage = "embedding", documentId?: string) {
@@ -74,7 +78,7 @@ async function upload(user: User, stage: Stage = "embedding", documentId?: strin
 }
 
 /** Holds the next call made at this stage until released. */
-function freezeAt(stage: Stage) {
+function freezeAt(stage: Stage | "overview") {
   let enter = () => {};
   let release = () => {};
   let fail: (err: Error) => void = () => {};
@@ -86,7 +90,7 @@ function freezeAt(stage: Stage) {
   const [mock, real] = {
     parsing: [ai.transcribe, transcribe],
     embedding: [ai.embed, vectors],
-    summarizing: [ai.overview, overview],
+    overview: [ai.overview, overview],
     swapping: [ai.beforeComplete, async () => undefined],
   }[stage] as [ReturnType<typeof vi.fn>, (...args: never[]) => Promise<unknown>];
   mock.mockImplementationOnce(async (...args: never[]) => {
@@ -108,14 +112,14 @@ async function snapshot(versionId: string) {
   };
 }
 
-async function expectFinishedOnce(versionId: string) {
+async function expectFinishedOnce(versionId: string, alsoQueued: string[] = []) {
   const { chunks, version, jobs } = await snapshot(versionId);
   expect(version?.status).toBe("READY");
   expect(chunks).toHaveLength(1);
-  expect(jobs.map((job) => [job.type, job.status]).sort()).toEqual([
-    ["KEY_DATES", "QUEUED"],
-    ["PROCESS_VERSION", "COMPLETED"],
-  ]);
+  const queued = ["OVERVIEW", "WATCH_OUTS", "KEY_DATES", ...alsoQueued];
+  expect(jobs.map((job) => [job.type, job.status]).sort()).toEqual(
+    [...queued.map((type) => [type, "QUEUED"]), ["PROCESS_VERSION", "COMPLETED"]].sort(),
+  );
 }
 
 describe("job runner", () => {
@@ -194,7 +198,7 @@ describe("job runner", () => {
     freeze.release();
     await first;
 
-    await expectFinishedOnce(v2Id);
+    await expectFinishedOnce(v2Id, ["CHANGE_SUMMARY"]);
     expect(await prisma.chunk.count({ where: { versionId: v1.versionId } })).toBe(0);
     expect(await prisma.versionChangeSummary.count({ where: { toVersionId: v2Id } })).toBe(1);
   });
@@ -216,6 +220,49 @@ describe("job runner", () => {
     expect(await prisma.documentVersion.count()).toBe(0);
     const jobs = await prisma.job.findMany();
     expect(jobs.map((job) => [job.type, job.status])).toEqual([["PROCESS_VERSION", "COMPLETED"]]);
+  });
+
+  async function liveVersionWithOverviewJob() {
+    const uploaded = await upload(user);
+    await runJob(uploaded.jobId);
+    const { id } = await prisma.job.findFirstOrThrow({
+      where: { type: "OVERVIEW", targetId: uploaded.versionId },
+    });
+    return { ...uploaded, overviewJobId: id };
+  }
+
+  it("an overview worker frozen past its lease changes nothing after another took over", async () => {
+    const { versionId, overviewJobId } = await liveVersionWithOverviewJob();
+    const freeze = freezeAt("overview");
+    const first = runJob(overviewJobId);
+    await freeze.entered;
+    await expireLease(overviewJobId);
+    await runJob(overviewJobId);
+    const after = await snapshot(versionId);
+    expect(after.version?.overview).not.toBeNull();
+
+    freeze.release();
+    await first;
+    expect(await snapshot(versionId)).toEqual(after);
+  });
+
+  it("a document deleted while its overview is being written ends quietly", async () => {
+    const { documentId, overviewJobId } = await liveVersionWithOverviewJob();
+    const freeze = freezeAt("overview");
+    const run = runJob(overviewJobId);
+    await freeze.entered;
+    await request(app)
+      .delete(`/api/documents/${documentId}`)
+      .set("Origin", env.WEB_ORIGIN)
+      .set("Cookie", user.cookies)
+      .expect(204);
+    freeze.release();
+    await run;
+
+    expect(await prisma.documentVersion.count()).toBe(0);
+    expect(await prisma.parsedText.count()).toBe(0);
+    const job = await prisma.job.findUniqueOrThrow({ where: { id: overviewJobId } });
+    expect(job.status).toBe("COMPLETED");
   });
 
   it("fails a job as INTERRUPTED after three dead workers, without running it again", async () => {

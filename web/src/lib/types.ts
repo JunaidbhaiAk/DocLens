@@ -53,7 +53,7 @@ export interface DocumentWatchOutsDto {
 
 export interface VersionChangeMetaDto {
   id: string;
-  status: "READY" | "UNAVAILABLE";
+  status: "READY" | "UNAVAILABLE" | "PENDING";
   totalChanges: number;
   mostlyChanged: boolean;
   createdAt: string;
@@ -61,7 +61,7 @@ export interface VersionChangeMetaDto {
 
 export interface JobDto {
   id: string;
-  type: "WATCH_OUTS" | "CHANGE_SUMMARY";
+  type: "OVERVIEW" | "WATCH_OUTS" | "CHANGE_SUMMARY";
   targetId: string;
   status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
   attempts: number;
@@ -120,7 +120,7 @@ export interface VersionChangesResponseDto {
     fromVersionNumber: number;
     toVersionId: string;
     toVersionNumber: number;
-    status: "READY" | "UNAVAILABLE";
+    status: "READY" | "UNAVAILABLE" | "PENDING";
     totalChanges: number;
     mostlyChanged: boolean;
     changes: VersionChangeItemDto[];
@@ -147,6 +147,7 @@ export interface DocumentListDto {
   currentVersion: VersionSummaryDto | null;
   latestVersion: VersionSummaryDto | null;
   pendingVersion: VersionSummaryDto | null;
+  preparing: boolean;
 }
 
 export interface DocumentVersionDetailDto extends VersionSummaryDto {
@@ -186,6 +187,7 @@ export interface DocumentDetailDto {
   conversations: ConversationDto[];
   currentVersionId: string | null;
   citedMessageCount: number;
+  overviewJob?: JobDto | null;
   watchOutsJob?: JobDto | null;
   changeSummaryJob?: JobDto | null;
   createdAt: string;

@@ -11,6 +11,7 @@ import {
 } from "./documents.schemas.js";
 import * as documentsService from "./documents.service.js";
 import { sendStoredFile } from "./fileResponse.js";
+import * as overviewService from "./overview.service.js";
 import * as versionChangesService from "./versionChanges.service.js";
 import * as watchOutsService from "./watchOuts.service.js";
 
@@ -129,6 +130,16 @@ documentsRouter.post(
     const userId = getAuthUserId(req);
     const { id } = documentIdParamsSchema.parse(req.params);
     const job = await watchOutsService.requestDocumentWatchOutsGeneration(userId, id);
+    res.status(202).json(job);
+  }),
+);
+
+documentsRouter.post(
+  "/:id/overview",
+  asyncHandler(async (req, res) => {
+    const userId = getAuthUserId(req);
+    const { id } = documentIdParamsSchema.parse(req.params);
+    const job = await overviewService.requestDocumentOverview(userId, id);
     res.status(202).json(job);
   }),
 );

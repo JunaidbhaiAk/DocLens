@@ -34,6 +34,7 @@ enum MessageStatus {
 
 enum JobType {
   PROCESS_VERSION
+  OVERVIEW
   WATCH_OUTS
   CHANGE_SUMMARY
   EMBED_BACKFILL
@@ -71,6 +72,7 @@ model User {
   versionChangeSummaries VersionChangeSummary[]
   jobs                  Job[]
   keyDates              KeyDate[]
+  parsedTexts           ParsedText[]
 }
 
 model Session {
@@ -154,9 +156,27 @@ model DocumentVersion {
   changeSummariesFrom VersionChangeSummary[] @relation("ChangeSummaryFrom")
   changeSummaryTo     VersionChangeSummary?  @relation("ChangeSummaryTo")
   keyDates            KeyDate[]
+  parsedText          ParsedText?
 
   @@unique([documentId, versionNumber])
   @@index([userId, documentId])
+}
+
+/// What was read from a version's file, kept only while its jobs may still need it.
+model ParsedText {
+  versionId  String          @id @db.Uuid
+  userId     String          @db.Uuid
+  /// False: only the scanned pages read so far, so that a retry does not send them to the AI again.
+  complete   Boolean
+  pageCount  Int?
+  pages      Json
+  parseStats Json
+  createdAt  DateTime        @default(now())
+  version    DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([createdAt])
 }
 
 model Chunk {

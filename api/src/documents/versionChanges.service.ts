@@ -11,6 +11,7 @@ import { enqueueJob, findLatestJob, type JobDto } from "../jobs/jobStore.js";
 import { AppError } from "../lib/errors.js";
 import { summarizeVersionChanges } from "../lib/llm.js";
 import { prisma } from "../lib/prisma.js";
+import { type ChangeStatus, toChangeStatus } from "./documentDtos.js";
 
 export interface AffectedAnswerDto {
   messageId: string;
@@ -30,7 +31,7 @@ export interface VersionChangesResponseDto {
     fromVersionNumber: number;
     toVersionId: string;
     toVersionNumber: number;
-    status: "READY" | "UNAVAILABLE";
+    status: ChangeStatus;
     totalChanges: number;
     mostlyChanged: boolean;
     changes: VerifiedChangeItem[];
@@ -159,7 +160,7 @@ export async function getVersionChangesDetail(
       fromVersionNumber: summary.fromVersion.versionNumber,
       toVersionId: summary.toVersionId,
       toVersionNumber: summary.toVersion.versionNumber,
-      status: summary.status === "UNAVAILABLE" ? "UNAVAILABLE" : "READY",
+      status: toChangeStatus(summary.status),
       totalChanges: summary.totalChanges,
       mostlyChanged: summary.mostlyChanged,
       changes: Array.isArray(summary.changes) ? (summary.changes as unknown as VerifiedChangeItem[]) : [],
@@ -196,7 +197,7 @@ export async function requestVersionChangesRetry(
   return job;
 }
 
-export async function executeChangeSummaryRetry(job: ClaimedJob): Promise<JobOutcome> {
+export async function executeChangeSummary(job: ClaimedJob): Promise<JobOutcome> {
   const { userId, targetId: versionId } = job;
   const existing = await prisma.versionChangeSummary.findFirst({
     where: { userId, toVersionId: versionId },
@@ -240,4 +241,16 @@ export async function executeChangeSummaryRetry(job: ClaimedJob): Promise<JobOut
       return [];
     },
   };
+}
+
+/** The job gave up: the row keeps pendingDiffs, so "Try again" can still describe the changes. */
+export async function markChangeSummaryUnavailable(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  versionId: string,
+): Promise<void> {
+  await tx.versionChangeSummary.updateMany({
+    where: { userId, toVersionId: versionId, status: "PENDING" },
+    data: { status: "UNAVAILABLE" },
+  });
 }

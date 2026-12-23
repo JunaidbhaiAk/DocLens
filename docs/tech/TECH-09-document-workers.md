@@ -1,6 +1,6 @@
 # TECH-09: Document workers (scaling phase 2)
 
-**Status:** APPROVED by the owner on 2026-12-23. First of three pull requests done (queue, lease, worker container)
+**Status:** APPROVED by the owner on 2026-12-23. Two of three pull requests done (queue, lease and worker container; separate steps)
 **Goal:** documents are processed outside the API, a crash loses no work, and several copies of the API and the worker
 can run together. Users can ask questions sooner, and a failed summary repairs itself.
 
@@ -44,7 +44,7 @@ upload ─► API: one transaction writes the document and its Job row ─► Bu
 | `WATCH_OUTS`, `KEY_DATES`, `CHANGE_SUMMARY`, `EMBED_BACKFILL` | As today | |
 
 - The text read in step 2 is saved until the version's jobs are finished, so a retry never sends scanned pages to the AI
-  again. It is deleted with the version, and at the latest after 7 days.
+  again, not even when only one of them failed. It is deleted with the version, and at the latest after 7 days.
 - "What changed" compares old and new passages before step 4 removes the old ones, as today; only its AI part moves.
 - Two queues: `documents` for `PROCESS_VERSION` and `extras` for the rest, so summaries never hold up a new upload.
 
@@ -93,8 +93,8 @@ upload ─► API: one transaction writes the document and its Job row ─► Bu
 | Table | Change |
 |---|---|
 | `Job` | New types `PROCESS_VERSION` and `OVERVIEW`; new columns `leaseToken`, `leaseUntil`, `waitingSince` |
-| `DocumentVersion` | New columns `scannedAt` and `overviewStatus`. `attempts` moves to `Job`; `runAfter` stays only so the UI can show when the next attempt starts |
-| `ParsedText` (new) | `versionId`, `userId`, text per page as JSON, `createdAt`. Removed with its version or account |
+| `DocumentVersion` | New column `scannedAt`. The state of the summary is read from its `OVERVIEW` job, as for watch-outs, so it needs no column. `attempts` moves to `Job`; `runAfter` stays only so the UI can show when the next attempt starts |
+| `ParsedText` (new) | `versionId`, `userId`, text per page as JSON, whether it is complete or holds only the scanned pages read so far, `createdAt`. Removed with its version or account |
 
 The database is empty since 2026-12-23, so nothing has to be converted.
 

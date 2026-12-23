@@ -26,6 +26,7 @@ vi.mock("../src/lib/llm.js", () => ({
 }));
 
 import { app } from "../src/app.js";
+import * as documentList from "../src/documents/documentList.js";
 import { createDocument } from "../src/documents/documents.service.js";
 import { env } from "../src/env.js";
 import { sweepOrphanFiles } from "../src/ingestion/cleanup.js";
@@ -327,4 +328,30 @@ describe.each([
     expect(del.status).toBe(204);
     await broken.prisma.$disconnect();
   }, 90_000);
+});
+
+describe("upload whose answer fails after it was saved", () => {
+  it("keeps the file of the document that now exists", async () => {
+    await resetDb();
+    const user = await signupUser("late-failure@example.com");
+    const spy = vi.spyOn(documentList, "toSingleDocumentListDto").mockRejectedValue(new Error("Lost connection"));
+    const upload = (path: string, text: string) =>
+      request(app)
+        .post(path)
+        .set("Origin", env.WEB_ORIGIN)
+        .set("Cookie", user.cookies)
+        .attach("file", Buffer.from(text), "note.txt");
+
+    expect((await upload("/api/documents", "First text.")).status).toBe(500);
+    const first = await prisma.documentVersion.findFirstOrThrow({ where: { userId: user.id } });
+    expect(await isStored(user.id, first.id)).toBe(true);
+
+    await processVersion(first.id);
+    expect((await upload(`/api/documents/${first.documentId}/versions`, "Second text.")).status).toBe(500);
+    const second = await prisma.documentVersion.findFirstOrThrow({
+      where: { userId: user.id, versionNumber: 2 },
+    });
+    expect(await isStored(user.id, second.id)).toBe(true);
+    spy.mockRestore();
+  });
 });

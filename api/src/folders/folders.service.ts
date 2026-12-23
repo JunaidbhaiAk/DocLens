@@ -1,6 +1,7 @@
 import { getOutdatedConversationIds } from "../chat/outdatedAnswers.js";
 import { deleteDocumentsInTx } from "../documents/documentDeletion.js";
-import { type DocumentListDto, documentSelect, toDocumentListDtos } from "../documents/documentDtos.js";
+import { loadDocumentListDtos } from "../documents/documentList.js";
+import { type DocumentListDto, documentSelect } from "../documents/documentDtos.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { removeFiles } from "../lib/storage.js";
@@ -108,13 +109,15 @@ function buildFolderTree(
 }
 
 export async function getWorkspaceTree(userId: string): Promise<WorkspaceTreeDto> {
-  const [folderRecords, docRows, conversations] = await Promise.all([
+  const [folderRecords, docs, conversations] = await Promise.all([
     listUserFolderRecords(userId),
-    prisma.document.findMany({
-      where: { userId },
-      orderBy: { updatedAt: "desc" },
-      select: documentSelect,
-    }),
+    loadDocumentListDtos(userId, () =>
+      prisma.document.findMany({
+        where: { userId },
+        orderBy: { updatedAt: "desc" },
+        select: documentSelect,
+      }),
+    ),
     prisma.conversation.findMany({
       where: { userId },
       orderBy: { updatedAt: "desc" },
@@ -130,13 +133,10 @@ export async function getWorkspaceTree(userId: string): Promise<WorkspaceTreeDto
     }),
   ]);
 
-  const [docs, outdatedConvIds] = await Promise.all([
-    toDocumentListDtos(docRows),
-    getOutdatedConversationIds(
-      userId,
-      conversations.map((c) => c.id),
-    ),
-  ]);
+  const outdatedConvIds = await getOutdatedConversationIds(
+    userId,
+    conversations.map((c) => c.id),
+  );
   const { tree, rootDocuments } = buildFolderTree(folderRecords, docs);
 
   return {
@@ -196,12 +196,14 @@ export async function getFolderDetail(userId: string, folderId: string) {
   }
 
   const subtreeIds = getSubtreeFolderIds(records, folderId);
-  const [docRows, conversations] = await Promise.all([
-    prisma.document.findMany({
-      where: { userId, folderId: { in: subtreeIds } },
-      orderBy: { updatedAt: "desc" },
-      select: documentSelect,
-    }),
+  const [subtreeDocs, conversations] = await Promise.all([
+    loadDocumentListDtos(userId, () =>
+      prisma.document.findMany({
+        where: { userId, folderId: { in: subtreeIds } },
+        orderBy: { updatedAt: "desc" },
+        select: documentSelect,
+      }),
+    ),
     prisma.conversation.findMany({
       where: { userId, folderId },
       orderBy: { updatedAt: "desc" },
@@ -217,7 +219,6 @@ export async function getFolderDetail(userId: string, folderId: string) {
     }),
   ]);
 
-  const subtreeDocs = await toDocumentListDtos(docRows);
   const { tree } = buildFolderTree(records, subtreeDocs);
 
   const findNode = (nodes: WorkspaceFolderNode[]): WorkspaceFolderNode | null => {

@@ -53,7 +53,7 @@ import {
   verifySingleChange,
 } from "../src/ingestion/versionDiff.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser, processVersion, runJobNow } from "./helpers.js";
+import { resetDb, signupUser, processVersion, runExtras, runJobNow } from "./helpers.js";
 
 describe("F1 What Changed — Diff, Change Summary, Outdated Banners & Re-ask", () => {
   beforeEach(async () => {
@@ -275,6 +275,12 @@ describe("F1 What Changed — Diff, Change Summary, Outdated Banners & Re-ask", 
     expect(upload2.status).toBe(201);
     const v2Id = upload2.body.latestVersion.id as string;
     await processVersion(v2Id);
+
+    const pendingRes = await request(app)
+      .get(`/api/documents/${docId}/versions/${v2Id}/changes`)
+      .set("Cookie", userA.cookies);
+    expect(pendingRes.body.summary).toMatchObject({ status: "PENDING", totalChanges: 0, changes: [] });
+    await runExtras(v2Id);
 
     const docAfterV2 = await request(app).get(`/api/documents/${docId}`).set("Cookie", userA.cookies);
     expect(docAfterV2.body.currentVersionId).toBe(v2Id);

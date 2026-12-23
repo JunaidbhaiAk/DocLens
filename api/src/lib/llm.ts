@@ -263,10 +263,10 @@ export async function generateOverview(input: {
   title: string;
   headings: string[];
   excerpt: string;
-}): Promise<DocumentOverview | null> {
+}): Promise<DocumentOverview> {
   const primary = env.LLM_PROVIDER_FAST;
   if (!isProviderConfigured(primary)) {
-    return null;
+    throw new AppError(503, "AI_UNAVAILABLE", "AI service is not configured.");
   }
 
   const safeExcerpt = escapeDocumentTags(input.excerpt);
@@ -332,16 +332,11 @@ ${safeExcerpt}
     throw new InvalidModelOutputError();
   };
 
-  try {
-    return await withTextFallback("overview", primary, {
-      primaryModel: env.LLM_MODEL_FAST,
-      fallbackModel: env.LLM_FALLBACK_MODEL_FAST,
-      run: { gemini: runGemini, openai: runOpenAi },
-    });
-  } catch {
-    // Never crash ingestion over an overview.
-    return null;
-  }
+  return withTextFallback("overview", primary, {
+    primaryModel: env.LLM_MODEL_FAST,
+    fallbackModel: env.LLM_FALLBACK_MODEL_FAST,
+    run: { gemini: runGemini, openai: runOpenAi },
+  });
 }
 
 function createCombinedAbortSignal(timeoutMs: number, externalSignal?: AbortSignal): {

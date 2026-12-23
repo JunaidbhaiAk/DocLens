@@ -1,6 +1,10 @@
 import type { Job, JobType, Prisma } from "@prisma/client";
 import { executeKeyDatesForVersion } from "../dates/keyDates.job.js";
-import { executeChangeSummaryRetry } from "../documents/versionChanges.service.js";
+import { executeOverviewForVersion } from "../documents/overview.service.js";
+import {
+  executeChangeSummary,
+  markChangeSummaryUnavailable,
+} from "../documents/versionChanges.service.js";
 import {
   executeWatchOutsForVersion,
   markWatchOutsUnavailableIfNull,
@@ -43,9 +47,10 @@ type Handler = (job: ClaimedJob, signal: AbortSignal) => Promise<JobOutcome>;
 
 const HANDLERS: Record<JobType, Handler> = {
   PROCESS_VERSION: processVersionJob,
+  OVERVIEW: executeOverviewForVersion,
   WATCH_OUTS: executeWatchOutsForVersion,
   KEY_DATES: executeKeyDatesForVersion,
-  CHANGE_SUMMARY: executeChangeSummaryRetry,
+  CHANGE_SUMMARY: executeChangeSummary,
   EMBED_BACKFILL: executeEmbedBackfill,
 };
 
@@ -104,6 +109,7 @@ async function fail(job: ClaimedJob, failure: Failure): Promise<void> {
   await failJob(job, failure.code, async (tx) => {
     if (job.type === "PROCESS_VERSION") await failVersion(tx, job, failure.code, failure.message);
     if (job.type === "WATCH_OUTS") await markWatchOutsUnavailableIfNull(tx, job.userId, job.targetId);
+    if (job.type === "CHANGE_SUMMARY") await markChangeSummaryUnavailable(tx, job.userId, job.targetId);
   });
   logger.warn(
     { jobId: job.id, type: job.type, targetId: job.targetId, errorCode: failure.code },

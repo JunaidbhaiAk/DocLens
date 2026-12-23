@@ -13,9 +13,25 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost, apiUpload } from "@/lib/api";
-import type { DocumentListDto, UserDto, WorkspaceTreeDto } from "@/lib/types";
+import type {
+  DocumentListDto,
+  UserDto,
+  VersionChangeMetaDto,
+  WorkspaceTreeDto,
+} from "@/lib/types";
 import { validateClientUploadFile } from "@/lib/uploadLimits";
 import { flattenAllDocuments } from "./folderHelpers";
+
+function versionLiveMessage(versionNumber: number, summary: VersionChangeMetaDto): string {
+  if (summary.status === "PENDING") {
+    return `Version ${versionNumber} is live. Comparing it with the previous version.`;
+  }
+  if (summary.status === "READY") {
+    const count = summary.totalChanges;
+    return `Version ${versionNumber} is live. ${count} ${count === 1 ? "change" : "changes"} found.`;
+  }
+  return `Version ${versionNumber} is live.`;
+}
 
 export interface BreadcrumbItem {
   label: string;
@@ -84,6 +100,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [headerBreadcrumbs, setHeaderBreadcrumbs] = useState<BreadcrumbItem[]>([]);
   const [headerActions, setHeaderActions] = useState<ReactNode>(null);
   const pendingIdsRef = useRef<Set<string>>(new Set());
+  const toastedVersionIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     try {
@@ -114,39 +131,38 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           nextPending.add(doc.id);
         } else if (wasPending) {
           const latest = doc.latestVersion;
-          if (latest?.status === "READY") {
-            const summary = latest.changeSummary;
-            if (latest.versionNumber >= 2 && summary) {
-              if (summary.status === "READY" && summary.totalChanges === 0) {
-                toast.success(`Version ${latest.versionNumber} is live. No wording changes.`);
+          if (latest && !toastedVersionIdsRef.current.has(latest.id)) {
+            if (latest.status === "READY") {
+              toastedVersionIdsRef.current.add(latest.id);
+              const summary = latest.changeSummary;
+              if (latest.versionNumber >= 2 && summary) {
+                if (summary.status === "READY" && summary.totalChanges === 0) {
+                  toast.success(`Version ${latest.versionNumber} is live. No wording changes.`);
+                } else {
+                  toast.success(versionLiveMessage(latest.versionNumber, summary), {
+                    action: {
+                      label: "See changes",
+                      onClick: () =>
+                        router.push(`/documents/${doc.id}/versions/${latest.id}/changes`),
+                    },
+                  });
+                }
               } else {
-                const count = summary.totalChanges;
-                const msg =
-                  summary.status === "READY"
-                    ? `Version ${latest.versionNumber} is live. ${count} ${count === 1 ? "change" : "changes"} found.`
-                    : `Version ${latest.versionNumber} is live.`;
-                toast.success(msg, {
+                toast.success(`"${doc.title}" is ready`, {
                   action: {
-                    label: "See changes",
-                    onClick: () =>
-                      router.push(`/documents/${doc.id}/versions/${latest.id}/changes`),
+                    label: "Open",
+                    onClick: () => router.push(`/documents/${doc.id}`),
                   },
                 });
               }
-            } else {
-              toast.success(`"${doc.title}" is ready`, {
-                action: {
-                  label: "Open",
-                  onClick: () => router.push(`/documents/${doc.id}`),
-                },
-              });
+            } else if (latest.status === "FAILED") {
+              toastedVersionIdsRef.current.add(latest.id);
+              toast.error(
+                latest.errorMessage
+                  ? `"${doc.title}" failed: ${latest.errorMessage}`
+                  : `"${doc.title}" failed to process.`,
+              );
             }
-          } else if (latest?.status === "FAILED") {
-            toast.error(
-              latest.errorMessage
-                ? `"${doc.title}" failed: ${latest.errorMessage}`
-                : `"${doc.title}" failed to process.`,
-            );
           }
         }
       }
@@ -195,15 +211,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [tree],
   );
 
-  const hasPending = useMemo(() => allDocuments.some((d) => d.pendingVersion !== null), [allDocuments]);
+  const shouldPoll = useMemo(
+    () => allDocuments.some((d) => d.pendingVersion !== null || Boolean(d.preparing)),
+    [allDocuments],
+  );
 
   useEffect(() => {
-    if (!hasPending) return;
+    if (!shouldPoll) return;
     const timer = window.setInterval(() => {
       void refreshTree().catch(() => undefined);
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [hasPending, refreshTree]);
+  }, [shouldPoll, refreshTree]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

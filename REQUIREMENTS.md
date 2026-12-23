@@ -63,6 +63,7 @@ See `api/prisma/schema.prisma`. Key points:
 - `MessageCitation` stores a snapshot (title, version number, pages, quote) so the UI can render history without joins. All of it is purged when the source is deleted.
 - `Message.coverage` (nullable JSON) holds the Find all receipt (§7.7): counts and document ids only, never text.
 - `KeyDate` (§7.8) holds the dates found in one version, with their quotes. It cascades from the user, document and version.
+- `ParsedText` holds the text read from a version's file while its jobs may still need it (§6.2).
 - `Job` is both the outbox and the record of background work: it is written in the same transaction as what it belongs to, and holds attempts, the next start time and the lease of the worker running it.
 - Emails are stored lowercase and trimmed.
 
@@ -84,7 +85,8 @@ Every route except signup/login/health requires auth. Mutating routes check the 
 | DELETE | `/auth/account`                           | `{ password }` → deletes everything (§8)                                                                                  |
 | GET    | `/documents`                              | List: title, current version number and status, pending version status if any, page count, updatedAt                      |
 | POST   | `/documents`                              | multipart `file` → new document + v1 (QUEUED)                                                                             |
-| GET    | `/documents/:id`                          | Detail + overview + all versions                                                                                          |
+| GET    | `/documents/:id`                          | Detail + overview + all versions + the latest summary, watch-outs and comparison jobs                                     |
+| POST   | `/documents/:id/overview`                 | Writes the summary again after a failure. 202 with the job.                                                               |
 | PATCH  | `/documents/:id`                          | `{ title }`                                                                                                               |
 | DELETE | `/documents/:id`                          | Hard delete + redaction (§8)                                                                                              |
 | POST   | `/documents/:id/versions`                 | multipart `file` → new version. 409 if a version is already processing. 409 if identical (sha256) to the current version. |
@@ -116,6 +118,8 @@ Every route except signup/login/health requires auth. Mutating routes check the 
 ### 6.2 Worker (`worker.ts`, its own container)
 
 - BullMQ messages hold only a job id. Two queues: `documents` (`PROCESS_VERSION`) and `extras` (everything else).
+- **Steps:** `PROCESS_VERSION` reads the file, embeds it and makes the version current. From then on the user can ask questions. In the same transaction it queues `OVERVIEW`, `WATCH_OUTS`, `CHANGE_SUMMARY` (if an older version differs) and `KEY_DATES`. Each runs and retries on its own and never changes the version's status.
+- **Saved text:** what was read is kept in `ParsedText`, so a retry reads neither the file nor scanned pages again. If one scanned page fails, only that page is sent again. The hourly cleanup deletes it once no job of the version is waiting, and after 7 days at the latest.
 - **Claim:** the worker claims the `Job` row with one `UPDATE` that sets a random lease token and an expiry (60 s, renewed every 20 s). It can claim a job that is waiting and due, or one whose lease has expired.
 - **Results** are written in a transaction that first locks the job row and checks the token. A worker that lost its lease cannot write.
 - **Dispatcher:** every 15 s each worker sends due and expired jobs from Postgres to the queue again, so losing Valkey loses no job. Duplicates are harmless because of the claim.
@@ -153,12 +157,12 @@ Batches of 100. Retry 3 times with backoff on 429/5xx, then FAILED `EMBEDDING_FA
 
 ### 6.6 Overview (`overview.ts`)
 
-The fast model reads the first ~8k tokens and the section headings, and returns JSON validated with zod: `{ summary: ≤120 words, keyTopics: ≤8, suggestedQuestions: exactly 5 }`. If this fails, the version still becomes READY and the overview is left null.
+The fast model reads the first ~8k tokens and the section headings, and returns JSON validated with zod: `{ summary: ≤120 words, keyTopics: ≤8, suggestedQuestions: exactly 5 }`. It runs as its own job after the version is READY. If all attempts fail, the overview stays null and the page offers "Try again".
 
 ### 6.7 Go live (the swap, one transaction)
 
 1. Re-check that the version and document exist. If not, abort.
-2. `old = document.currentVersionId`.
+2. `old = document.currentVersionId`. Its passages were compared with the new ones just before; the differences are saved for the `CHANGE_SUMMARY` job.
 3. Set `document.currentVersionId = version.id`. Set the version to READY with `readyAt = now`.
 4. If there was an old version: set it to `SUPERSEDED` and **delete all chunks where `versionId = old`**.
 

@@ -44,7 +44,7 @@ import {
   type WatchOutSourceUnit,
 } from "../src/ingestion/watchOuts.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser, processVersion, runJobNow } from "./helpers.js";
+import { resetDb, signupUser, processVersion, runExtras, runJobNow } from "./helpers.js";
 
 describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", () => {
   beforeEach(async () => {
@@ -265,6 +265,7 @@ describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", ()
     const v1Id = upRes.body.latestVersion.id as string;
 
     await processVersion(v1Id);
+    await runExtras(v1Id);
 
     const detailFailed = await request(app)
       .get(`/api/documents/${docId}`)
@@ -376,6 +377,7 @@ describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", ()
       .attach("file", Buffer.from("Office opens at 9:00 AM daily.", "utf8"), "notes.md");
     expect(plainRes.status).toBe(201);
     await processVersion(plainRes.body.latestVersion.id as string);
+    await runExtras(plainRes.body.latestVersion.id as string);
     const plainDetail = await request(app)
       .get(`/api/documents/${plainRes.body.id}`)
       .set("Cookie", userA.cookies);
@@ -426,6 +428,7 @@ describe("F4 Watch-outs — Fine-Print Scan, Verification, Diff & Isolation", ()
     expect(v2Up.status).toBe(201);
     const v2Id = v2Up.body.latestVersion.id as string;
     await processVersion(v2Id);
+    await runExtras(v2Id);
 
     const v2Detail = await request(app)
       .get(`/api/documents/${docId}`)

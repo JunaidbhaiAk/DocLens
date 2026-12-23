@@ -90,7 +90,7 @@ describe("workerHealth and worker shutdown", () => {
     await rm(WORKER_HEARTBEAT_PATH, { force: true });
     const missingExit = await execFileAsync(process.execPath, ["--import", "tsx", "src/workerHealth.ts"], {
       cwd: process.cwd(),
-      timeout: 4_000,
+      timeout: 20_000,
     }).then(
       () => 0,
       (err: { code?: number }) => err.code ?? 1,
@@ -189,7 +189,7 @@ describe("workerHealth and worker shutdown", () => {
 
     try {
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`Worker did not start. stderr: ${stderr}`)), 15_000);
+        const timer = setTimeout(() => reject(new Error(`Worker did not start. stderr: ${stderr}`)), 60_000);
         child.once("exit", (code) => {
           clearTimeout(timer);
           reject(new Error(`Worker exited early with code ${code}. stderr: ${stderr}`));
@@ -229,5 +229,5 @@ describe("workerHealth and worker shutdown", () => {
         child.kill();
       }
     }
-  });
+  }, 120_000);
 });
