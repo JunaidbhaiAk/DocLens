@@ -126,7 +126,7 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 - Prisma can't write `Unsupported` columns. Insert chunks and embeddings with `$executeRaw`.
 - Next.js `rewrites` are computed at **build time**. Pass `API_INTERNAL_URL` as a Docker build arg (see docker-compose).
 - SSE through the rewrite: set `Cache-Control: no-transform`, call `res.flushHeaders()`, and don't add compression middleware. Verify streaming in M4 before building more UI.
-- `argon2` needs a glibc image. Use `node:20-slim`, not alpine.
+- `argon2` needs a glibc image. Use `node:26-slim`, not alpine.
 - Run `prisma migrate deploy` on api container start, before the server starts.
 
 ## 12. Forbidden
