@@ -221,7 +221,9 @@ describe("F5 key dates", () => {
     expect((await scan(user)).body).toEqual({ queued: 0 });
     expect((await list(user)).documents[0]?.state).toBe("SCANNING");
 
-    const job = await prisma.job.findFirstOrThrow({ where: { targetId: versionId, status: "QUEUED" } });
+    const job = await prisma.job.findFirstOrThrow({
+      where: { targetId: versionId, type: "KEY_DATES", status: "QUEUED" },
+    });
     await runJobNow(job.id);
     expect((await list(user)).documents[0]).toMatchObject({ state: "SCANNED", found: 1 });
   });
@@ -244,7 +246,8 @@ describe("F5 key dates", () => {
 
     const version = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
     expect(version.status).toBe("READY");
-    expect((await findJobsToDispatch(10)).map((job) => job.id)).toEqual([jobId]);
+    const waiting = (await findJobsToDispatch(10)).filter((job) => job.type === "KEY_DATES");
+    expect(waiting.map((job) => job.id)).toEqual([jobId]);
     expect((await scan(user)).body).toEqual({ queued: 0 });
   });
 

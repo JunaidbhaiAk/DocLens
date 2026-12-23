@@ -8,16 +8,19 @@ import { prisma } from "../lib/prisma.js";
 import { isTerminalQuotaError, MAX_BACKGROUND_ATTEMPTS } from "../lib/retryPolicy.js";
 import { MissingFileError, readStoredFile } from "../lib/storage.js";
 import { type ChunkOutput, chunkDocument } from "./chunker.js";
-import { buildVersionChangeSummary, prepareVersionDiff } from "./changeSummary.js";
-import { generateDocumentOverview } from "./overview.js";
+import { prepareVersionDiff } from "./changeSummary.js";
 import { parseDocx } from "./parseDocx.js";
-import { parsePdf } from "./parsePdf.js";
+import { type ParsePdfOptions, parsePdf } from "./parsePdf.js";
+import { loadParsedText, saveParsedText } from "./parsedText.js";
 import { parseText } from "./parseText.js";
 import { replaceChunks } from "./saveChunks.js";
-import { IngestionError, type ParsedDocument } from "./types.js";
+import {
+  IngestionError,
+  type ParsedDocument,
+  type VisionRead,
+  VisionRetryError,
+} from "./types.js";
 import { commitToVersion, goLive } from "./versionWrites.js";
-import { parseStoredWatchOuts } from "./watchOuts.js";
-import { generateDocumentWatchOuts } from "./watchOutsGenerate.js";
 
 async function loadVersion(job: ClaimedJob) {
   return prisma.documentVersion.findFirst({
@@ -56,10 +59,10 @@ async function readVersionFile(storageKey: string): Promise<Buffer> {
 async function parseByMimeType(
   file: Buffer,
   mimeType: string,
-  finalAttempt: boolean,
+  options: ParsePdfOptions,
 ): Promise<ParsedDocument> {
   if (mimeType === "application/pdf") {
-    return parsePdf(file, { finalAttempt });
+    return parsePdf(file, options);
   }
   if (mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
     return parseDocx(file);
@@ -67,21 +70,52 @@ async function parseByMimeType(
   return parseText(file);
 }
 
-async function readAndChunk(version: Version, finalAttempt: boolean) {
-  const raw = await parseByMimeType(
-    await readVersionFile(version.storageKey),
-    version.mimeType,
-    finalAttempt,
-  );
-  // One normalized text for chunks, overview, watch-outs and diffs, so they all agree (F14).
-  const parsed: ParsedDocument = {
-    ...raw,
-    pages: raw.pages.map((page) => ({ ...page, markdown: normalizeText(page.markdown) })),
+/** Reads the file. If vision asks for another attempt, the pages it did read are kept for it. */
+async function readText(
+  job: ClaimedJob,
+  signal: AbortSignal,
+  version: Version,
+  alreadyRead: VisionRead | undefined,
+): Promise<ParsedDocument> {
+  const owner = { userId: job.userId, versionId: version.id };
+  try {
+    const raw = await parseByMimeType(await readVersionFile(version.storageKey), version.mimeType, {
+      finalAttempt: job.attempts >= MAX_BACKGROUND_ATTEMPTS,
+      alreadyRead,
+    });
+    // One normalized text for chunks, overview, watch-outs and diffs, so they all agree (F14).
+    return {
+      ...raw,
+      pages: raw.pages.map((page) => ({ ...page, markdown: normalizeText(page.markdown) })),
+    };
+  } catch (err) {
+    if (err instanceof VisionRetryError && err.read.pages.length > 0) {
+      await commitToVersion(job, signal, (tx) =>
+        saveParsedText(tx, owner, { complete: false, document: partialDocument(err.read) }),
+      );
+    }
+    throw err;
+  }
+}
+
+function partialDocument({ pages, providers }: VisionRead): ParsedDocument {
+  const visionPages = pages.flatMap((p) => (p.page === null ? [] : [p.page]));
+  return {
+    pageCount: null,
+    pages,
+    parseStats: {
+      totalPages: null,
+      visionPages,
+      fallbackPages: [],
+      imagePages: [],
+      visionProviders: providers,
+    },
   };
+}
+
+function chunkParsed(title: string, parsed: ParsedDocument): ChunkOutput[] {
   const hasText = parsed.pages.some((page) => page.markdown.trim().length > 0);
-  const chunks = hasText
-    ? chunkDocument({ title: version.document.title, pages: parsed.pages })
-    : [];
+  const chunks = hasText ? chunkDocument({ title, pages: parsed.pages }) : [];
   if (chunks.length === 0) {
     throw new IngestionError("NO_TEXT", "We couldn't read any text from this file.");
   }
@@ -91,6 +125,30 @@ async function readAndChunk(version: Version, finalAttempt: boolean) {
       `This document produces ${chunks.length} chunks, exceeding the ${env.MAX_CHUNKS_PER_DOC}-chunk limit.`,
     );
   }
+  return chunks;
+}
+
+/** A retry after the text was saved reads neither the file nor the scanned pages again. */
+async function readAndChunk(job: ClaimedJob, signal: AbortSignal, version: Version) {
+  const saved = await loadParsedText(job.userId, version.id);
+  if (saved?.complete) {
+    return { parsed: saved.document, chunks: chunkParsed(version.document.title, saved.document) };
+  }
+  const alreadyRead = saved
+    ? {
+        pages: saved.document.pages,
+        providers: saved.document.parseStats.visionProviders ?? { gemini: 0, openai: 0 },
+      }
+    : undefined;
+  const parsed = await readText(job, signal, version, alreadyRead);
+  const chunks = chunkParsed(version.document.title, parsed);
+  await commitToVersion(job, signal, (tx) =>
+    saveParsedText(
+      tx,
+      { userId: job.userId, versionId: version.id },
+      { complete: true, document: parsed },
+    ),
+  );
   return { parsed, chunks };
 }
 
@@ -111,38 +169,6 @@ async function embedChunks(chunks: ChunkOutput[]): Promise<DocumentEmbeddings> {
   }
 }
 
-async function watchOutsFor(version: Version, parsed: ParsedDocument, chunks: ChunkOutput[]) {
-  const { currentVersionId } = version.document;
-  const previous =
-    currentVersionId && currentVersionId !== version.id
-      ? await prisma.documentVersion.findFirst({
-          where: { id: currentVersionId, userId: version.userId },
-          select: { watchOuts: true },
-        })
-      : null;
-  return generateDocumentWatchOuts({
-    documentId: version.documentId,
-    versionId: version.id,
-    versionNumber: version.versionNumber,
-    title: version.document.title,
-    pages: parsed.pages,
-    chunks,
-    previousWatchOuts: parseStoredWatchOuts(previous?.watchOuts),
-  });
-}
-
-/** Compares against the old chunks, which the swap deletes, so it has to run before it. */
-async function changesFor(version: Version, chunks: ChunkOutput[]) {
-  const prepared = await prepareVersionDiff({
-    fromVersionId: version.document.currentVersionId,
-    toVersionId: version.id,
-    documentId: version.documentId,
-    userId: version.userId,
-    newChunks: chunks,
-  });
-  return prepared ? buildVersionChangeSummary(prepared).catch(() => null) : null;
-}
-
 async function ingest(job: ClaimedJob, signal: AbortSignal, version: Version): Promise<JobOutcome> {
   const startedAt = Date.now();
   const setStage = (stage: string) =>
@@ -154,21 +180,22 @@ async function ingest(job: ClaimedJob, signal: AbortSignal, version: Version): P
     );
 
   await setStage("parsing");
-  const { parsed, chunks } = await readAndChunk(version, job.attempts >= MAX_BACKGROUND_ATTEMPTS);
+  const { parsed, chunks } = await readAndChunk(job, signal, version);
   const parsedAt = Date.now();
   await setStage("embedding");
   const vectors = await embedChunks(chunks);
   const embeddedAt = Date.now();
   await commitToVersion(job, signal, (tx) => replaceChunks(tx, version, chunks, vectors));
-  await setStage("summarizing");
-  const [overview, watchOuts, changeSummary] = await Promise.all([
-    generateDocumentOverview(version.document.title, parsed.pages),
-    watchOutsFor(version, parsed, chunks),
-    changesFor(version, chunks),
-  ]);
-  const summarizedAt = Date.now();
+  // Against the old chunks, which the swap deletes, so it has to run before it.
+  const diff = await prepareVersionDiff({
+    fromVersionId: version.document.currentVersionId,
+    toVersionId: version.id,
+    documentId: version.documentId,
+    userId: version.userId,
+    newChunks: chunks,
+  });
 
-  const results = { parsed, vectors, overview, watchOuts, changeSummary };
+  const results = { parsed, vectors, diff };
   return {
     write: (tx) => goLive(tx, job, version.documentId, results),
     committed: () =>
@@ -183,7 +210,6 @@ async function ingest(job: ClaimedJob, signal: AbortSignal, version: Version): P
           parsingMs: parsedAt - startedAt,
           visionMs: parsed.parseStats.visionDurationMs ?? 0,
           embeddingMs: embeddedAt - parsedAt,
-          summarizingMs: summarizedAt - embeddedAt,
           durationMs: Date.now() - startedAt,
         },
         "Document version ready",
@@ -191,7 +217,7 @@ async function ingest(job: ClaimedJob, signal: AbortSignal, version: Version): P
   };
 }
 
-/** PROCESS_VERSION: read, chunk, embed, summarize, then make the version current. */
+/** PROCESS_VERSION: read, chunk, embed, then make the version current. */
 export async function processVersionJob(job: ClaimedJob, signal: AbortSignal): Promise<JobOutcome> {
   const version = await loadVersion(job);
   if (!version || version.status === "READY" || version.status === "SUPERSEDED") {

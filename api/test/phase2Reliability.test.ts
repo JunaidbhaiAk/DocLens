@@ -64,6 +64,7 @@ import {
   resetDb,
   signupUser,
   processVersion,
+  runExtras,
   runJobNow,
   versionJob,
 } from "./helpers.js";
@@ -203,6 +204,7 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
     const docId = up.body.id as string;
     const v1Id = up.body.latestVersion.id as string;
     await processVersion(v1Id);
+    await runExtras(v1Id);
 
     // Simulate legacy pre-F4 doc with null watchOuts
     await prisma.documentVersion.update({
@@ -233,7 +235,9 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
     expect(jobRes2.status).toBe(202);
     expect(jobRes2.body.id).toBe(jobRes1.body.id);
 
-    const jobCount = await prisma.job.count({ where: { targetId: v1Id, type: "WATCH_OUTS" } });
+    const jobCount = await prisma.job.count({
+      where: { targetId: v1Id, type: "WATCH_OUTS", status: "QUEUED" },
+    });
     expect(jobCount).toBe(1);
 
     // Document detail DTO surfaces active watchOutsJob
@@ -265,6 +269,7 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
     const v2Id = v2Up.body.latestVersion.id as string;
     mockSummarizeVersionChanges.mockRejectedValueOnce(new Error("Temporary diff failure"));
     await processVersion(v2Id);
+    await runExtras(v2Id);
     await dropKeyDateJobs();
 
     const bRetry = await request(app)
@@ -309,6 +314,7 @@ describe("Phase 2 Reliability — Auto-Retry Backoff (2.1) & Background Jobs (2.
     const docId = up.body.id as string;
     const versionId = up.body.latestVersion.id as string;
     await processVersion(versionId);
+    await runExtras(versionId);
     await dropKeyDateJobs();
 
     mockExtractWatchOuts.mockRejectedValueOnce(new Error("Timeout"));

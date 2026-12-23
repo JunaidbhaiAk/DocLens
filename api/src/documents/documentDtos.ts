@@ -2,7 +2,6 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { env } from "../env.js";
 import { parseStoredWatchOuts } from "../ingestion/watchOuts.js";
-import { getCitedCountsByDocument } from "./documentDeletion.js";
 
 export const documentSelect = {
   id: true,
@@ -69,9 +68,15 @@ export const documentSelect = {
 
 export type DocumentRow = Prisma.DocumentGetPayload<{ select: typeof documentSelect }>;
 
+export type ChangeStatus = "READY" | "UNAVAILABLE" | "PENDING";
+
+export function toChangeStatus(stored: string): ChangeStatus {
+  return stored === "UNAVAILABLE" || stored === "PENDING" ? stored : "READY";
+}
+
 export interface VersionChangeMetaDto {
   id: string;
-  status: "READY" | "UNAVAILABLE";
+  status: ChangeStatus;
   totalChanges: number;
   mostlyChanged: boolean;
   createdAt: Date;
@@ -103,6 +108,8 @@ export interface DocumentListDto {
   suggestedQuestions: string[];
   watchOutCount: number;
   watchOutQuestions: string[];
+  /** The live version's summary, watch-outs or change summary are still being written. */
+  preparing: boolean;
   currentVersion: VersionSummaryDto | null;
   latestVersion: VersionSummaryDto | null;
   pendingVersion: VersionSummaryDto | null;
@@ -146,20 +153,24 @@ export function readNoticesFromParseStats(parseStats: Prisma.JsonValue | null): 
   };
 }
 
-function mapChangeMeta(
+export function mapChangeMeta(
   row: { id: string; status: string; totalChanges: number; mostlyChanged: boolean; createdAt: Date } | null | undefined,
 ): VersionChangeMetaDto | null {
   if (!row) return null;
   return {
     id: row.id,
-    status: row.status === "UNAVAILABLE" ? "UNAVAILABLE" : "READY",
+    status: toChangeStatus(row.status),
     totalChanges: row.totalChanges,
     mostlyChanged: row.mostlyChanged,
     createdAt: row.createdAt,
   };
 }
 
-export function toDocumentListDto(row: DocumentRow, citedMessageCount: number): DocumentListDto {
+export function toDocumentListDto(
+  row: DocumentRow,
+  citedMessageCount: number,
+  preparingVersionIds: ReadonlySet<string>,
+): DocumentListDto {
   const latestRaw = row.versions[0] ?? null;
   const latestVersion: VersionSummaryDto | null = latestRaw
     ? {
@@ -212,13 +223,9 @@ export function toDocumentListDto(row: DocumentRow, citedMessageCount: number): 
     suggestedQuestions: extractSuggestedQuestions(row.currentVersion?.overview),
     watchOutCount: watchOutItems.length,
     watchOutQuestions: watchOutItems.slice(0, 2).map((item) => item.question),
+    preparing: currentVersion !== null && preparingVersionIds.has(currentVersion.id),
     currentVersion,
     latestVersion,
     pendingVersion: isPending ? latestVersion : null,
   };
-}
-
-export async function toDocumentListDtos(rows: DocumentRow[]): Promise<DocumentListDto[]> {
-  const citedMap = await getCitedCountsByDocument(rows.map((d) => d.id));
-  return rows.map((doc) => toDocumentListDto(doc, citedMap.get(doc.id) ?? 0));
 }

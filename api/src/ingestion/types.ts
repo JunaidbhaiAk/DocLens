@@ -35,3 +35,19 @@ export class IngestionError extends Error {
     this.code = code;
   }
 }
+
+/** Scanned pages vision has already read, so another attempt does not send them again. */
+export interface VisionRead {
+  pages: ParsedPage[];
+  providers: { gemini: number; openai: number };
+}
+
+/** Some pages could not be read for now; carries the ones that were. */
+export class VisionRetryError extends IngestionError {
+  constructor(
+    message: string,
+    readonly read: VisionRead,
+  ) {
+    super("VISION_UNAVAILABLE", message);
+  }
+}

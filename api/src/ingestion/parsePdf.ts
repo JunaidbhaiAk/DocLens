@@ -11,13 +11,21 @@ import {
   type VisionCandidate,
   type VisionReason,
 } from "./pdfVision.js";
-import { IngestionError, type ParsedDocument, type ParsedPage } from "./types.js";
+import {
+  IngestionError,
+  type ParsedDocument,
+  type ParsedPage,
+  type VisionRead,
+  VisionRetryError,
+} from "./types.js";
 
 const UNREAD_MESSAGE = "Scanned pages couldn't be read right now. Please try again later.";
 
 export interface ParsePdfOptions {
   /** Last background attempt: finish with what was read instead of asking for a retry. */
   finalAttempt?: boolean;
+  /** Pages an earlier attempt got out of vision. */
+  alreadyRead?: VisionRead;
 }
 
 function classifyPage(
@@ -185,12 +193,15 @@ export async function parsePdf(
       }
     }
 
-    const vision = await readVisionPages(buffer, pages, visionCandidates);
+    const vision = await readVisionPages(buffer, pages, visionCandidates, options.alreadyRead);
     if (vision.unreadPages.length > 0) {
       // Pages with no text layer failed on both providers. An outage usually clears, so ask the
       // pipeline for another attempt; on the last one keep what was read, or fail honestly.
       if (vision.retryLater && !options.finalAttempt) {
-        throw new IngestionError("VISION_UNAVAILABLE", UNREAD_MESSAGE);
+        throw new VisionRetryError(UNREAD_MESSAGE, {
+          pages: pages.filter((p) => p.page !== null && vision.visionPages.includes(p.page)),
+          providers: vision.visionProviders,
+        });
       }
       if (!pages.some((p) => countNonSpace(p.markdown) >= MIN_TEXT_CHARS)) {
         throw new IngestionError("VISION_UNAVAILABLE", UNREAD_MESSAGE);

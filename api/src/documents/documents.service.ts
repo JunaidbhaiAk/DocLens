@@ -20,10 +20,10 @@ import {
 import {
   type DocumentListDto,
   documentSelect,
+  mapChangeMeta,
   readNoticesFromParseStats,
-  toDocumentListDto,
-  toDocumentListDtos,
 } from "./documentDtos.js";
+import { loadDocumentListDtos, toSingleDocumentListDto } from "./documentList.js";
 import { deriveDocumentTitle, validateUploadedFile } from "./uploadValidation.js";
 
 export type { DocumentListDto, VersionSummaryDto } from "./documentDtos.js";
@@ -50,13 +50,13 @@ export async function getOwnedDocument(userId: string, documentId: string) {
 }
 
 export async function listDocuments(userId: string): Promise<DocumentListDto[]> {
-  const docs = await prisma.document.findMany({
-    where: { userId },
-    orderBy: { updatedAt: "desc" },
-    select: documentSelect,
-  });
-
-  return toDocumentListDtos(docs);
+  return loadDocumentListDtos(userId, () =>
+    prisma.document.findMany({
+      where: { userId },
+      orderBy: { updatedAt: "desc" },
+      select: documentSelect,
+    }),
+  );
 }
 
 export async function createDocument(
@@ -116,8 +116,10 @@ export async function createDocument(
       return { created: document, job: queued.job };
     });
 
+    // Saved: whatever fails from here on, the file belongs to a document that exists.
+    storedKey = null;
     await notifyJob(job);
-    return toDocumentListDto(created, 0);
+    return await toSingleDocumentListDto(userId, created);
   } catch (err) {
     if (storedKey) {
       await removeFileIfExists(storedKey);
@@ -184,9 +186,10 @@ export async function createDocumentVersion(
       return { updated: document, job: queued.job };
     });
 
+    // Saved: whatever fails from here on, the file belongs to a document that exists.
+    storedKey = null;
     await notifyJob(job);
-    const citedMap = await getCitedCountsByDocument([doc.id]);
-    return toDocumentListDto(updated, citedMap.get(doc.id) ?? 0);
+    return await toSingleDocumentListDto(userId, updated);
   } catch (err) {
     if (storedKey) {
       await removeFileIfExists(storedKey);
@@ -216,8 +219,7 @@ export async function updateDocument(
     select: documentSelect,
   });
 
-  const citedMap = await getCitedCountsByDocument([documentId]);
-  return toDocumentListDto(updated, citedMap.get(documentId) ?? 0);
+  return toSingleDocumentListDto(userId, updated);
 }
 
 export async function getDocumentDetail(userId: string, documentId: string) {
@@ -227,7 +229,10 @@ export async function getDocumentDetail(userId: string, documentId: string) {
     where: { id: documentId, userId },
     select: { currentVersionId: true },
   });
-  const [watchOutsJob, changeSummaryJob] = await Promise.all([
+  const [overviewJob, watchOutsJob, changeSummaryJob] = await Promise.all([
+    head?.currentVersionId
+      ? findLatestJob(userId, "OVERVIEW", head.currentVersionId)
+      : Promise.resolve(null),
     head?.currentVersionId
       ? findLatestJob(userId, "WATCH_OUTS", head.currentVersionId)
       : Promise.resolve(null),
@@ -309,6 +314,7 @@ export async function getDocumentDetail(userId: string, documentId: string) {
     ...doc,
     breadcrumbs,
     conversations,
+    overviewJob,
     watchOutsJob,
     changeSummaryJob,
     citedMessageCount: docCitedMap.get(doc.id) ?? 0,
@@ -330,15 +336,7 @@ export async function getDocumentDetail(userId: string, documentId: string) {
       readyAt: v.readyAt,
       createdAt: v.createdAt,
       citedMessageCount: versionCitedMap.get(v.id) ?? 0,
-      changeSummary: v.changeSummaryTo
-        ? {
-            id: v.changeSummaryTo.id,
-            status: v.changeSummaryTo.status === "UNAVAILABLE" ? "UNAVAILABLE" : "READY",
-            totalChanges: v.changeSummaryTo.totalChanges,
-            mostlyChanged: v.changeSummaryTo.mostlyChanged,
-            createdAt: v.changeSummaryTo.createdAt,
-          }
-        : null,
+      changeSummary: mapChangeMeta(v.changeSummaryTo),
     })),
   };
 }

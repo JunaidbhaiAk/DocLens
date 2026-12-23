@@ -56,6 +56,7 @@ import {
   resetDb,
   signupUser,
   processVersion,
+  runExtras,
   runJobNow,
   versionJob,
 } from "./helpers.js";
@@ -88,6 +89,7 @@ describe("Ingestion Pipeline & Recovery", () => {
     const v1Id = v1Upload.body.latestVersion.id as string;
 
     await processVersion(v1Id);
+    await runExtras(v1Id);
 
     const docAfterV1 = await prisma.document.findUnique({ where: { id: docId } });
     const v1Row = await prisma.documentVersion.findUnique({ where: { id: v1Id } });
@@ -157,6 +159,7 @@ describe("Ingestion Pipeline & Recovery", () => {
     const versionId = upload.body.latestVersion.id as string;
 
     await processVersion(versionId);
+    await runExtras(versionId);
 
     const doc = await prisma.document.findUnique({ where: { id: docId } });
     const version = await prisma.documentVersion.findUnique({ where: { id: versionId } });

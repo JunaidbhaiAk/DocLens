@@ -61,6 +61,7 @@ import {
   resetDb,
   signupUser,
   processVersion,
+  runExtras,
   versionJob,
 } from "./helpers.js";
 import { TEST_FILES_DIR } from "./testFilesDir.js";
@@ -76,7 +77,7 @@ describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & W
     await prisma.$disconnect();
   });
 
-  it("change summary exists before v2 turns READY; single task failure degrades cleanly without blocking READY", async () => {
+  it("change summary exists when v2 turns READY; a failing extra job degrades cleanly without blocking READY", async () => {
     const user = await signupUser("p1-c4@example.com");
 
     const upV1 = await request(app)
@@ -103,6 +104,12 @@ describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & W
 
     await processVersion(v2Id);
 
+    const beforeExtras = await request(app)
+      .get(`/api/documents/${docId}/versions/${v2Id}/changes`)
+      .set("Cookie", user.cookies);
+    expect(beforeExtras.body.summary).toMatchObject({ status: "PENDING", totalChanges: 0, changes: [] });
+    await runExtras(v2Id);
+
     const detail = await request(app).get(`/api/documents/${docId}`).set("Cookie", user.cookies);
     expect(detail.status).toBe(200);
     expect(detail.body.currentVersionId).toBe(v2Id);
@@ -110,7 +117,7 @@ describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & W
     expect(detail.body.versions[0].overview).toBeNull();
     expect(detail.body.versions[0].watchOuts.status).toBe("UNAVAILABLE");
 
-    // Change summary row is already persisted when v2 becomes READY
+    // The row written with the swap says the comparison could not be described
     const changesRes = await request(app)
       .get(`/api/documents/${docId}/versions/${v2Id}/changes`)
       .set("Cookie", user.cookies);

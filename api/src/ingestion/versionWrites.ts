@@ -1,20 +1,17 @@
-import { Prisma } from "@prisma/client";
+import type { JobType, Prisma } from "@prisma/client";
 import { type ClaimedJob, commitJob } from "../jobs/jobLease.js";
 import { createJobInTx } from "../jobs/jobStore.js";
 import type { FollowUpJob } from "../jobs/jobRunner.js";
-import type { DocumentOverview } from "../lib/llm.js";
 import { isProviderConfigured } from "../lib/providerHealth.js";
 import type { DocumentEmbeddings } from "../lib/embeddings.js";
-import { type BuiltChangeSummary, saveVersionChangeSummary } from "./changeSummary.js";
+import { type PreparedVersionDiff, saveChangeSummary } from "./changeSummary.js";
 import type { ParsedDocument } from "./types.js";
-import type { DocumentWatchOutsData } from "./watchOuts.js";
 
 export interface VersionResults {
   parsed: ParsedDocument;
   vectors: DocumentEmbeddings;
-  overview: DocumentOverview | null;
-  watchOuts: DocumentWatchOutsData;
-  changeSummary: BuiltChangeSummary | null;
+  /** Compared before the swap removes the old chunks. Null for a first version. */
+  diff: PreparedVersionDiff | null;
 }
 
 /** A finished version keeps its state whatever a later run of its job does. */
@@ -89,13 +86,20 @@ async function createFollowUps(
   tx: Prisma.TransactionClient,
   job: ClaimedJob,
   vectors: DocumentEmbeddings,
+  describeChanges: boolean,
 ): Promise<FollowUpJob[]> {
   // One provider was down during upload: the version is already usable (the other column searches
   // fine), so finish READY and let a job fill the gap instead of failing the upload.
   const missingSide =
     (vectors.primary === null && isProviderConfigured("gemini")) ||
     (vectors.alt === null && isProviderConfigured("openai"));
-  const types = missingSide ? (["EMBED_BACKFILL", "KEY_DATES"] as const) : (["KEY_DATES"] as const);
+  const types: JobType[] = [
+    "OVERVIEW",
+    "WATCH_OUTS",
+    ...(describeChanges ? (["CHANGE_SUMMARY"] as const) : []),
+    ...(missingSide ? (["EMBED_BACKFILL"] as const) : []),
+    "KEY_DATES",
+  ];
   const jobs: FollowUpJob[] = [];
   for (const type of types) {
     jobs.push((await createJobInTx(tx, job.userId, type, job.targetId)).job);
@@ -120,9 +124,9 @@ export async function goLive(
   const alive = await tx.documentVersion.findFirst({ where: unfinished(job), select: { id: true } });
   if (!document || !alive) return [];
 
-  if (results.changeSummary) await saveVersionChangeSummary(tx, results.changeSummary);
+  const describeChanges = results.diff ? await saveChangeSummary(tx, results.diff) : false;
   await tx.document.update({ where: { id: documentId }, data: { currentVersionId: job.targetId } });
-  const { parsed, overview, watchOuts } = results;
+  const { parsed } = results;
   await tx.documentVersion.update({
     where: { id: job.targetId },
     data: {
@@ -130,8 +134,6 @@ export async function goLive(
       stage: null,
       pageCount: parsed.pageCount,
       parseStats: parsed.parseStats as unknown as Prisma.InputJsonValue,
-      overview: overview ? (overview as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
-      watchOuts: watchOuts as unknown as Prisma.InputJsonValue,
       errorCode: null,
       errorMessage: null,
       runAfter: null,
@@ -139,7 +141,7 @@ export async function goLive(
     },
   });
   await supersede(tx, job, document.currentVersionId);
-  return createFollowUps(tx, job, results.vectors);
+  return createFollowUps(tx, job, results.vectors, describeChanges);
 }
 
 async function supersede(

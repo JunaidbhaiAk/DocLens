@@ -4,7 +4,7 @@ import { isDailyQuotaError, transcribePage } from "../lib/llm.js";
 import { LONG_DOWN_MS, markDown, markDownForError, type Provider } from "../lib/providerHealth.js";
 import { isTerminalQuotaError, shouldFallback } from "../lib/retryPolicy.js";
 import { renderPdfPageToPng } from "./renderPage.js";
-import type { ParsedPage } from "./types.js";
+import type { ParsedPage, VisionRead } from "./types.js";
 
 export type VisionReason = "noText" | "table" | "image";
 
@@ -78,26 +78,37 @@ const byPage = (a: number, b: number) => a - b;
  * Sends the candidate pages (best first, at most MAX_VISION_PAGES) to vision, three at a time,
  * and writes each transcription over the page's text-layer Markdown. transcribePage tries Gemini,
  * then NIM vision; if both fail the page keeps its text layer instead of failing the document.
+ * Pages in `alreadyRead` take their text from it, and still count towards the cap and the stats.
  */
 export async function readVisionPages(
   buffer: Buffer,
   pages: ParsedPage[],
   candidates: VisionCandidate[],
+  alreadyRead?: VisionRead,
 ): Promise<VisionOutcome> {
   const ordered = orderVisionCandidates(candidates);
   const targets = ordered.slice(0, env.MAX_VISION_PAGES);
   const imageReasons = new Set(targets.filter((c) => c.reason === "image").map((c) => c.page));
-  const providers = { gemini: 0, openai: 0 };
+  const providers = { gemini: 0, openai: 0, ...alreadyRead?.providers };
+  const known = new Map(alreadyRead?.pages.map((p) => [p.page, p.markdown]));
   const succeeded: number[] = [];
+  const unsent = targets.filter((target) => {
+    const text = known.get(target.page);
+    const entry = pages[target.page - 1];
+    if (text === undefined || !entry) return true;
+    entry.markdown = text;
+    succeeded.push(target.page);
+    return false;
+  });
   const failures = new Map<number, unknown>();
   const startedAt = Date.now();
 
-  if (targets.length > 0) {
+  if (unsent.length > 0) {
     const srcPdf = await PDFDocument.load(buffer, { ignoreEncryption: true });
     let cursor = 0;
-    const workers = Array.from({ length: Math.min(3, targets.length) }, async () => {
-      while (cursor < targets.length) {
-        const target = targets[cursor++];
+    const workers = Array.from({ length: Math.min(3, unsent.length) }, async () => {
+      while (cursor < unsent.length) {
+        const target = unsent[cursor++];
         const entry = target ? pages[target.page - 1] : undefined;
         if (!target || !entry) continue;
         try {
@@ -136,6 +147,6 @@ export async function readVisionPages(
     unreadPages,
     retryLater,
     visionProviders: providers,
-    durationMs: targets.length > 0 ? Date.now() - startedAt : 0,
+    durationMs: unsent.length > 0 ? Date.now() - startedAt : 0,
   };
 }

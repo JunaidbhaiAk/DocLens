@@ -90,3 +90,14 @@ export async function setVersionAttempts(versionId: string, attempts: number): P
   const id = await queueVersionJob(versionId);
   await prisma.job.update({ where: { id }, data: { attempts } });
 }
+
+/** Runs, once each, the jobs that were queued for a version after it went live. */
+export async function runExtras(versionId: string): Promise<void> {
+  const jobs = await prisma.job.findMany({
+    where: { targetId: versionId, status: "QUEUED", type: { not: "PROCESS_VERSION" } },
+    select: { id: true, type: true },
+  });
+  const order = ["OVERVIEW", "WATCH_OUTS", "CHANGE_SUMMARY", "EMBED_BACKFILL", "KEY_DATES"];
+  jobs.sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
+  for (const job of jobs) await runJobNow(job.id);
+}

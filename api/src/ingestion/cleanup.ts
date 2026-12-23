@@ -4,6 +4,7 @@ import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { isProviderConfigured } from "../lib/providerHealth.js";
 import { ensureBucket, isStorageKey, listStoredFiles, removeFileIfExists } from "../lib/storage.js";
+import { sweepParsedText } from "./parsedText.js";
 
 const HOURLY_INTERVAL_MS = 60 * 60 * 1000;
 // A newer object may belong to an upload whose database row is not written yet.
@@ -106,6 +107,7 @@ export async function runWorkerStartup(): Promise<void> {
   await sweepOrphanFiles().catch(warnSkipped("orphan files"));
   await enqueueEmbedBackfills().catch(warnSkipped("embedding backfill"));
   await cleanupExpiredSessions().catch(warnSkipped("sessions"));
+  await sweepParsedText().catch(warnSkipped("parsed text"));
 }
 
 export function startHourlyCleanup(): void {
@@ -117,6 +119,7 @@ export function startHourlyCleanup(): void {
     // Heals gaps left by a provider outage without waiting for a restart.
     void enqueueEmbedBackfills().catch(() => undefined);
     void cleanupExpiredSessions().catch(() => undefined);
+    void sweepParsedText().catch(() => undefined);
   }, HOURLY_INTERVAL_MS);
   cleanupTimer.unref();
 }

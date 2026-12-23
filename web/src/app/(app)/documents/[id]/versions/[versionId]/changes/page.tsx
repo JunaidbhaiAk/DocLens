@@ -39,18 +39,20 @@ export default function VersionChangesPage() {
     void loadChanges();
   }, [loadChanges]);
 
+  const isPending = data?.summary.status === "PENDING";
   const retryJobActive = Boolean(
     data?.retryJob &&
       (data.retryJob.status === "QUEUED" || data.retryJob.status === "RUNNING"),
   );
+  const shouldPoll = isPending || retryJobActive;
 
   useEffect(() => {
-    if (!retryJobActive) return;
+    if (!shouldPoll) return;
     const timer = window.setInterval(() => {
       void loadChanges();
     }, 2500);
     return () => window.clearInterval(timer);
-  }, [retryJobActive, loadChanges]);
+  }, [shouldPoll, loadChanges]);
 
   async function handleRetry() {
     if (retrying || retryJobActive) return;

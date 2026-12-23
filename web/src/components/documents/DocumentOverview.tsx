@@ -1,11 +1,16 @@
 "use client";
 
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import type { DocumentOverviewDto } from "@/lib/types";
 
 interface DocumentOverviewProps {
   overview: DocumentOverviewDto | null;
+  writing: boolean;
+  retrying: boolean;
+  hasLiveVersion: boolean;
+  onRetry: () => void;
   asking: boolean;
   onAskQuestion: (question: string) => void;
   onAskOwn: () => void;
@@ -19,6 +24,10 @@ interface DocumentOverviewProps {
  */
 export function DocumentOverview({
   overview,
+  writing,
+  retrying,
+  hasLiveVersion,
+  onRetry,
   asking,
   onAskQuestion,
   onAskOwn,
@@ -28,7 +37,14 @@ export function DocumentOverview({
   return (
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="min-w-0 space-y-6">
-        <Summary id="in-short" overview={overview} />
+        <Summary
+          id="in-short"
+          overview={overview}
+          writing={writing}
+          retrying={retrying}
+          hasLiveVersion={hasLiveVersion}
+          onRetry={onRetry}
+        />
         {watchOutsSlot}
       </div>
 
@@ -101,15 +117,56 @@ export function DocumentOverview({
   );
 }
 
-function Summary({ id, overview }: { id: string; overview: DocumentOverviewDto | null }) {
+function Summary({
+  id,
+  overview,
+  writing,
+  retrying,
+  hasLiveVersion,
+  onRetry,
+}: {
+  id: string;
+  overview: DocumentOverviewDto | null;
+  writing: boolean;
+  retrying: boolean;
+  hasLiveVersion: boolean;
+  onRetry: () => void;
+}) {
+  let content: ReactNode;
+  if (overview) {
+    content = (
+      <p className="mt-3 font-serif text-[15px] leading-[1.7] text-foreground">
+        {overview.summary}
+      </p>
+    );
+  } else if (writing) {
+    content = (
+      <p role="status" className="mt-3 flex min-h-8 items-center text-[13px] text-muted-foreground">
+        Writing the summary…
+      </p>
+    );
+  } else if (hasLiveVersion) {
+    content = (
+      <div className="mt-3 flex min-h-8 flex-wrap items-center justify-between gap-3">
+        <p className="text-[13px] text-muted-foreground">The summary could not be written.</p>
+        <Button type="button" variant="outline" size="sm" disabled={retrying} onClick={onRetry}>
+          <RefreshCw className={`size-3.5 ${retrying ? "animate-spin" : ""}`} />
+          Try again
+        </Button>
+      </div>
+    );
+  } else {
+    content = (
+      <p className="mt-3 flex min-h-8 items-center text-[13px] text-muted-foreground">
+        No summary available yet.
+      </p>
+    );
+  }
+
   return (
     <section className="rounded-[14px] border border-border bg-card p-4">
       <SectionHeading id={id} title="In short" note="Written by DocLens from this document" />
-      {!overview ? (
-        <p className="mt-3 text-[13px] text-muted-foreground">No summary available yet.</p>
-      ) : (
-        <p className="mt-3 font-serif text-[15px] leading-[1.7] text-foreground">{overview.summary}</p>
-      )}
+      {content}
     </section>
   );
 }

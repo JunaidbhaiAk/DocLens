@@ -52,10 +52,29 @@ import type {
   DocumentDetailDto,
   DocumentListDto,
   JobDto,
+  VersionChangeMetaDto,
 } from "@/lib/types";
 import { validateClientUploadFile } from "@/lib/uploadLimits";
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
+
+function isJobActive(job?: JobDto | null): boolean {
+  return Boolean(job && (job.status === "QUEUED" || job.status === "RUNNING"));
+}
+
+function versionBannerMessage(versionNumber: number, changeMeta: VersionChangeMetaDto): string {
+  if (changeMeta.status === "PENDING") {
+    return `Version ${versionNumber} is live. Comparing it with the previous version…`;
+  }
+  if (changeMeta.status === "READY") {
+    if (changeMeta.totalChanges === 0) {
+      return `Version ${versionNumber} is live. No wording changes.`;
+    }
+    const noun = changeMeta.totalChanges === 1 ? "change" : "changes";
+    return `Version ${versionNumber} is live. ${changeMeta.totalChanges} ${noun} found.`;
+  }
+  return `Version ${versionNumber} is live. Change summary unavailable.`;
+}
 
 export default function DocumentDetailPage() {
   const params = useParams<{ id: string }>();
@@ -67,6 +86,7 @@ export default function DocumentDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [generatingOverview, setGeneratingOverview] = useState(false);
   const [generatingWatchOuts, setGeneratingWatchOuts] = useState(false);
   const [dismissedBannerId, setDismissedBannerId] = useState<string | null>(null);
   const [pdfModal, setPdfModal] = useState<{
@@ -108,6 +128,7 @@ export default function DocumentDetailPage() {
       match.pendingVersion?.id ?? "",
       match.pendingVersion?.status ?? "",
       match.pendingVersion?.stage ?? "",
+      match.preparing ? "1" : "0",
     ].join("|");
   }, [allDocuments, params.id]);
 
@@ -115,18 +136,18 @@ export default function DocumentDetailPage() {
     void loadDetail();
   }, [loadDetail, docEntrySignature]);
 
-  const watchOutsJobActive = Boolean(
-    doc?.watchOutsJob &&
-      (doc.watchOutsJob.status === "QUEUED" || doc.watchOutsJob.status === "RUNNING"),
-  );
+  const overviewJobActive = isJobActive(doc?.overviewJob);
+  const watchOutsJobActive = isJobActive(doc?.watchOutsJob);
+  const changeSummaryJobActive = isJobActive(doc?.changeSummaryJob);
+  const anyJobActive = overviewJobActive || watchOutsJobActive || changeSummaryJobActive;
 
   useEffect(() => {
-    if (!watchOutsJobActive) return;
+    if (!anyJobActive) return;
     const timer = window.setInterval(() => {
       void loadDetail();
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [watchOutsJobActive, loadDetail]);
+  }, [anyJobActive, loadDetail]);
 
   const hasPending = Boolean(
     doc?.versions.some((v) => v.status === "QUEUED" || v.status === "PROCESSING"),
@@ -283,6 +304,11 @@ export default function DocumentDetailPage() {
 
   const currentVersion =
     doc.versions.find((v) => v.id === doc.currentVersionId) ?? doc.versions[0] ?? null;
+  const hasLiveVersion = Boolean(
+    currentVersion &&
+      currentVersion.id === doc.currentVersionId &&
+      currentVersion.status === "READY",
+  );
   const latestVersion = doc.versions[0] ?? null;
   const failedWhileLive =
     latestVersion?.status === "FAILED" &&
@@ -319,6 +345,20 @@ export default function DocumentDetailPage() {
 
   const watchOutsData = currentVersion?.watchOuts ?? null;
   const watchOutCount = watchOutsData?.status === "READY" ? watchOutsData.items.length : 0;
+
+  async function handleGenerateOverview() {
+    if (!doc || generatingOverview || overviewJobActive) return;
+    setGeneratingOverview(true);
+    try {
+      const job = await apiPost<JobDto>(`/documents/${doc.id}/overview`);
+      setDoc((prev) => (prev ? { ...prev, overviewJob: job } : prev));
+      await Promise.all([loadDetail(), refreshTree()]);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not retry the summary.");
+    } finally {
+      setGeneratingOverview(false);
+    }
+  }
 
   async function handleGenerateWatchOuts() {
     if (!doc || generatingWatchOuts || watchOutsJobActive) return;
@@ -427,13 +467,8 @@ export default function DocumentDetailPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border border-l-[3px] border-l-brand bg-highlight/50 px-4 py-2.5 text-[13px]">
           <div className="flex items-center gap-2 text-foreground">
             <Sparkles className="size-4 shrink-0 text-brand-strong" aria-hidden="true" />
-            <span>
-              Version {currentVersion.versionNumber} is live.{" "}
-              {changeMeta.status === "READY"
-                ? changeMeta.totalChanges === 0
-                  ? "No wording changes."
-                  : `${changeMeta.totalChanges} ${changeMeta.totalChanges === 1 ? "change" : "changes"} found.`
-                : "Change summary unavailable."}
+            <span role={changeMeta.status === "PENDING" ? "status" : undefined}>
+              {versionBannerMessage(currentVersion.versionNumber, changeMeta)}
             </span>
             <Link
               href={`/documents/${doc.id}/versions/${currentVersion.id}/changes`}
@@ -488,6 +523,10 @@ export default function DocumentDetailPage() {
         <TabsContent value="overview">
           <DocumentOverview
             overview={overview}
+            writing={overviewJobActive || (hasPending && !hasLiveVersion)}
+            retrying={generatingOverview || overviewJobActive}
+            hasLiveVersion={hasLiveVersion}
+            onRetry={() => void handleGenerateOverview()}
             asking={asking}
             onAskQuestion={(q) => void handleAskQuestion(q)}
             onAskOwn={() => void handleAskQuestion()}

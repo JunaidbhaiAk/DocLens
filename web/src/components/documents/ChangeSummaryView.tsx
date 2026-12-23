@@ -2,7 +2,7 @@
 
 import { AlertTriangle, ArrowRight, Check, RefreshCw } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatDisplayName, formatRelativeDate } from "@/lib/format";
@@ -130,6 +130,67 @@ export function ChangeSummaryView({ data, retrying, onRetry }: ChangeSummaryView
   }, [visibleChanges]);
 
   const totalAffected = answersAffected.changed.length + answersAffected.unchanged.length;
+  let summaryContent: ReactNode;
+  if (summary.status === "PENDING") {
+    summaryContent = (
+      <div
+        role="status"
+        className="rounded-[14px] border border-border bg-card p-6 text-center text-[13px] leading-5 text-muted-foreground"
+      >
+        Comparing the two versions…
+      </div>
+    );
+  } else if (summary.status === "UNAVAILABLE") {
+    summaryContent = (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-warn/40 bg-warn-soft/60 p-4 text-[13px]">
+        <span className="flex items-center gap-2 font-medium text-warn">
+          <AlertTriangle className="size-4 shrink-0" />
+          <span>Change summary unavailable for this version.</span>
+        </span>
+        <Button type="button" variant="outline" size="sm" disabled={retrying} onClick={onRetry}>
+          <RefreshCw className={`size-3.5 ${retrying ? "animate-spin" : ""}`} />
+          Try again
+        </Button>
+      </div>
+    );
+  } else if (summary.totalChanges === 0) {
+    summaryContent = (
+      <div className="rounded-[14px] border border-border bg-card p-6 text-center text-sm text-muted-foreground">
+        No changes to the wording found.
+      </div>
+    );
+  } else {
+    summaryContent = (
+      <div className="space-y-6">
+        {summary.mostlyChanged ? (
+          <div className="rounded-[10px] border border-warn/40 bg-warn-soft/60 px-4 py-3 text-[13px] text-foreground">
+            Most of this document changed. Showing the biggest changes. Review the full document
+            for the rest.
+          </div>
+        ) : null}
+        {grouped.map((group) => (
+          <section key={group.kind} className="space-y-3">
+            <h2 className="text-[12.5px] font-semibold text-muted-foreground">{group.heading}</h2>
+            <div className="space-y-3">
+              {group.items.map((item) => (
+                <ChangeCard
+                  key={item.id}
+                  item={item}
+                  fromVersion={summary.fromVersionNumber}
+                  toVersion={summary.toVersionNumber}
+                />
+              ))}
+            </div>
+          </section>
+        ))}
+        {!showAll && summary.changes.length > 10 ? (
+          <Button type="button" variant="outline" size="sm" onClick={() => setShowAll(true)}>
+            Show all {summary.changes.length} changes
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-4xl space-y-8">
@@ -145,55 +206,7 @@ export function ChangeSummaryView({ data, retrying, onRetry }: ChangeSummaryView
         </p>
       </div>
 
-      {summary.status === "UNAVAILABLE" ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-warn/40 bg-warn-soft/60 p-4 text-[13px]">
-          <span className="flex items-center gap-2 font-medium text-warn">
-            <AlertTriangle className="size-4 shrink-0" />
-            <span>Change summary unavailable for this version.</span>
-          </span>
-          <Button type="button" variant="outline" size="sm" disabled={retrying} onClick={onRetry}>
-            <RefreshCw className={`size-3.5 ${retrying ? "animate-spin" : ""}`} />
-            Try again
-          </Button>
-        </div>
-      ) : summary.totalChanges === 0 ? (
-        <div className="rounded-[14px] border border-border bg-card p-6 text-center text-sm text-muted-foreground">
-          No changes to the wording found.
-        </div>
-      ) : (
-        <div className="space-y-6">
-          {summary.mostlyChanged ? (
-            <div className="rounded-[10px] border border-warn/40 bg-warn-soft/60 px-4 py-3 text-[13px] text-foreground">
-              Most of this document changed. Showing the biggest changes. Review the full document
-              for the rest.
-            </div>
-          ) : null}
-
-          {grouped.map((group) => (
-            <section key={group.kind} className="space-y-3">
-              <h2 className="text-[12.5px] font-semibold text-muted-foreground">{group.heading}</h2>
-              <div className="space-y-3">
-                {group.items.map((item) => (
-                  <ChangeCard
-                    key={item.id}
-                    item={item}
-                    fromVersion={summary.fromVersionNumber}
-                    toVersion={summary.toVersionNumber}
-                  />
-                ))}
-              </div>
-            </section>
-          ))}
-
-          {!showAll && summary.changes.length > 10 ? (
-            <div>
-              <Button type="button" variant="outline" size="sm" onClick={() => setShowAll(true)}>
-                Show all {summary.changes.length} changes
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      )}
+      {summaryContent}
 
       <section className="space-y-4 border-t border-border pt-6">
         <h2 className="text-[15px] font-semibold text-foreground">Answers affected</h2>

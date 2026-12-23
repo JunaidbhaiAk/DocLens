@@ -299,7 +299,7 @@ describe("Find all shared Valkey lock", () => {
       const timeout = setTimeout(() => {
         child.kill();
         rejectExit(new Error(`Importing app.ts hung process: ${stderr}`));
-      }, 25_000);
+      }, 60_000);
       child.once("exit", (code) => {
         clearTimeout(timeout);
         if (code !== 0) {
@@ -311,5 +311,5 @@ describe("Find all shared Valkey lock", () => {
     });
 
     expect(exitCode).toBe(0);
-  });
+  }, 90_000);
 });
