@@ -13,7 +13,7 @@ import {
   isTerminalQuotaError,
   MAX_BACKGROUND_ATTEMPTS,
 } from "../lib/retryPolicy.js";
-import { resolveStoragePath } from "../lib/storage.js";
+import { MissingFileError, readStoredFile } from "../lib/storage.js";
 import { chunkDocument, type ChunkOutput } from "./chunker.js";
 import { buildAndSaveVersionChangeSummary, prepareVersionDiff } from "./changeSummary.js";
 import { generateDocumentOverview } from "./overview.js";
@@ -60,18 +60,34 @@ async function ensureVersionAlive(versionId: string) {
   return version;
 }
 
+/** A storage outage passes through as a retryable 503; a file that is gone fails at once. */
+async function readVersionFile(storageKey: string): Promise<Buffer> {
+  try {
+    return await readStoredFile(storageKey);
+  } catch (err) {
+    if (err instanceof MissingFileError) {
+      throw new IngestionError(
+        "PARSE_FAILED",
+        "The uploaded file could not be found. Please upload it again.",
+        { cause: err },
+      );
+    }
+    throw err;
+  }
+}
+
 async function parseByMimeType(
-  filePath: string,
+  file: Buffer,
   mimeType: string,
   finalAttempt: boolean,
 ): Promise<ParsedDocument> {
   if (mimeType === "application/pdf") {
-    return parsePdf(filePath, { finalAttempt });
+    return parsePdf(file, { finalAttempt });
   }
   if (mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
-    return parseDocx(filePath);
+    return parseDocx(file);
   }
-  return parseText(filePath);
+  return parseText(file);
 }
 
 function isForeignKeyViolation(err: unknown): boolean {
@@ -164,7 +180,7 @@ export async function runIngestionPipeline(versionId: string): Promise<void> {
 
     const parseStart = Date.now();
     const rawParsed = await parseByMimeType(
-      resolveStoragePath(version.storageKey),
+      await readVersionFile(version.storageKey),
       version.mimeType,
       attempts >= MAX_BACKGROUND_ATTEMPTS,
     );

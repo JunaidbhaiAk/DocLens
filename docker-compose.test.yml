@@ -1,0 +1,33 @@
+# Throwaway storage and Valkey for the API tests and for running the API outside Docker.
+# Separate from the app's own containers, so a test can never touch real files. Nothing is kept.
+#   docker compose -f docker-compose.test.yml up -d --wait
+name: doclens-test
+
+services:
+  storage:
+    image: rustfs/rustfs:1.1.0
+    environment:
+      RUSTFS_ACCESS_KEY: doclens-test
+      RUSTFS_SECRET_KEY: doclens-test-secret
+      RUSTFS_VOLUMES: /data
+      RUSTFS_CONSOLE_ENABLE: "false"
+    tmpfs:
+      - /data:mode=1777
+    ports:
+      - "127.0.0.1:19000:9000"
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:9000/health/ready"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  valkey:
+    image: valkey/valkey:9-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:16379:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20

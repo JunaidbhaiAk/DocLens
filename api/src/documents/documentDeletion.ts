@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
-import { removeFileIfExists } from "../lib/storage.js";
+import { removeFileIfExists, removeFiles } from "../lib/storage.js";
 
 const REDACTED_MESSAGE = "_This answer was removed because a source document was deleted._";
 
@@ -132,9 +132,7 @@ export async function deleteOwnedDocuments(
     await deleteDocumentsInTx(tx, docIds);
   });
 
-  for (const key of storageKeys) {
-    await removeFileIfExists(key);
-  }
+  await removeFiles(storageKeys);
 }
 
 export async function deleteOwnedDocument(

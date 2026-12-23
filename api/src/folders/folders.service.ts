@@ -3,7 +3,7 @@ import { deleteDocumentsInTx } from "../documents/documentDeletion.js";
 import { type DocumentListDto, documentSelect, toDocumentListDtos } from "../documents/documentDtos.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
-import { removeFileIfExists } from "../lib/storage.js";
+import { removeFiles } from "../lib/storage.js";
 import {
   buildFolderBreadcrumbs,
   type FlatFolderRecord,
@@ -333,9 +333,7 @@ export async function deleteFolder(userId: string, folderId: string) {
     await tx.folder.delete({ where: { id: folderId } });
   });
 
-  for (const key of storageKeys) {
-    await removeFileIfExists(key);
-  }
+  await removeFiles(storageKeys);
 
   return {
     deletedDocuments: docs.length,

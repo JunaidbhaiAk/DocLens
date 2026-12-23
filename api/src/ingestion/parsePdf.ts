@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { env } from "../env.js";
 import { imageCoverage } from "./imageCoverage.js";
@@ -133,10 +132,9 @@ function extractPageText(
 }
 
 export async function parsePdf(
-  filePath: string,
+  buffer: Buffer,
   options: ParsePdfOptions = {},
 ): Promise<ParsedDocument> {
-  const buffer = await readFile(filePath);
   const loadingTask = getDocument({
     data: new Uint8Array(buffer),
     useSystemFonts: true,

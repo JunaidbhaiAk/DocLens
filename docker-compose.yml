@@ -26,6 +26,56 @@ services:
     command: ["npx", "prisma", "migrate", "deploy"]
     restart: "no"
 
+  # Uploaded files. No published port: only the API reaches it.
+  storage:
+    image: rustfs/rustfs:1.1.0
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-doclens-local}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-doclens-local-secret}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_CONSOLE_ENABLE: "false"
+    volumes:
+      - files:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:9000/health/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Rate limits, locks and provider health. Kept in memory only, so visitor addresses never reach a disk.
+  valkey:
+    image: valkey/valkey:9-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Copies files from the old upload volume into the bucket and checks each one. Does nothing once all are moved.
+  migrate-files:
+    build:
+      context: ./api
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      storage:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://doclens:doclens@db:5432/doclens?connection_limit=2
+      UPLOAD_DIR: /app/uploads
+      S3_ENDPOINT: http://storage:9000
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-doclens}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-doclens-local}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-doclens-local-secret}
+      S3_FORCE_PATH_STYLE: "true"
+    volumes:
+      - uploads:/app/uploads:ro
+    command: ["node", "dist/scripts/migrateFiles.js"]
+    restart: "no"
+
   api:
     build:
       context: ./api
@@ -34,6 +84,10 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      migrate-files:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
     environment:
       NODE_ENV: production
       API_PORT: 4000
@@ -41,7 +95,13 @@ services:
       DATABASE_URL: postgresql://doclens:doclens@db:5432/doclens?connection_limit=10
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
-      UPLOAD_DIR: /app/uploads
+      S3_ENDPOINT: http://storage:9000
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-doclens}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-doclens-local}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-doclens-local-secret}
+      S3_FORCE_PATH_STYLE: "true"
+      REDIS_URL: redis://valkey:6379
       MAX_FILE_MB: ${MAX_FILE_MB:-10}
       MAX_DOCS_PER_USER: ${MAX_DOCS_PER_USER:-20}
       MAX_PAGES: ${MAX_PAGES:-50}
@@ -76,10 +136,9 @@ services:
       EMBEDDING_ALT_MODEL: ${EMBEDDING_ALT_MODEL:-nvidia/nemotron-3.5-embed-1b}
       EMBEDDING_ALT_DIM: ${EMBEDDING_ALT_DIM:-2048}
       EMBEDDING_PRIMARY: ${EMBEDDING_PRIMARY:-gemini}
-    volumes:
-      - uploads:/app/uploads
+    # This computer only: the web proxy is the way in, and rate limits rely on the address it passes on.
     ports:
-      - "4000:4000"
+      - "127.0.0.1:4000:4000"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s
@@ -102,4 +161,5 @@ services:
 
 volumes:
   pgdata:
+  files:
   uploads:

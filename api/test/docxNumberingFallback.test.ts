@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -35,7 +35,7 @@ describe("DOCX numbering pass failure", () => {
     const path = join(dir, "plain.docx");
     await writeFile(path, buildDocx([{ text: "The tenant must give two months notice." }]));
 
-    const parsed = await parseDocx(path);
+    const parsed = await parseDocx(await readFile(path));
     expect(parsed.pages[0]?.markdown).toContain("two months notice");
   });
 });

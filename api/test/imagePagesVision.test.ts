@@ -79,14 +79,14 @@ describe("TECH-05: pages with large images go to vision", () => {
     // With no vision provider the page keeps its text layer, which shows what the layer holds.
     mutableEnv.GEMINI_API_KEY = "";
     mutableEnv.OPENAI_API_KEY = "";
-    const parsed = await parsePdf(MIXED_FIXTURE);
+    const parsed = await parsePdf(await readFile(MIXED_FIXTURE));
     expect(parsed.pages[0]?.markdown).toBe("Sample Scanned Copy:\nAcademic Year : 2012-2013");
   });
 
   it("classifies the mixed page as needing vision; the transcription replaces its Markdown", async () => {
     mockGenerateContent.mockResolvedValue({ text: "## Certificate\nIssued to Test Person" });
 
-    const parsed = await parsePdf(MIXED_FIXTURE);
+    const parsed = await parsePdf(await readFile(MIXED_FIXTURE));
     expect(mockGenerateContent).toHaveBeenCalledTimes(1);
     expect(parsed.parseStats.visionPages).toEqual([1]);
     expect(parsed.parseStats.imagePages).toEqual([1]);
@@ -96,7 +96,7 @@ describe("TECH-05: pages with large images go to vision", () => {
 
   it("both providers failing keeps the text layer and still records the image reason", async () => {
     mockGenerateContent.mockRejectedValue(Object.assign(new Error("denied"), { status: 403 }));
-    const parsed = await parsePdf(MIXED_FIXTURE);
+    const parsed = await parsePdf(await readFile(MIXED_FIXTURE));
     expect(parsed.parseStats.fallbackPages).toEqual([1]);
     expect(parsed.parseStats.visionPages).toEqual([]);
     expect(parsed.parseStats.imagePages).toEqual([1]);
@@ -105,7 +105,7 @@ describe("TECH-05: pages with large images go to vision", () => {
 
   it("regression: a text PDF with a small logo makes no vision call", async () => {
     const path = await writePdf("tech05-logo.pdf", await textPdfWithImage(48));
-    const parsed = await parsePdf(path);
+    const parsed = await parsePdf(await readFile(path));
     expect(mockGenerateContent).not.toHaveBeenCalled();
     expect(parsed.parseStats).toMatchObject({ visionPages: [], imagePages: [], fallbackPages: [] });
     expect(parsed.pages[0]?.markdown).toContain("This agreement is made");
@@ -113,7 +113,7 @@ describe("TECH-05: pages with large images go to vision", () => {
 
   it("regression: a text PDF with no images makes no vision call", async () => {
     const path = await writePdf("tech05-plain.pdf", await textPdfWithImage(0));
-    const parsed = await parsePdf(path);
+    const parsed = await parsePdf(await readFile(path));
     expect(mockGenerateContent).not.toHaveBeenCalled();
     expect(parsed.parseStats.imagePages).toEqual([]);
   });
@@ -123,14 +123,14 @@ describe("TECH-05: pages with large images go to vision", () => {
     mockGenerateContent.mockResolvedValue({ text: "vision" });
     // 200x200 pt on a 595x842 page covers about 0.08.
     mutableEnv.VISION_IMAGE_COVERAGE = 0.5;
-    expect((await parsePdf(path)).parseStats.imagePages).toEqual([]);
+    expect((await parsePdf(await readFile(path))).parseStats.imagePages).toEqual([]);
     mutableEnv.VISION_IMAGE_COVERAGE = 0.05;
-    expect((await parsePdf(path)).parseStats.imagePages).toEqual([1]);
+    expect((await parsePdf(await readFile(path))).parseStats.imagePages).toEqual([1]);
   });
 
   it("scanned (no text layer) pages are not double-counted as image pages", async () => {
     mockGenerateContent.mockResolvedValue({ text: "scan" });
-    const parsed = await parsePdf(SCANNED_FIXTURE);
+    const parsed = await parsePdf(await readFile(SCANNED_FIXTURE));
     expect(parsed.parseStats.visionPages).toEqual([1, 2]);
     expect(parsed.parseStats.imagePages).toEqual([]);
   });
@@ -138,7 +138,7 @@ describe("TECH-05: pages with large images go to vision", () => {
   it("regression: eval text PDFs get no image-driven vision pages", async () => {
     mockGenerateContent.mockResolvedValue({ text: "vision" });
     for (const path of EVAL_PDFS) {
-      const parsed = await parsePdf(path);
+      const parsed = await parsePdf(await readFile(path));
       expect(parsed.parseStats.imagePages, path).toEqual([]);
     }
   });

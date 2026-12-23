@@ -1,5 +1,3 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -45,7 +43,7 @@ import { formatSourcesBlock } from "../src/chat/prompts.js";
 import { env } from "../src/env.js";
 import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { isStored, resetDb, signupUser } from "./helpers.js";
 
 function parseSseEvents(raw: string): Array<{ event: string; data: unknown }> {
   return raw
@@ -126,7 +124,7 @@ describe("Edge Cases (§10)", () => {
     expect(await prisma.document.count({ where: { id: docId } })).toBe(0);
     expect(await prisma.documentVersion.count({ where: { id: v1Id } })).toBe(0);
     expect(await prisma.chunk.count({ where: { versionId: v1Id } })).toBe(0);
-    expect(existsSync(join(env.UPLOAD_DIR, user.id, v1Id))).toBe(false);
+    expect(await isStored(user.id, v1Id)).toBe(false);
   });
 
   it("handles deleted scoped documents and partial processing notice", async () => {

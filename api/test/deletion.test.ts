@@ -1,5 +1,3 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -35,7 +33,7 @@ import { app } from "../src/app.js";
 import { env } from "../src/env.js";
 import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { isStored, resetDb, signupUser } from "./helpers.js";
 
 describe("Deletion & Redaction", () => {
   beforeEach(async () => {
@@ -48,7 +46,7 @@ describe("Deletion & Redaction", () => {
     await prisma.$disconnect();
   });
 
-  it("hard deletes document, versions, chunks, disk files, redacts citing answers, and scrubs citations", async () => {
+  it("hard deletes document, versions, chunks, stored files, redacts citing answers, and scrubs citations", async () => {
     const user = await signupUser("del-doc@example.com");
 
     const up = await request(app)
@@ -58,9 +56,8 @@ describe("Deletion & Redaction", () => {
       .attach("file", Buffer.from("Annual equipment stipend is $500 per year.", "utf8"), "stipend.txt");
     const docId = up.body.id as string;
     const v1Id = up.body.latestVersion.id as string;
-    const diskPath = join(env.UPLOAD_DIR, user.id, v1Id);
     await runIngestionPipeline(v1Id);
-    expect(existsSync(diskPath)).toBe(true);
+    expect(await isStored(user.id, v1Id)).toBe(true);
 
     const conv = await request(app)
       .post("/api/conversations")
@@ -84,7 +81,7 @@ describe("Deletion & Redaction", () => {
     expect(await prisma.document.count({ where: { id: docId } })).toBe(0);
     expect(await prisma.documentVersion.count({ where: { documentId: docId } })).toBe(0);
     expect(await prisma.chunk.count({ where: { documentId: docId } })).toBe(0);
-    expect(existsSync(diskPath)).toBe(false);
+    expect(await isStored(user.id, v1Id)).toBe(false);
 
     const msgsRes = await request(app)
       .get(`/api/conversations/${convId}/messages`)
@@ -119,7 +116,7 @@ describe("Deletion & Redaction", () => {
     });
   });
 
-  it("blocks deleting current READY version, deletes SUPERSEDED version, and cleans user folder on account deletion", async () => {
+  it("blocks deleting current READY version, deletes SUPERSEDED version, and removes user files on account deletion", async () => {
     const user = await signupUser("del-ver@example.com", "password-12345");
 
     const v1Up = await request(app)
@@ -165,21 +162,22 @@ describe("Deletion & Redaction", () => {
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", user.cookies);
     expect(delV1.status).toBe(204);
-    expect(existsSync(join(env.UPLOAD_DIR, user.id, v1Id))).toBe(false);
-    expect(existsSync(join(env.UPLOAD_DIR, user.id, v2Id))).toBe(true);
+    expect(await isStored(user.id, v1Id)).toBe(false);
+    expect(await isStored(user.id, v2Id)).toBe(true);
 
     const msgsAfterV1Del = await request(app)
       .get(`/api/conversations/${convId}/messages`)
       .set("Cookie", user.cookies);
     expect(msgsAfterV1Del.body.messages[1]?.status).toBe("REDACTED");
 
-    // Account deletion removes user folder on disk
+    // Account deletion removes every object of the user
+    expect(await isStored(user.id)).toBe(true);
     const accDel = await request(app)
       .delete("/api/auth/account")
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", user.cookies)
       .send({ password: "password-12345" });
     expect(accDel.status).toBe(204);
-    expect(existsSync(join(env.UPLOAD_DIR, user.id))).toBe(false);
+    expect(await isStored(user.id)).toBe(false);
   });
 });

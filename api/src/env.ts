@@ -10,7 +10,18 @@ const envSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((v) => v === "true"),
+  // Only the one-time file move reads this folder; files live in the S3 bucket (TECH-08).
   UPLOAD_DIR: z.string().min(1).default("./uploads"),
+  S3_ENDPOINT: z.string().url().default("http://localhost:19000"),
+  S3_REGION: z.string().min(1).default("us-east-1"),
+  S3_BUCKET: z.string().min(3).default("doclens"),
+  S3_ACCESS_KEY_ID: z.string().min(1),
+  S3_SECRET_ACCESS_KEY: z.string().min(1),
+  S3_FORCE_PATH_STYLE: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
+  REDIS_URL: z.string().url().default("redis://localhost:16379"),
   MAX_FILE_MB: z.coerce.number().int().positive().default(10),
   MAX_DOCS_PER_USER: z.coerce.number().int().positive().default(20),
   MAX_PAGES: z.coerce.number().int().positive().default(50),

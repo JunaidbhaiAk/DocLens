@@ -40,6 +40,15 @@ process.env.UPLOAD_DIR = join(tmpdir(), "doclens-test-uploads");
 if (process.env.TEST_DATABASE_URL) {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 }
+// Always the throwaway services of docker-compose.test.yml, never what .env points at: tests empty the bucket.
+// Bucket and Valkey database follow the test database's name, so parallel shards stay apart.
+const testDbName = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/doclens_test").pathname.slice(1);
+process.env.S3_ENDPOINT = process.env.TEST_S3_ENDPOINT ?? "http://localhost:19000";
+process.env.S3_BUCKET = testDbName.replaceAll("_", "-");
+process.env.S3_ACCESS_KEY_ID = "doclens-test";
+process.env.S3_SECRET_ACCESS_KEY = "doclens-test-secret";
+process.env.S3_FORCE_PATH_STYLE = "true";
+process.env.REDIS_URL = `${process.env.TEST_REDIS_URL ?? "redis://localhost:16379"}/${/\d+$/.exec(testDbName)?.[0] ?? "0"}`;
 
 // The provider breaker is module state; a test that trips it must not poison the next one.
 beforeEach(async () => {

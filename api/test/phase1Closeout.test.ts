@@ -1,7 +1,7 @@
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const { mockGenerateOverview, mockExtractWatchOuts, mockSummarizeChanges, mockTranscribePage } =
@@ -136,7 +136,7 @@ describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & W
       return { text: "Page Two Fast Output", provider: "gemini" as const };
     });
 
-    const parsed = await parsePdf(tmpPath);
+    const parsed = await parsePdf(await readFile(tmpPath));
     expect(parsed.pages).toHaveLength(2);
     expect(parsed.pages[0]?.page).toBe(1);
     expect(parsed.pages[0]?.markdown).toBe("Page One Slow Output");

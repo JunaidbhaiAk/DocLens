@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -69,7 +69,7 @@ describe("TECH-06 F1: images in Word files", () => {
       ]),
     );
 
-    const parsed = await parseDocx(path);
+    const parsed = await parseDocx(await readFile(path));
 
     expect(mockTranscribePage).toHaveBeenCalledTimes(1);
     const call = mockTranscribePage.mock.calls[0]?.[0] as { pdfBase64: string };
@@ -94,7 +94,7 @@ describe("TECH-06 F1: images in Word files", () => {
       ]),
     );
 
-    const parsed = await parseDocx(path);
+    const parsed = await parseDocx(await readFile(path));
 
     expect(mockTranscribePage).not.toHaveBeenCalled();
     expect(parsed.pages[0]?.markdown).toBe("Acme Corp terms of service.");
@@ -114,7 +114,7 @@ describe("TECH-06 F1: images in Word files", () => {
       ),
     );
 
-    const parsed = await parseDocx(path);
+    const parsed = await parseDocx(await readFile(path));
 
     expect(mockTranscribePage).not.toHaveBeenCalled();
     expect(parsed.pages[0]?.markdown).toBe("Body text stays.");
@@ -128,7 +128,7 @@ describe("TECH-06 F1: images in Word files", () => {
       buildDocx([{ text: "Before." }, { image: 0 }, { text: "After." }], [{ ext: "png", bytes: makeLargePng() }]),
     );
 
-    const parsed = await parseDocx(path);
+    const parsed = await parseDocx(await readFile(path));
 
     expect(parsed.pages[0]?.markdown).toBe("Before.\n\nAfter.");
     expect(parsed.parseStats).toMatchObject({ visionPages: [], fallbackPages: [1] });
@@ -146,7 +146,7 @@ describe("TECH-06 F1: images in Word files", () => {
       ]),
     );
 
-    const parsed = await parseDocx(path);
+    const parsed = await parseDocx(await readFile(path));
 
     expect(mockTranscribePage).toHaveBeenCalledTimes(1);
     expect(parsed.pages[0]?.markdown).toBe("FIRST IMAGE TEXT\n\nMiddle.");

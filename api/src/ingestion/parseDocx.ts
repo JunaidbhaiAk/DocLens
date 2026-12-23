@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import JSZip from "jszip";
 import mammoth from "mammoth";
 import TurndownService from "turndown";
@@ -14,11 +13,10 @@ import { applyDocxNumbering } from "./docxNumberDocument.js";
 import { normalizeDocxHtmlTables } from "./docxTables.js";
 import { IngestionError, type ParsedDocument } from "./types.js";
 
-export async function parseDocx(filePath: string): Promise<ParsedDocument> {
+export async function parseDocx(buffer: Buffer): Promise<ParsedDocument> {
   let markdown: string;
   const images: DocxImage[] = [];
   try {
-    const buffer = await readFile(filePath);
     // Headers, footers and Word's list numbers live outside what mammoth reads. If JSZip cannot
     // open the file or a pass fails, keep mammoth's own output rather than failing the upload.
     let headerFooter: HeaderFooterLines = { header: [], footer: [] };

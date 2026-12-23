@@ -1,12 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { rm } from "node:fs/promises";
-import { join } from "node:path";
 import { Prisma } from "@prisma/client";
 import argon2 from "argon2";
-import { env } from "../env.js";
 import { AppError } from "../lib/errors.js";
-import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
+import { removeUserFiles } from "../lib/storage.js";
 import { hashSessionToken } from "../middleware/requireAuth.js";
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -134,11 +131,5 @@ export async function deleteAccount(userId: string, password: string): Promise<v
     where: { id: userId },
   });
 
-  const userUploadDir = join(env.UPLOAD_DIR, userId);
-  try {
-    await rm(userUploadDir, { recursive: true, force: true });
-  } catch (err) {
-    const errName = err instanceof Error ? err.name : "UnknownError";
-    logger.warn({ userId, errName }, "Failed to remove user upload directory");
-  }
+  await removeUserFiles(userId);
 }
