@@ -1,5 +1,6 @@
-import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { readFile, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,7 +51,8 @@ import { recoverInterruptedVersions, sweepOrphanFiles } from "../src/ingestion/c
 import { parseDocx } from "../src/ingestion/parseDocx.js";
 import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { saveUploadedFile } from "../src/lib/storage.js";
+import { isStored, resetDb, signupUser } from "./helpers.js";
 
 describe("Ingestion Pipeline & Recovery", () => {
   beforeEach(async () => {
@@ -183,13 +185,15 @@ describe("Ingestion Pipeline & Recovery", () => {
       data: { status: "PROCESSING", attempts: 3, stage: "parsing" },
     });
 
-    const orphanDir = join(env.UPLOAD_DIR, user.id);
-    const orphanPath = join(orphanDir, "orphan-version-id");
-    await mkdir(orphanDir, { recursive: true });
-    await writeFile(orphanPath, "orphan bytes");
+    const orphanId = randomUUID();
+    const orphanSource = join(tmpdir(), `doclens-test-${orphanId}`);
+    await writeFile(orphanSource, "orphan bytes");
+    await saveUploadedFile(orphanSource, user.id, orphanId);
+    await unlink(orphanSource);
 
     await recoverInterruptedVersions();
-    await sweepOrphanFiles();
+    // Two hours on, so both objects are past the age the sweep leaves alone.
+    await sweepOrphanFiles(Date.now() + 2 * 60 * 60 * 1000);
 
     const v1After = await prisma.documentVersion.findUnique({ where: { id: v1Id } });
     const v2After = await prisma.documentVersion.findUnique({ where: { id: v2Id } });
@@ -197,13 +201,13 @@ describe("Ingestion Pipeline & Recovery", () => {
     expect(v1After?.stage).toBeNull();
     expect(v2After?.status).toBe("FAILED");
     expect(v2After?.errorCode).toBe("INTERRUPTED");
-    expect(existsSync(orphanPath)).toBe(false);
-    expect(existsSync(join(env.UPLOAD_DIR, user.id, v1Id))).toBe(true);
+    expect(await isStored(user.id, orphanId)).toBe(false);
+    expect(await isStored(user.id, v1Id)).toBe(true);
   });
 
   it("converts DOCX tables without thead/th into GFM pipe tables", async () => {
     const docxPath = resolve(process.cwd(), "..", "eval", "docs", "vendor-sla.docx");
-    const parsed = await parseDocx(docxPath);
+    const parsed = await parseDocx(await readFile(docxPath));
     const md = parsed.pages[0]?.markdown ?? "";
 
     expect(md).toContain("| Monthly Uptime | Service Credit |");

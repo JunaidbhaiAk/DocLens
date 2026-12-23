@@ -166,7 +166,7 @@ describe("TECH-03 Phase B: NIM vision fallback", () => {
       let call = 0;
       mockFetch.mockImplementation(async () => nimReply(`## Vision page ${++call}`));
 
-      const parsed = await parsePdf(SCANNED_FIXTURE);
+      const parsed = await parsePdf(await readFile(SCANNED_FIXTURE));
       expect(parsed.pageCount).toBe(2);
       expect(parsed.parseStats.visionPages).toEqual([1, 2]);
       expect(parsed.parseStats.fallbackPages).toEqual([]);
@@ -196,7 +196,7 @@ describe("TECH-03 Phase B: NIM vision fallback", () => {
       await writeFile(path, Buffer.from(await pdf.save()));
 
       // TECH-06 F6: before the last attempt this would ask for a retry instead.
-      const parsed = await parsePdf(path, { finalAttempt: true });
+      const parsed = await parsePdf(await readFile(path), { finalAttempt: true });
       expect(parsed.pages[1]?.markdown).toBe("p2");
       expect(parsed.parseStats.fallbackPages).toEqual([2]);
       expect(parsed.parseStats.unreadPages).toEqual([2]);

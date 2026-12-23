@@ -1,5 +1,3 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../src/app.js";
@@ -7,7 +5,8 @@ import { env } from "../src/env.js";
 import { prisma } from "../src/lib/prisma.js";
 import { withIngestionLlmSlot } from "../src/lib/geminiClient.js";
 import { isRetryableProviderError } from "../src/lib/llm.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { readStoredFile } from "../src/lib/storage.js";
+import { isStored, resetDb, signupUser } from "./helpers.js";
 
 function buildStoredZip(entries: Array<{ name: string; content: string }>): Buffer {
   const localParts: Buffer[] = [];
@@ -77,7 +76,7 @@ describe("Upload & Documents API", () => {
     await prisma.$disconnect();
   });
 
-  it("uploads valid PDF, DOCX, TXT, and MD files and stores them under UPLOAD_DIR/{userId}/{versionId}", async () => {
+  it("uploads valid PDF, DOCX, TXT, and MD files and stores them under {userId}/{versionId}", async () => {
     const user = await signupUser("alice@example.com");
 
     const pdfRes = await request(app)
@@ -91,8 +90,8 @@ describe("Upload & Documents API", () => {
     expect(pdfRes.body.latestVersion.status).toBe("QUEUED");
     expect(pdfRes.body.latestVersion.versionNumber).toBe(1);
 
-    const storedPath = join(env.UPLOAD_DIR, user.id, pdfRes.body.latestVersion.id);
-    expect(existsSync(storedPath)).toBe(true);
+    const storageKey = `${user.id}/${pdfRes.body.latestVersion.id as string}`;
+    expect(await readStoredFile(storageKey)).toEqual(MINIMAL_PDF);
 
     const docxRes = await request(app)
       .post("/api/documents")

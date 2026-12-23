@@ -1,8 +1,7 @@
-import { readFile } from "node:fs/promises";
 import type { ParsedDocument } from "./types.js";
 
-export async function parseText(filePath: string): Promise<ParsedDocument> {
-  const raw = await readFile(filePath, "utf8");
+export async function parseText(buffer: Buffer): Promise<ParsedDocument> {
+  const raw = buffer.toString("utf8");
   const markdown = raw.replace(/^\uFEFF/, "").trim();
 
   return {

@@ -261,14 +261,15 @@ export async function answerQuestionStream(
     return answerQuestion(userId, conversationId, question, emit, false, signal, reaskMessageId);
   }
   // One Find all per user at a time: it is the expensive path (many model calls).
-  if (!tryAcquireFindAll(userId)) {
+  const lease = await tryAcquireFindAll(userId);
+  if (!lease) {
     emit("error", { code: "FIND_ALL_BUSY", message: FIND_ALL_BUSY_MESSAGE });
     return;
   }
   try {
     await answerQuestion(userId, conversationId, question, emit, true, signal, reaskMessageId);
   } finally {
-    releaseFindAll(userId);
+    await releaseFindAll(lease);
   }
 }
 

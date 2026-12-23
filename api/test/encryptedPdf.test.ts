@@ -128,7 +128,7 @@ describe("TECH-07 F8: owner-password PDFs go to Gemini as an image", () => {
     try {
       const path = join(dir, "owner.pdf");
       await writeFile(path, buildOwnerEncryptedPdf());
-      const parsed = await parsePdf(path);
+      const parsed = await parsePdf(await readFile(path));
       expect(parsed.pages[0]?.markdown).toBe(ENCRYPTED_PDF_TEXT);
       expect(mockGenerateContent).not.toHaveBeenCalled();
     } finally {

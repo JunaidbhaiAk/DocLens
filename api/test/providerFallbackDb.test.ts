@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import request from "supertest";
@@ -303,7 +303,7 @@ describe("TECH-03 A4 — PDF vision degrades to the text layer", () => {
     mockTranscribePage.mockRejectedValue(Object.assign(new Error("per day limit"), { status: 429 }));
     const path = await scannedLikePdf("quota-vision.pdf");
 
-    const parsed = await parsePdf(path, { finalAttempt: true });
+    const parsed = await parsePdf(await readFile(path), { finalAttempt: true });
     expect(parsed.pages).toHaveLength(2);
     expect(parsed.pages[0]?.markdown).toBe("p1");
     expect(parsed.parseStats.fallbackPages).toEqual([1]);
@@ -318,7 +318,7 @@ describe("TECH-03 A4 — PDF vision degrades to the text layer", () => {
     markDown("gemini", 60_000);
 
     // Phase B: the breaker no longer skips vision; transcribePage itself goes straight to NIM.
-    const parsed = await parsePdf(path);
+    const parsed = await parsePdf(await readFile(path));
     expect(mockTranscribePage).toHaveBeenCalledTimes(1);
     expect(parsed.parseStats.visionPages).toEqual([1]);
     expect(parsed.parseStats.visionProviders).toEqual({ gemini: 0, openai: 1 });

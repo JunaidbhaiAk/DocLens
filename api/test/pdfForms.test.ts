@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parsePdf } from "../src/ingestion/parsePdf.js";
@@ -7,7 +8,7 @@ const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, im
 
 describe("TECH-06 F3: filled PDF form fields", () => {
   it("puts each field value on the line of its label", async () => {
-    const parsed = await parsePdf(fixture("form-filled.pdf"));
+    const parsed = await parsePdf(await readFile(fixture("form-filled.pdf")));
     const md = parsed.pages[0]?.markdown ?? "";
     const lines = md.split("\n");
 
@@ -23,7 +24,7 @@ describe("TECH-06 F3: filled PDF form fields", () => {
   });
 
   it("leaves an unfilled form unchanged: labels only", async () => {
-    const parsed = await parsePdf(fixture("form-blank.pdf"));
+    const parsed = await parsePdf(await readFile(fixture("form-blank.pdf")));
     const md = parsed.pages[0]?.markdown ?? "";
 
     expect(md.split("\n")).toEqual([

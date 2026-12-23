@@ -26,11 +26,13 @@ safe for user data and honest in answers**, and record it in `docs/decisions.md`
 - **api:** Express, TypeScript (ESM), **Prisma** + PostgreSQL 16 with **pgvector**, zod, argon2, multer, pino
 - **Parsing:** `pdfjs-dist` (text per page), `pdf-lib` (split single pages), `mammoth` + `turndown` + `turndown-plugin-gfm` (DOCX → Markdown)
 - **AI:** Google Gemini via `@google/genai` (`gemini-2.5-flash`) for answers, query rewriting, overviews, and PDF page transcription (PDF pages passed inline as `application/pdf`). Gemini `gemini-embedding-001` with `outputDimensionality: 1536` (L2-normalized; `taskType` `RETRIEVAL_DOCUMENT` for chunks, `RETRIEVAL_QUERY` for questions) for embeddings. **Fallback (TECH-03):** the other provider (NVIDIA NIM `nvidia/nemotron-3.5-embed-1b`, 2048 dims) takes over when one is down; see `docs/tech/TECH-03-provider-fallback.md`.
-- **Run:** `docker compose up --build` starts db, api (API + worker in one process), and web.
+- **Files:** an S3-compatible bucket (RustFS in Compose), reached only through `@aws-sdk/client-s3`. No AWS account is needed.
+- **Shared memory:** Valkey (Redis-compatible) for rate limits, the Find all lock and provider health. See `docs/tech/TECH-08-shared-foundation.md`.
+- **Run:** `docker compose up --build` starts db, storage, valkey, api (API + worker in one process), and web.
 
 ### Deliberately NOT used (don't add them)
 
-Redis/BullMQ/pg-boss (a DB-polling worker is enough), Postgres RLS, HNSW/ANN index (exact search per user is fast at this size),
+BullMQ/pg-boss (until scaling phase 2; the Postgres job queue is enough today), Postgres RLS, HNSW/ANN index (exact search per user is fast at this size),
 monorepo tooling or a shared package, a reranker, LangChain/LlamaIndex, React Query/Redux, heavy UI kits (shadcn/ui primitives allowed), microservices, a generic repository or DI layer.
 
 ---
@@ -74,7 +76,7 @@ Every route except signup/login/health requires auth. Mutating routes check the 
 | ------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/health`                                 | `{ ok: true }`                                                                                                            |
 | POST   | `/auth/signup`                            | `{ email, password }` (password ≥ 10 chars). Logs the user in.                                                            |
-| POST   | `/auth/login`                             | Generic "Invalid email or password". Rate limit 10/min.                                                                   |
+| POST   | `/auth/login`                             | Generic "Invalid email or password". Rate limit 10/min per visitor, counted in Valkey.                                                                   |
 | POST   | `/auth/logout`                            | Deletes the session                                                                                                       |
 | GET    | `/auth/me`                                | `{ id, email }`                                                                                                           |
 | DELETE | `/auth/account`                           | `{ password }` → deletes everything (§8)                                                                                  |
@@ -105,17 +107,17 @@ Every route except signup/login/health requires auth. Mutating routes check the 
 1. multer saves to a temp path (size limit `MAX_FILE_MB`).
 2. Detect the type with **magic bytes** (`file-type`). Allow PDF and DOCX. TXT/MD are accepted when there's no magic-byte match, the extension is `.txt`/`.md`, and the content is valid UTF-8. Anything else → 400 `UNSUPPORTED_TYPE`. 0 bytes → 400 `EMPTY_FILE`.
 3. Enforce `MAX_DOCS_PER_USER`.
-4. Compute sha256. Move the file to `UPLOAD_DIR/{userId}/{versionId}` (never use the user's filename in paths).
+4. Compute sha256. Store the file in the bucket under `{userId}/{versionId}` (never use the user's filename in keys). Storage down → 503 `STORAGE_UNAVAILABLE`.
 5. Create rows with status `QUEUED` and return 201 right away.
 6. Frontend hint: if a "new document" upload has the same filename as an existing title, ask "Upload as a new version of X?" before sending.
 
 ### 6.2 Worker (`ingestion/worker.ts`, runs inside the API process)
 
-- Every 2s, claim up to `2 - running` jobs with raw SQL:
+- When woken by a new job, and every 15 s as a backup, claim up to `2 - running` jobs with raw SQL:
   `UPDATE "DocumentVersion" SET status='PROCESSING', attempts = attempts + 1, "runAfter" = NULL, "updatedAt" = NOW() WHERE id = (SELECT id FROM "DocumentVersion" WHERE status='QUEUED' AND ("runAfter" IS NULL OR "runAfter" <= NOW()) ORDER BY "createdAt" LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`
   Use `id = (...)`, not `IN`: with `IN`, Postgres may run the subquery per row and claim several versions while only one starts.
 - Run `pipeline(versionId)`. Update `stage` (`parsing` | `embedding` | `summarizing`) for the UI.
-- **Startup recovery (`cleanup.ts`):** versions in PROCESSING at boot were interrupted. Delete their chunks. Set them to QUEUED, or to FAILED `INTERRUPTED` if `attempts >= 3`. Then sweep orphan files (files with no version row). Repeat the orphan sweep and expired-session cleanup hourly.
+- **Startup recovery (`cleanup.ts`):** versions in PROCESSING at boot were interrupted. Delete their chunks. Set them to QUEUED, or to FAILED `INTERRUPTED` if `attempts >= 3`. Then sweep orphan files (bucket objects with no version row, older than one hour; list the bucket before reading the database). Repeat the orphan sweep and expired-session cleanup hourly.
 - Before each stage, check that the version still exists. If not, stop quietly (the delete flow already removed the file).
 
 ### 6.3 Parsing
@@ -273,10 +275,10 @@ Sources are formatted as `<source id="1" document="…" version="2" pages="4-5" 
 
 | Action                   | What happens (one transaction, then file removal)                                                                                                                                                                                                                                                                                                                |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Delete a document        | Find citations with this `documentId` and redact their messages: content becomes "_This answer was removed because a source document was deleted._", status REDACTED. Set those citations' quote, title, chunkId to null and `sourceDeleted` to true. Delete the document (cascades to versions and chunks). Then `rm -rf UPLOAD_DIR/{userId}/{each versionId}`. |
+| Delete a document        | Find citations with this `documentId` and redact their messages: content becomes "_This answer was removed because a source document was deleted._", status REDACTED. Set those citations' quote, title, chunkId to null and `sourceDeleted` to true. Delete the document (cascades to versions and chunks). Then remove the object of each version from the bucket. |
 | Delete an old version    | Same redaction for citations with this `versionId`. Delete the version row and its file.                                                                                                                                                                                                                                                                         |
 | Delete a conversation    | Cascades to messages and citations.                                                                                                                                                                                                                                                                                                                              |
-| Delete the account       | Password check. Delete the user (cascades to everything). `rm -rf UPLOAD_DIR/{userId}`. Clear the cookie.                                                                                                                                                                                                                                                        |
+| Delete the account       | Password check. Delete the user (cascades to everything). Remove every object under `{userId}/`. Clear the cookie.                                                                                                                                                                                                                                                        |
 | Delete during processing | The pipeline sees the version is gone and stops. If a chunk insert fails on a foreign key, catch it and stop.                                                                                                                                                                                                                                                    |
 | File removal fails       | Log the IDs only. The orphan sweep removes the file later.                                                                                                                                                                                                                                                                                                       |
 
@@ -328,16 +330,18 @@ Every list and action has loading, empty, and error states. Pages are keyboard a
 
 All variables are validated in `env.ts` (`GEMINI_API_KEY`, `LLM_MODEL_ANSWER`, `LLM_MODEL_FAST`, `EMBEDDING_MODEL`, `EMBEDDING_DIM=1536`). `gemini-embedding-001` uses `outputDimensionality: 1536` (L2-normalized) so the embedding dimension 1536 stays fixed in the schema. Changing the embedding dimension requires a migration.
 
+Storage and shared memory: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `REDIS_URL`. `UPLOAD_DIR` is read only by the one-time file move.
+
 ---
 
 ## 12. Tests & Eval
 
-**Vitest + Supertest against a real Postgres** (`TEST_DATABASE_URL`). LLM and embeddings are replaced by fakes: deterministic hash-based vectors and scripted answers.
+**Vitest + Supertest against a real Postgres** (`TEST_DATABASE_URL`), a real RustFS and a real Valkey. LLM and embeddings are replaced by fakes: deterministic hash-based vectors and scripted answers.
 Required tests:
 
 1. **isolation:** user B gets 404 on A's document, version, file, conversation, and messages. B's chat never returns A's chunks, even when asking about A's exact content.
 2. **versioning:** v1 "10 days" → v2 "15 days". After the swap, retrieval returns only v2 chunks and v1 has zero chunks. While v2 is processing, v1 is used. If v2 fails, v1 stays current.
-3. **deletion:** after deleting a document there are 0 versions, 0 chunks, no file on disk, citing answers are REDACTED, and citations are scrubbed. Account deletion removes the user's folder.
+3. **deletion:** after deleting a document there are 0 versions, 0 chunks, no file in the bucket, citing answers are REDACTED, and citations are scrubbed. Account deletion removes all of the user's files.
 4. **upload:** magic bytes, empty file, size limit, duplicate version, version already processing.
 5. **chunker:** tables never split mid-row, header repeated, sectionPath and pages correct.
 6. **citations:** invalid markers stripped, zero citations → NOT_FOUND, exact not-found sentence → NOT_FOUND.

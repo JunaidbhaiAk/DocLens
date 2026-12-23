@@ -1,13 +1,14 @@
-import { readdir, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
 import { Prisma } from "@prisma/client";
-import { env } from "../env.js";
 import { enqueueJob } from "../jobs/jobStore.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
 import { isProviderConfigured } from "../lib/providerHealth.js";
+import { ensureBucket, isStorageKey, listStoredFiles, removeFileIfExists } from "../lib/storage.js";
 
 const HOURLY_INTERVAL_MS = 60 * 60 * 1000;
+// A newer object may belong to an upload whose database row is not written yet.
+const ORPHAN_MIN_AGE_MS = 60 * 60 * 1000;
+const SWEEP_BATCH = 500;
 let cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
 export async function recoverInterruptedVersions(): Promise<void> {
@@ -95,47 +96,40 @@ export async function enqueueEmbedBackfills(): Promise<void> {
   }
 }
 
-export async function sweepOrphanFiles(): Promise<void> {
-  const uploadRoot = resolve(env.UPLOAD_DIR);
-  let userDirs: string[];
-  try {
-    userDirs = await readdir(uploadRoot);
-  } catch {
-    return;
-  }
-
+async function removeOrphans(keys: string[]): Promise<number> {
   const versions = await prisma.documentVersion.findMany({
+    where: { storageKey: { in: keys } },
     select: { storageKey: true },
   });
-  const activeKeys = new Set(versions.map((v) => v.storageKey));
+  const known = new Set(versions.map((v) => v.storageKey));
+  let removed = 0;
+  for (const key of keys) {
+    if (!known.has(key) && (await removeFileIfExists(key))) removed++;
+  }
+  return removed;
+}
 
+/**
+ * Removes objects no version points at. The bucket is listed before the database is asked, so a
+ * file saved in between is never judged against a list that is older than it.
+ */
+export async function sweepOrphanFiles(now: number = Date.now()): Promise<void> {
   let removedCount = 0;
-  for (const userId of userDirs) {
-    if (userId.startsWith(".")) {
-      continue;
-    }
-    const userPath = join(uploadRoot, userId);
-    let files: string[];
-    try {
-      files = await readdir(userPath);
-    } catch {
-      continue;
-    }
-
-    for (const versionId of files) {
-      const storageKey = `${userId}/${versionId}`;
-      if (!activeKeys.has(storageKey)) {
-        await rm(join(userPath, versionId), { recursive: true, force: true }).catch(
-          () => undefined,
-        );
-        removedCount++;
+  try {
+    let batch: string[] = [];
+    for await (const { key, lastModified } of listStoredFiles()) {
+      if (now - lastModified.getTime() < ORPHAN_MIN_AGE_MS || !isStorageKey(key)) continue;
+      batch.push(key);
+      if (batch.length === SWEEP_BATCH) {
+        removedCount += await removeOrphans(batch);
+        batch = [];
       }
     }
-
-    const remaining = await readdir(userPath).catch(() => []);
-    if (remaining.length === 0) {
-      await rm(userPath, { recursive: true, force: true }).catch(() => undefined);
-    }
+    if (batch.length > 0) removedCount += await removeOrphans(batch);
+  } catch (err) {
+    // Not fatal: the next hourly run tries again.
+    const errName = err instanceof Error ? err.name : "UnknownError";
+    logger.warn({ errName }, "Could not sweep orphan files");
   }
 
   if (removedCount > 0) {
@@ -155,6 +149,8 @@ export async function cleanupExpiredSessions(): Promise<void> {
 export async function runStartupCleanup(): Promise<void> {
   await recoverInterruptedVersions();
   await enqueueEmbedBackfills();
+  // Outside Docker nothing else creates the bucket. Storage being down must not stop the start.
+  await ensureBucket().catch(() => logger.warn("Storage is not reachable at startup"));
   await sweepOrphanFiles();
   await cleanupExpiredSessions();
 }

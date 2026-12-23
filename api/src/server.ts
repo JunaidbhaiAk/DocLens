@@ -4,8 +4,12 @@ import { runStartupCleanup, startHourlyCleanup, stopHourlyCleanup } from "./inge
 import { startIngestionWorker, stopIngestionWorker } from "./ingestion/worker.js";
 import { logger } from "./lib/logger.js";
 import { prisma } from "./lib/prisma.js";
+import { startProviderHealthSync, stopProviderHealthSync } from "./lib/providerHealth.js";
+import { closeValkey, connectValkey } from "./lib/valkey.js";
 
 async function startServer(): Promise<void> {
+  void connectValkey();
+  startProviderHealthSync();
   await runStartupCleanup();
   startHourlyCleanup();
   startIngestionWorker();
@@ -17,8 +21,10 @@ async function startServer(): Promise<void> {
   const shutdown = (signal: string) => {
     logger.info({ signal }, "Shutting down API server");
     stopHourlyCleanup();
+    stopProviderHealthSync();
     server.close(async () => {
       await stopIngestionWorker();
+      await closeValkey();
       await prisma.$disconnect();
       process.exit(0);
     });
@@ -32,6 +38,8 @@ startServer().catch(async (err) => {
   const errName = err instanceof Error ? err.name : "UnknownError";
   const errMessage = err instanceof Error ? err.message : "Failed to start server";
   logger.error({ errName, errMessage }, "Fatal startup error");
+  stopProviderHealthSync();
+  await closeValkey();
   await prisma.$disconnect();
   process.exit(1);
 });

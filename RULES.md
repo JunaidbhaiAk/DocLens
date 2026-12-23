@@ -42,7 +42,7 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 - Wrap every async route with `asyncHandler`. Throw `new AppError(status, CODE, userMessage)`. The central `errorHandler` formats `{ error: { code, message } }` and logs unknown errors with only `{ err.name, err.message, requestId }`.
 - Never send stack traces or Prisma errors to the client.
 - Status codes: 200/201/204 success, 400 validation, 401 no session, 404 not found or not yours, 409 conflict, 413 too large, 429 rate limit, 500 unknown, 503 AI provider down.
-- Multi-step writes (swap, delete + redact) use a single `prisma.$transaction`. Delete files on disk **after** the transaction commits.
+- Multi-step writes (swap, delete + redact) use a single `prisma.$transaction`. Delete stored files **after** the transaction commits.
 - Every external call (LLM, embeddings) has a timeout (60s generation, 30s others) and at most 3 retries with exponential backoff, on 429/5xx/network errors only.
 
 ## 4. Prisma & SQL
@@ -59,7 +59,7 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 - Passwords use argon2id. Session tokens come from `crypto.randomBytes(32)`; store only their sha256 hash.
 - Cookie `sid`: httpOnly, SameSite=Lax, Secure in production, path `/`.
 - `helmet()` and rate limits (auth 10/min, ask 30/min, upload 20/min per user). The Origin check runs on all non-GET routes.
-- Uploads are validated by magic bytes. Storage paths are `UPLOAD_DIR/{userId}/{versionId}` only. Never use a user-supplied filename in a path.
+- Uploads are validated by magic bytes. Storage keys are `{userId}/{versionId}` only, in a private bucket reached only through `lib/storage.ts`. Never use a user-supplied filename in a key or path. Never make the bucket public or hand out signed links.
 - Files are served with the stored MIME type, `X-Content-Type-Options: nosniff`, and only after an ownership check.
 - Document text in prompts is always inside `<sources>`, and `</source>` is escaped.
 - Frontend Markdown rendering: `skipHtml`, no images, links rendered as text. Never use `dangerouslySetInnerHTML`.
@@ -90,7 +90,7 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 
 ## 8. Testing
 
-- Vitest. API integration tests use Supertest against a real Postgres (`TEST_DATABASE_URL`). Reset tables in `beforeEach`.
+- Vitest. API integration tests use Supertest against a real Postgres (`TEST_DATABASE_URL`), a real RustFS and a real Valkey. Reset tables in `beforeEach`.
 - Replace `llm.ts` and `embeddings.ts` with fakes in tests (`vi.mock`). Fake embeddings are deterministic: hash words into a normalized 1536-length vector so similar text gives similar vectors.
 - Every bug fix comes with a test that fails before the fix.
 - Required test files and cases are listed in REQUIREMENTS.md §12. Don't delete or weaken a test to make it pass.
@@ -115,7 +115,7 @@ Don't work around it. REQUIREMENTS.md defines _what_ to build; this file defines
 
 ## 10. Dependency Allowlist
 
-**api:** express, helmet, cookie-parser, express-rate-limit, multer, zod, @prisma/client, prisma, argon2, pino, pino-http, @google/genai, pdfjs-dist, pdf-lib, @napi-rs/canvas (PDF page rendering for the vision fallback only), mammoth, jszip (reading .docx parts mammoth skips), turndown, turndown-plugin-gfm, file-type · dev: typescript, tsx, vitest, supertest, @types/_
+**api:** express, helmet, cookie-parser, express-rate-limit, multer, zod, @prisma/client, prisma, argon2, pino, pino-http, @google/genai, pdfjs-dist, pdf-lib, @napi-rs/canvas (PDF page rendering for the vision fallback only), mammoth, jszip (reading .docx parts mammoth skips), turndown, turndown-plugin-gfm, file-type, @aws-sdk/client-s3 (any S3-compatible storage), ioredis, rate-limit-redis · dev: typescript, tsx, vitest, supertest, @types/_
 **web:** next, react, react-dom, tailwindcss, @tailwindcss/postcss, react-markdown, remark-gfm, react-pdf, cn (clsx + tailwind-merge), class-variance-authority, lucide-react, radix-ui, sonner, next-themes · dev: typescript, @types/*, shadcn, tw-animate-css
 
 ## 11. Known Gotchas (read before M0, M3, M4)

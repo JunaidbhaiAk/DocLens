@@ -13,6 +13,8 @@ import { originCheck } from "./middleware/originCheck.js";
 
 export function createApp(): express.Express {
   const app = express();
+  // Exactly one trusted hop: the web container proxy appends the visitor address in forwarded-for.cjs.
+  app.set("trust proxy", 1);
 
   app.use(helmet());
   app.use(cookieParser());

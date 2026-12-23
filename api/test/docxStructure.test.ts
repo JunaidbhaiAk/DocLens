@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -46,7 +46,7 @@ afterAll(async () => {
 async function parse(pkg: DocxPackage) {
   const path = join(dir, `f${++counter}.docx`);
   await writeFile(path, await buildDocxPackage(pkg));
-  const parsed = await parseDocx(path);
+  const parsed = await parseDocx(await readFile(path));
   const markdown = parsed.pages[0]?.markdown ?? "";
   const chunks = chunkDocument({ title: "Test", pages: parsed.pages });
   return { markdown, chunks, all: chunks.map((c) => c.content).join("\n") };

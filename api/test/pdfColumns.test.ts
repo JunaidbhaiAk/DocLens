@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -39,7 +39,7 @@ afterAll(async () => {
 async function read(pdf: Buffer): Promise<string[]> {
   const path = join(dir, `p${++counter}.pdf`);
   await writeFile(path, pdf);
-  const parsed = await parsePdf(path);
+  const parsed = await parsePdf(await readFile(path));
   return (parsed.pages[0]?.markdown ?? "").split("\n");
 }
 

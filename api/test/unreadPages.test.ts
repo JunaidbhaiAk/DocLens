@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import request from "supertest";
 import { PDFDocument, StandardFonts } from "pdf-lib";
@@ -100,7 +100,7 @@ describe("TECH-06 F6 + F7: unread scanned pages", () => {
   it("F7: a 12-page scan reads 10 pages and records pages 11-12 as skipped", async () => {
     const path = await writePdf("scan12.pdf", await buildPdf(Array(12).fill("blank")));
 
-    const parsed = await parsePdf(path);
+    const parsed = await parsePdf(await readFile(path));
 
     expect(mockTranscribePage).toHaveBeenCalledTimes(10);
     expect(parsed.parseStats.visionPages).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
@@ -114,7 +114,7 @@ describe("TECH-06 F6 + F7: unread scanned pages", () => {
     mutableEnv.VISION_IMAGE_COVERAGE = 0;
     const path = await writePdf("priority.pdf", await buildPdf(["text", "blank"]));
 
-    const parsed = await parsePdf(path);
+    const parsed = await parsePdf(await readFile(path));
 
     expect(parsed.parseStats.visionPages).toEqual([2]);
     expect(parsed.parseStats.skippedVisionPages).toEqual([1]);
@@ -124,7 +124,7 @@ describe("TECH-06 F6 + F7: unread scanned pages", () => {
     mockTranscribePage.mockRejectedValue(outage());
     const path = await writePdf("fail1.pdf", await buildPdf(["text", "blank"]));
 
-    await expect(parsePdf(path, { finalAttempt: false })).rejects.toMatchObject({
+    await expect(parsePdf(await readFile(path), { finalAttempt: false })).rejects.toMatchObject({
       name: "IngestionError",
       code: "VISION_UNAVAILABLE",
     });
@@ -134,7 +134,7 @@ describe("TECH-06 F6 + F7: unread scanned pages", () => {
     mockTranscribePage.mockRejectedValue(outage());
     const path = await writePdf("fail2.pdf", await buildPdf(["text", "blank"]));
 
-    const parsed = await parsePdf(path, { finalAttempt: true });
+    const parsed = await parsePdf(await readFile(path), { finalAttempt: true });
 
     expect(parsed.parseStats.unreadPages).toEqual([2]);
     expect(parsed.parseStats.fallbackPages).toEqual([2]);
@@ -145,7 +145,7 @@ describe("TECH-06 F6 + F7: unread scanned pages", () => {
     mockTranscribePage.mockRejectedValue(outage());
     const path = await writePdf("fail3.pdf", await buildPdf(["blank", "blank"]));
 
-    await expect(parsePdf(path, { finalAttempt: true })).rejects.toMatchObject({
+    await expect(parsePdf(await readFile(path), { finalAttempt: true })).rejects.toMatchObject({
       code: "VISION_UNAVAILABLE",
       message: UNREAD_MESSAGE,
     });
@@ -156,7 +156,7 @@ describe("TECH-06 F6 + F7: unread scanned pages", () => {
     mockTranscribePage.mockRejectedValue(outage());
     const path = await writePdf("fail4.pdf", await buildPdf(["text"]));
 
-    const parsed = await parsePdf(path, { finalAttempt: false });
+    const parsed = await parsePdf(await readFile(path), { finalAttempt: false });
 
     expect(parsed.parseStats.fallbackPages).toEqual([1]);
     expect(parsed.parseStats.unreadPages).toEqual([]);
