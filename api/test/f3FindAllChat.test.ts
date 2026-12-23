@@ -35,10 +35,9 @@ import { answerQuestionStream } from "../src/chat/chat.service.js";
 import { FIND_ALL_RETRY } from "../src/chat/findAll.service.js";
 import { NOT_FOUND_MESSAGE } from "../src/chat/citations.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { logger } from "../src/lib/logger.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 
 type Sse = { event: string; data: Record<string, unknown> | null };
 
@@ -89,7 +88,7 @@ async function upload(cookies: string[], name: string, text: string) {
     .set("Origin", env.WEB_ORIGIN)
     .set("Cookie", cookies)
     .attach("file", Buffer.from(text, "utf8"), name);
-  await runIngestionPipeline(res.body.latestVersion.id as string);
+  await processVersion(res.body.latestVersion.id as string);
   return res.body.id as string;
 }
 

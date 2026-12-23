@@ -127,8 +127,10 @@ export async function deleteAccount(userId: string, password: string): Promise<v
     throw new AppError(401, "INVALID_CREDENTIALS", "Incorrect password.");
   }
 
-  await prisma.user.delete({
-    where: { id: userId },
+  await prisma.$transaction(async (tx) => {
+    // Jobs first, the order a worker locks rows in: otherwise the two can deadlock.
+    await tx.job.deleteMany({ where: { userId } });
+    await tx.user.delete({ where: { id: userId } });
   });
 
   await removeUserFiles(userId);

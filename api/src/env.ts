@@ -20,6 +20,12 @@ const envSchema = z.object({
     .default("true")
     .transform((v) => v === "true"),
   REDIS_URL: z.string().url().default("redis://localhost:16379"),
+  // Jobs one worker process runs at a time.
+  WORKER_DOCUMENTS: z.coerce.number().int().positive().default(2),
+  WORKER_EXTRAS: z.coerce.number().int().positive().default(3),
+  // Jobs all workers together run at a time: the AI providers' limits do not grow with the workers.
+  MAX_ACTIVE_DOCUMENTS: z.coerce.number().int().positive().default(4),
+  MAX_ACTIVE_EXTRAS: z.coerce.number().int().positive().default(6),
   MAX_FILE_MB: z.coerce.number().int().positive().default(10),
   MAX_DOCS_PER_USER: z.coerce.number().int().positive().default(20),
   MAX_PAGES: z.coerce.number().int().positive().default(50),

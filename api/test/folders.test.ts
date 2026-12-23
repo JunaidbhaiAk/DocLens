@@ -31,9 +31,8 @@ vi.mock("../src/lib/llm.js", () => ({
 
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 
 describe("Folders & Workspace Tree API", () => {
   beforeEach(async () => {
@@ -125,7 +124,7 @@ describe("Folders & Workspace Tree API", () => {
       .attach("file", Buffer.from("# Penguins\n\nEmperor penguins live in Antarctica.", "utf8"), "penguins.md");
     expect(upload.status).toBe(201);
     expect(upload.body.folderId).toBe(subFolder.body.id);
-    await runIngestionPipeline(upload.body.latestVersion.id as string);
+    await processVersion(upload.body.latestVersion.id as string);
 
     const treeRes = await request(app).get("/api/workspace/tree").set("Cookie", user.cookies);
     expect(treeRes.status).toBe(200);

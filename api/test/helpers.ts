@@ -1,6 +1,8 @@
 import request from "supertest";
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
+import { runJob } from "../src/jobs/jobRunner.js";
+import { createJobInTx } from "../src/jobs/jobStore.js";
 import { prisma } from "../src/lib/prisma.js";
 import { ensureBucket, listStoredFiles, removeFileIfExists } from "../src/lib/storage.js";
 
@@ -52,4 +54,39 @@ export async function signupUser(
     email: (res.body as { email: string }).email,
     cookies: extractCookies(res.headers["set-cookie"]),
   };
+}
+
+/** Runs a job now, whether or not its retry time has come. */
+export async function runJobNow(jobId: string): Promise<void> {
+  await runJob(jobId, { ignoreRunAfter: true });
+}
+
+/** The version's waiting PROCESS_VERSION job, created if a test made the version by hand. */
+export async function queueVersionJob(versionId: string): Promise<string> {
+  const { userId } = await prisma.documentVersion.findUniqueOrThrow({
+    where: { id: versionId },
+    select: { userId: true },
+  });
+  const { job } = await prisma.$transaction((tx) =>
+    createJobInTx(tx, userId, "PROCESS_VERSION", versionId),
+  );
+  return job.id;
+}
+
+export async function processVersion(versionId: string): Promise<void> {
+  await runJobNow(await queueVersionJob(versionId));
+}
+
+/** The newest PROCESS_VERSION job of a version: attempts and waiting times live there. */
+export function versionJob(versionId: string) {
+  return prisma.job.findFirstOrThrow({
+    where: { type: "PROCESS_VERSION", targetId: versionId },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+/** Stands in for earlier failed runs, so the next one is a later attempt. */
+export async function setVersionAttempts(versionId: string, attempts: number): Promise<void> {
+  const id = await queueVersionJob(versionId);
+  await prisma.job.update({ where: { id }, data: { attempts } });
 }

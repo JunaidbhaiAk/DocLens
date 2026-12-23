@@ -30,21 +30,17 @@ vi.mock("../src/lib/llm.js", () => ({
 
 vi.mock("../src/dates/calendar.js", () => ({ buildCalendar: mockBuildCalendar }));
 
-vi.mock("../src/jobs/jobStore.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/jobs/jobStore.js")>();
-  return { ...actual, enqueueJob: vi.fn(actual.enqueueJob) };
-});
+// Every queue message is lost: the job rows alone have to be enough.
+vi.mock("../src/jobs/queue.js", () => ({ notifyJob: vi.fn(async () => undefined) }));
 
 import { app } from "../src/app.js";
 import type { KeyDatesDto } from "../src/dates/dates.types.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
-import { executeJob } from "../src/jobs/jobQueue.js";
-import { enqueueJob } from "../src/jobs/jobStore.js";
+import { findJobsToDispatch } from "../src/jobs/jobLease.js";
 import { AppError } from "../src/lib/errors.js";
 import { logger } from "../src/lib/logger.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion, runJobNow } from "./helpers.js";
 
 type User = Awaited<ReturnType<typeof signupUser>>;
 
@@ -71,7 +67,7 @@ async function upload(user: User, text: string, name = "policy.md", documentId?:
 /** Upload, ingest, and return the queued KEY_DATES job without running it. */
 async function ingest(user: User, text: string, name?: string, documentId?: string) {
   const ids = await upload(user, text, name, documentId);
-  await runIngestionPipeline(ids.versionId);
+  await processVersion(ids.versionId);
   const job = await prisma.job.findFirstOrThrow({ where: { type: "KEY_DATES", targetId: ids.versionId } });
   return { ...ids, jobId: job.id };
 }
@@ -113,9 +109,9 @@ describe("F5 key dates", () => {
       { documentId, title: "policy", state: "SCANNING", found: 0, capped: false },
     ]);
 
-    await executeJob(jobId);
+    await runJobNow(jobId);
     await prisma.job.update({ where: { id: jobId }, data: { status: "QUEUED" } });
-    await executeJob(jobId);
+    await runJobNow(jobId);
 
     const result = await list(user);
     expect(result.documents[0]).toMatchObject({ state: "SCANNED", found: 1 });
@@ -167,7 +163,7 @@ describe("F5 key dates", () => {
       raw("This sentence is not in the document.", "1 May 2027", "2027-05-01"),
     ]);
     const { jobId } = await ingest(user, Object.values(lines).join("\n\n"));
-    await executeJob(jobId);
+    await runJobNow(jobId);
     expect(mockExtractKeyDates.mock.calls[0]?.[0].body).toContain(lines.injection);
 
     const { dates } = await list(user);
@@ -213,7 +209,7 @@ describe("F5 key dates", () => {
     const user = await signupUser("f5@example.com");
     mockExtractKeyDates.mockRejectedValueOnce(new Error("boom"));
     const { documentId, versionId, jobId } = await ingest(user, EXPIRY);
-    await executeJob(jobId);
+    await runJobNow(jobId);
 
     const version = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
     expect(version).toMatchObject({ status: "READY", keyDatesScannedAt: null });
@@ -226,7 +222,7 @@ describe("F5 key dates", () => {
     expect((await list(user)).documents[0]?.state).toBe("SCANNING");
 
     const job = await prisma.job.findFirstOrThrow({ where: { targetId: versionId, status: "QUEUED" } });
-    await executeJob(job.id);
+    await runJobNow(job.id);
     expect((await list(user)).documents[0]).toMatchObject({ state: "SCANNED", found: 1 });
   });
 
@@ -234,7 +230,7 @@ describe("F5 key dates", () => {
     const user = await signupUser("f5@example.com");
     mockExtractKeyDates.mockRejectedValueOnce(new AppError(503, "AI_UNAVAILABLE", "down"));
     const { jobId } = await ingest(user, EXPIRY);
-    await executeJob(jobId);
+    await runJobNow(jobId);
 
     const job = await prisma.job.findUniqueOrThrow({ where: { id: jobId } });
     expect(job.status).toBe("QUEUED");
@@ -242,16 +238,14 @@ describe("F5 key dates", () => {
     expect((await list(user)).documents[0]?.state).toBe("SCANNING");
   });
 
-  it("a queueing error never fails the upload", async () => {
+  it("a lost queue message never fails the upload: the scan waits in the database", async () => {
     const user = await signupUser("f5@example.com");
-    vi.mocked(enqueueJob).mockRejectedValueOnce(new Error("queue down"));
-    const { versionId } = await upload(user, EXPIRY);
-    await runIngestionPipeline(versionId);
+    const { versionId, jobId } = await ingest(user, EXPIRY);
 
     const version = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
     expect(version.status).toBe("READY");
-    expect((await list(user)).documents[0]?.state).toBe("NOT_SCANNED");
-    expect((await scan(user)).body).toEqual({ queued: 1 });
+    expect((await findJobsToDispatch(10)).map((job) => job.id)).toEqual([jobId]);
+    expect((await scan(user)).body).toEqual({ queued: 0 });
   });
 
   it("does nothing when the document is deleted while the model is reading", async () => {
@@ -265,7 +259,7 @@ describe("F5 key dates", () => {
         .expect(204);
       return [expiry];
     });
-    await executeJob(jobId);
+    await runJobNow(jobId);
 
     expect(await prisma.keyDate.count()).toBe(0);
     expect((await prisma.job.findUniqueOrThrow({ where: { id: jobId } })).status).toBe("COMPLETED");
@@ -278,7 +272,7 @@ describe("F5 key dates", () => {
       await ingest(user, "The policy expires on 20 May 2028.", "policy-v2.md", v1.documentId);
       return [expiry];
     });
-    await executeJob(v1.jobId);
+    await runJobNow(v1.jobId);
     expect(await prisma.keyDate.count()).toBe(0);
     const old = await prisma.documentVersion.findUniqueOrThrow({ where: { id: v1.versionId } });
     expect(old.keyDatesScannedAt).toBeNull();
@@ -286,14 +280,14 @@ describe("F5 key dates", () => {
     // A job that only starts after the swap never reaches the model.
     await prisma.job.update({ where: { id: v1.jobId }, data: { status: "QUEUED" } });
     mockExtractKeyDates.mockClear();
-    await executeJob(v1.jobId);
+    await runJobNow(v1.jobId);
     expect(mockExtractKeyDates).not.toHaveBeenCalled();
   });
 
   it("AC5: the swap itself deletes the old version's rows, and deleting the document the rest", async () => {
     const user = await signupUser("f5@example.com");
     const v1 = await ingest(user, EXPIRY);
-    await executeJob(v1.jobId);
+    await runJobNow(v1.jobId);
     expect(await prisma.keyDate.count()).toBe(1);
 
     const v2 = await ingest(user, "The policy expires on 20 May 2028.", "policy-v2.md", v1.documentId);
@@ -301,7 +295,7 @@ describe("F5 key dates", () => {
     expect((await list(user)).dates).toEqual([]);
 
     mockExtractKeyDates.mockResolvedValue([raw("The policy expires on 20 May 2028.", "20 May 2028", "2028-05-20")]);
-    await executeJob(v2.jobId);
+    await runJobNow(v2.jobId);
     expect((await list(user)).dates.map((d) => [d.date, d.versionNumber])).toEqual([["2028-05-20", 2]]);
 
     await request(app)
@@ -341,7 +335,7 @@ describe("F5 key dates", () => {
   it("deleting the account deletes its dates", async () => {
     const user = await signupUser("f5@example.com", "super-secret-password");
     const { jobId } = await ingest(user, EXPIRY);
-    await executeJob(jobId);
+    await runJobNow(jobId);
     expect(await prisma.keyDate.count()).toBe(1);
 
     await request(app)
@@ -357,13 +351,13 @@ describe("F5 key dates", () => {
     const userA = await signupUser("f5-a@example.com");
     const userB = await signupUser("f5-b@example.com");
     const scanned = await ingest(userA, EXPIRY);
-    await executeJob(scanned.jobId);
+    await runJobNow(scanned.jobId);
     const unscanned = await ingest(userA, EXPIRY, "lease.md");
     await prisma.job.delete({ where: { id: unscanned.jobId } });
 
     expect(await list(userB)).toEqual({ dates: [], documents: [] });
     expect((await scan(userB)).body).toEqual({ queued: 0 });
-    expect(await prisma.job.count({ where: { targetId: unscanned.versionId } })).toBe(0);
+    expect(await prisma.job.count({ where: { type: "KEY_DATES", targetId: unscanned.versionId } })).toBe(0);
     expect((await calendar(userB)).status).toBe(200);
     expect(events()).toEqual([]);
 
@@ -375,7 +369,7 @@ describe("F5 key dates", () => {
     const user = await signupUser("f5@example.com");
     mockExtractKeyDates.mockResolvedValue([raw(EXPIRY, "15 March 2027", "2027-03-15", "SecretTitle ends")]);
     const { jobId } = await ingest(user, EXPIRY);
-    await executeJob(jobId);
+    await runJobNow(jobId);
     await list(user);
     await calendar(user);
 

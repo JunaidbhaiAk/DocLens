@@ -80,118 +80,68 @@ export async function prepareVersionDiff(params: {
   };
 }
 
-export async function buildAndSaveVersionChangeSummary(
+export interface BuiltChangeSummary {
+  fromVersionId: string;
+  toVersionId: string;
+  documentId: string;
+  userId: string;
+  status: "READY" | "UNAVAILABLE";
+  totalChanges: number;
+  mostlyChanged: boolean;
+  changes: Prisma.InputJsonValue;
+  pendingDiffs: Prisma.InputJsonValue | typeof Prisma.DbNull;
+}
+
+/** The AI part only; the result is written later, together with the swap. */
+export async function buildVersionChangeSummary(
   prepared: PreparedVersionDiff,
-): Promise<void> {
-  const stillExists = await prisma.documentVersion.findFirst({
-    where: {
-      id: prepared.toVersionId,
-      documentId: prepared.documentId,
-      userId: prepared.userId,
-    },
-    select: { id: true },
-  });
-  if (!stillExists) {
-    return;
+): Promise<BuiltChangeSummary> {
+  const { candidates, mostlyChanged, oldCorpus, newCorpus, ...ids } = prepared;
+  const ready = { ...ids, status: "READY" as const, pendingDiffs: Prisma.DbNull };
+  if (candidates.length === 0) {
+    return { ...ready, totalChanges: 0, mostlyChanged: false, changes: [] };
   }
-
-  const fromStillExists = await prisma.documentVersion.findFirst({
-    where: { id: prepared.fromVersionId, userId: prepared.userId },
-    select: { id: true },
-  });
-  if (!fromStillExists) {
-    return;
-  }
-
-  if (prepared.candidates.length === 0) {
-    await prisma.versionChangeSummary.upsert({
-      where: { toVersionId: prepared.toVersionId },
-      create: {
-        documentId: prepared.documentId,
-        userId: prepared.userId,
-        fromVersionId: prepared.fromVersionId,
-        toVersionId: prepared.toVersionId,
-        status: "READY",
-        totalChanges: 0,
-        mostlyChanged: false,
-        changes: [],
-        pendingDiffs: Prisma.DbNull,
-      },
-      update: {
-        status: "READY",
-        totalChanges: 0,
-        mostlyChanged: false,
-        changes: [],
-        pendingDiffs: Prisma.DbNull,
-      },
-    });
-    return;
-  }
-
   try {
-    const aiTitles = await summarizeVersionChanges(prepared.candidates);
-    const verified = verifyGeneratedChanges(
-      prepared.candidates,
-      aiTitles,
-      prepared.oldCorpus,
-      prepared.newCorpus,
-    );
-
-    await prisma.versionChangeSummary.upsert({
-      where: { toVersionId: prepared.toVersionId },
-      create: {
-        documentId: prepared.documentId,
-        userId: prepared.userId,
-        fromVersionId: prepared.fromVersionId,
-        toVersionId: prepared.toVersionId,
-        status: "READY",
-        totalChanges: verified.length,
-        mostlyChanged: prepared.mostlyChanged,
-        changes: verified as unknown as Prisma.InputJsonValue,
-        pendingDiffs: Prisma.DbNull,
-      },
-      update: {
-        status: "READY",
-        totalChanges: verified.length,
-        mostlyChanged: prepared.mostlyChanged,
-        changes: verified as unknown as Prisma.InputJsonValue,
-        pendingDiffs: Prisma.DbNull,
-      },
-    });
+    const aiTitles = await summarizeVersionChanges(candidates);
+    const verified = verifyGeneratedChanges(candidates, aiTitles, oldCorpus, newCorpus);
+    return {
+      ...ready,
+      totalChanges: verified.length,
+      mostlyChanged,
+      changes: verified as unknown as Prisma.InputJsonValue,
+    };
   } catch (err) {
     const errName = err instanceof Error ? err.name : "UnknownError";
     logger.warn(
-      { documentId: prepared.documentId, toVersionId: prepared.toVersionId, errName },
+      { documentId: ids.documentId, toVersionId: ids.toVersionId, errName },
       "Change summary AI call failed; storing unavailable summary",
     );
-
-    const pending: StoredPendingDiffs = {
-      oldCorpus: prepared.oldCorpus,
-      newCorpus: prepared.newCorpus,
-      mostlyChanged: prepared.mostlyChanged,
-      candidates: prepared.candidates,
+    const pending: StoredPendingDiffs = { oldCorpus, newCorpus, mostlyChanged, candidates };
+    return {
+      ...ids,
+      status: "UNAVAILABLE",
+      totalChanges: 0,
+      mostlyChanged,
+      changes: [],
+      pendingDiffs: pending as unknown as Prisma.InputJsonValue,
     };
-
-    await prisma.versionChangeSummary.upsert({
-      where: { toVersionId: prepared.toVersionId },
-      create: {
-        documentId: prepared.documentId,
-        userId: prepared.userId,
-        fromVersionId: prepared.fromVersionId,
-        toVersionId: prepared.toVersionId,
-        status: "UNAVAILABLE",
-        totalChanges: 0,
-        mostlyChanged: prepared.mostlyChanged,
-        changes: [],
-        pendingDiffs: pending as unknown as Prisma.InputJsonValue,
-      },
-      update: {
-        status: "UNAVAILABLE",
-        totalChanges: 0,
-        mostlyChanged: prepared.mostlyChanged,
-        changes: [],
-        pendingDiffs: pending as unknown as Prisma.InputJsonValue,
-      },
-    });
   }
+}
+
+export async function saveVersionChangeSummary(
+  tx: Prisma.TransactionClient,
+  summary: BuiltChangeSummary,
+): Promise<void> {
+  const from = await tx.documentVersion.findFirst({
+    where: { id: summary.fromVersionId, userId: summary.userId },
+    select: { id: true },
+  });
+  if (!from) return;
+  const { status, totalChanges, mostlyChanged, changes, pendingDiffs } = summary;
+  const result = { status, totalChanges, mostlyChanged, changes, pendingDiffs };
+  await tx.versionChangeSummary.upsert({
+    where: { toVersionId: summary.toVersionId },
+    create: summary,
+    update: result,
+  });
 }

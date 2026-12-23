@@ -1,7 +1,6 @@
 import { app } from "./app.js";
 import { env } from "./env.js";
-import { runStartupCleanup, startHourlyCleanup, stopHourlyCleanup } from "./ingestion/cleanup.js";
-import { startIngestionWorker, stopIngestionWorker } from "./ingestion/worker.js";
+import { closeQueues } from "./jobs/queue.js";
 import { logger } from "./lib/logger.js";
 import { prisma } from "./lib/prisma.js";
 import { startProviderHealthSync, stopProviderHealthSync } from "./lib/providerHealth.js";
@@ -10,9 +9,6 @@ import { closeValkey, connectValkey } from "./lib/valkey.js";
 async function startServer(): Promise<void> {
   void connectValkey();
   startProviderHealthSync();
-  await runStartupCleanup();
-  startHourlyCleanup();
-  startIngestionWorker();
 
   const server = app.listen(env.API_PORT, () => {
     logger.info({ port: env.API_PORT }, "DocLens API listening");
@@ -20,10 +16,9 @@ async function startServer(): Promise<void> {
 
   const shutdown = (signal: string) => {
     logger.info({ signal }, "Shutting down API server");
-    stopHourlyCleanup();
     stopProviderHealthSync();
     server.close(async () => {
-      await stopIngestionWorker();
+      await closeQueues();
       await closeValkey();
       await prisma.$disconnect();
       process.exit(0);
@@ -39,6 +34,7 @@ startServer().catch(async (err) => {
   const errMessage = err instanceof Error ? err.message : "Failed to start server";
   logger.error({ errName, errMessage }, "Fatal startup error");
   stopProviderHealthSync();
+  await closeQueues();
   await closeValkey();
   await prisma.$disconnect();
   process.exit(1);

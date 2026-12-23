@@ -35,9 +35,8 @@ vi.mock("../src/lib/llm.js", () => ({
 
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 
 describe("SSE heartbeat", () => {
   const mutableEnv = env as unknown as { SSE_HEARTBEAT_MS: number };
@@ -62,7 +61,7 @@ describe("SSE heartbeat", () => {
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", user.cookies)
       .attach("file", Buffer.from("# Leave\n\nEmployees receive 15 days of annual leave.", "utf8"), "h.md");
-    await runIngestionPipeline(upload.body.latestVersion.id as string);
+    await processVersion(upload.body.latestVersion.id as string);
     const conv = await request(app)
       .post("/api/conversations")
       .set("Origin", env.WEB_ORIGIN)

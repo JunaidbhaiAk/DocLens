@@ -32,10 +32,9 @@ import { app } from "../src/app.js";
 import { NOT_FOUND_MESSAGE } from "../src/chat/citations.js";
 import { getSmallLibraryChunks, getSmallScopeChunks } from "../src/chat/retrieval.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
 import { fakeEmbedText } from "./fakes.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 
 // Shares no words with the document, so vector similarity is ~0 and the keyword leg is empty.
 const LOW_SIMILARITY_QUESTION = "who sent this correspondence";
@@ -92,7 +91,7 @@ async function uploadAndIngest(userCookies: string[], text: string, name = "lett
     .set("Cookie", userCookies)
     .attach("file", Buffer.from(text, "utf8"), name);
   expect(upload.status).toBe(201);
-  await runIngestionPipeline(upload.body.latestVersion.id as string);
+  await processVersion(upload.body.latestVersion.id as string);
   return upload.body.id as string;
 }
 

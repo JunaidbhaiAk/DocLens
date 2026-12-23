@@ -11,63 +11,6 @@ const ORPHAN_MIN_AGE_MS = 60 * 60 * 1000;
 const SWEEP_BATCH = 500;
 let cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
-export async function recoverInterruptedVersions(): Promise<void> {
-  const interrupted = await prisma.documentVersion.findMany({
-    where: { status: "PROCESSING" },
-    select: { id: true, attempts: true },
-  });
-
-  for (const version of interrupted) {
-    await prisma.chunk.deleteMany({ where: { versionId: version.id } });
-    if (version.attempts >= 3) {
-      await prisma.documentVersion.update({
-        where: { id: version.id },
-        data: {
-          status: "FAILED",
-          stage: null,
-          runAfter: null,
-          errorCode: "INTERRUPTED",
-          errorMessage: "Processing was interrupted repeatedly. Please upload again.",
-        },
-      });
-    } else {
-      await prisma.documentVersion.update({
-        where: { id: version.id },
-        data: {
-          status: "QUEUED",
-          stage: null,
-          runAfter: null,
-        },
-      });
-    }
-  }
-
-  if (interrupted.length > 0) {
-    logger.info({ count: interrupted.length }, "Recovered interrupted document versions");
-  }
-
-  const interruptedJobs = await prisma.job.findMany({
-    where: { status: "RUNNING" },
-    select: { id: true, attempts: true },
-  });
-  for (const job of interruptedJobs) {
-    if (job.attempts >= 3) {
-      await prisma.job.update({
-        where: { id: job.id },
-        data: { status: "FAILED", runAfter: null, errorCode: "INTERRUPTED" },
-      });
-    } else {
-      await prisma.job.update({
-        where: { id: job.id },
-        data: { status: "QUEUED", runAfter: null },
-      });
-    }
-  }
-  if (interruptedJobs.length > 0) {
-    logger.info({ count: interruptedJobs.length }, "Recovered interrupted background jobs");
-  }
-}
-
 /** Queue a backfill for every live version that has chunks missing a vector the provider could supply. */
 export async function enqueueEmbedBackfills(): Promise<void> {
   const missing: Prisma.Sql[] = [];
@@ -146,13 +89,23 @@ export async function cleanupExpiredSessions(): Promise<void> {
   }
 }
 
-export async function runStartupCleanup(): Promise<void> {
-  await recoverInterruptedVersions();
-  await enqueueEmbedBackfills();
-  // Outside Docker nothing else creates the bucket. Storage being down must not stop the start.
-  await ensureBucket().catch(() => logger.warn("Storage is not reachable at startup"));
-  await sweepOrphanFiles();
-  await cleanupExpiredSessions();
+function warnSkipped(task: string): (err: unknown) => void {
+  return (err) => {
+    const errName = err instanceof Error ? err.name : "UnknownError";
+    logger.warn({ task, errName }, "Worker startup task failed");
+  };
+}
+
+/**
+ * Housekeeping when a worker starts. No step may stop the start. Several workers may run it at once:
+ * deletes are repeatable, and a backfill job that is already active is not created again.
+ */
+export async function runWorkerStartup(): Promise<void> {
+  // Outside Docker nothing else creates the bucket.
+  await ensureBucket().catch(warnSkipped("bucket"));
+  await sweepOrphanFiles().catch(warnSkipped("orphan files"));
+  await enqueueEmbedBackfills().catch(warnSkipped("embedding backfill"));
+  await cleanupExpiredSessions().catch(warnSkipped("sessions"));
 }
 
 export function startHourlyCleanup(): void {

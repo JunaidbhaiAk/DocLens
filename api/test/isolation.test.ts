@@ -36,9 +36,8 @@ vi.mock("../src/lib/llm.js", () => ({
 import { app } from "../src/app.js";
 import { retrieveChunks } from "../src/chat/retrieval.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 
 describe("Cross-user Isolation", () => {
   beforeEach(async () => {
@@ -62,7 +61,7 @@ describe("Cross-user Isolation", () => {
       .attach("file", Buffer.from("Alice private ZebraQuantumCode42 secret.", "utf8"), "secret.txt");
     const docId = upload.body.id as string;
     const versionId = upload.body.latestVersion.id as string;
-    await runIngestionPipeline(versionId);
+    await processVersion(versionId);
 
     const aliceConv = await request(app)
       .post("/api/conversations")
@@ -182,14 +181,14 @@ describe("Cross-user Isolation", () => {
         Buffer.from("Alice secret code is ZebraQuantumCode42.", "utf8"),
         "alice.txt",
       );
-    await runIngestionPipeline(aliceUp.body.latestVersion.id as string);
+    await processVersion(aliceUp.body.latestVersion.id as string);
 
     const bobUp = await request(app)
       .post("/api/documents")
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", bob.cookies)
       .attach("file", Buffer.from("Bob public baking recipe uses flour and milk.", "utf8"), "bob.txt");
-    await runIngestionPipeline(bobUp.body.latestVersion.id as string);
+    await processVersion(bobUp.body.latestVersion.id as string);
 
     const bobRetrieval = await retrieveChunks(bob.id, "ZebraQuantumCode42", []);
     for (const chunk of bobRetrieval.chunks) {

@@ -1,6 +1,6 @@
 # TECH-09: Document workers (scaling phase 2)
 
-**Status:** DRAFT, waiting for the owner's approval of section 10
+**Status:** APPROVED by the owner on 2026-12-23. First of three pull requests done (queue, lease, worker container)
 **Goal:** documents are processed outside the API, a crash loses no work, and several copies of the API and the worker
 can run together. Users can ask questions sooner, and a failed summary repairs itself.
 
@@ -93,7 +93,7 @@ upload ─► API: one transaction writes the document and its Job row ─► Bu
 | Table | Change |
 |---|---|
 | `Job` | New types `PROCESS_VERSION` and `OVERVIEW`; new columns `leaseToken`, `leaseUntil`, `waitingSince` |
-| `DocumentVersion` | New columns `scannedAt` and `overviewStatus`. `attempts` and `runAfter` move to `Job` |
+| `DocumentVersion` | New columns `scannedAt` and `overviewStatus`. `attempts` moves to `Job`; `runAfter` stays only so the UI can show when the next attempt starts |
 | `ParsedText` (new) | `versionId`, `userId`, text per page as JSON, `createdAt`. Removed with its version or account |
 
 The database is empty since 2026-12-23, so nothing has to be converted.
@@ -117,7 +117,7 @@ for the queue (phase 5).
 9. A file that hangs or eats memory fails cleanly, and the next document works.
 10. Login and chat response times stay normal while large PDFs are processed (measured before and after).
 
-## 10. Needs the owner's approval
+## 10. Approved by the owner
 
 | # | What | Recommended |
 |---|---|---|

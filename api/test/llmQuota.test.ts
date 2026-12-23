@@ -20,7 +20,6 @@ import request from "supertest";
 import { app } from "../src/app.js";
 import { PROMPTS } from "../src/chat/prompts.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import {
   buildModelConfig,
   generateOverview,
@@ -32,7 +31,7 @@ import {
 } from "../src/lib/llm.js";
 import { prisma } from "../src/lib/prisma.js";
 import { resetProviderHealth } from "../src/lib/providerHealth.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 
 describe("Part B & C — Gemma compatibility + Daily Quota 429 Guard", () => {
   const mutableEnv = env as unknown as {
@@ -207,7 +206,7 @@ describe("Part B & C — Gemma compatibility + Daily Quota 429 Guard", () => {
     const versionId = upload.body.latestVersion.id as string;
 
     mockEmbedContent.mockRejectedValueOnce(dailyQuotaErr);
-    await runIngestionPipeline(versionId);
+    await processVersion(versionId);
     expect(mockEmbedContent).toHaveBeenCalledTimes(1);
 
     const detail = await request(app)

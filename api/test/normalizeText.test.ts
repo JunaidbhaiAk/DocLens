@@ -25,10 +25,9 @@ vi.mock("../src/lib/llm.js", () => ({
 import { retrieveChunks } from "../src/chat/retrieval.js";
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
-import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { normalizeText } from "../src/lib/normalizeText.js";
 import { prisma } from "../src/lib/prisma.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { resetDb, signupUser, processVersion } from "./helpers.js";
 
 describe("TECH-06 F14: normalizeText", () => {
   const table: Array<[string, string, string]> = [
@@ -80,7 +79,7 @@ describe("TECH-06 F14: keyword search matches across look-alike characters", () 
       .set("Origin", env.WEB_ORIGIN)
       .set("Cookie", user.cookies)
       .attach("file", Buffer.from(text, "utf8"), "policy.md");
-    await runIngestionPipeline(up.body.latestVersion.id as string);
+    await processVersion(up.body.latestVersion.id as string);
     return user;
   }
 

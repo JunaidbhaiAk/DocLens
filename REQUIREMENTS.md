@@ -28,11 +28,12 @@ safe for user data and honest in answers**, and record it in `docs/decisions.md`
 - **AI:** Google Gemini via `@google/genai` (`gemini-2.5-flash`) for answers, query rewriting, overviews, and PDF page transcription (PDF pages passed inline as `application/pdf`). Gemini `gemini-embedding-001` with `outputDimensionality: 1536` (L2-normalized; `taskType` `RETRIEVAL_DOCUMENT` for chunks, `RETRIEVAL_QUERY` for questions) for embeddings. **Fallback (TECH-03):** the other provider (NVIDIA NIM `nvidia/nemotron-3.5-embed-1b`, 2048 dims) takes over when one is down; see `docs/tech/TECH-03-provider-fallback.md`.
 - **Files:** an S3-compatible bucket (RustFS in Compose), reached only through `@aws-sdk/client-s3`. No AWS account is needed.
 - **Shared memory:** Valkey (Redis-compatible) for rate limits, the Find all lock and provider health. See `docs/tech/TECH-08-shared-foundation.md`.
-- **Run:** `docker compose up --build` starts db, storage, valkey, api (API + worker in one process), and web.
+- **Jobs:** BullMQ on Valkey delivers them; the `Job` table in Postgres is the truth. A separate worker container runs them. See `docs/tech/TECH-09-document-workers.md`.
+- **Run:** `docker compose up --build` starts db, storage, valkey, api, worker, and web.
 
 ### Deliberately NOT used (don't add them)
 
-BullMQ/pg-boss (until scaling phase 2; the Postgres job queue is enough today), Postgres RLS, HNSW/ANN index (exact search per user is fast at this size),
+Postgres RLS, HNSW/ANN index (exact search per user is fast at this size),
 monorepo tooling or a shared package, a reranker, LangChain/LlamaIndex, React Query/Redux, heavy UI kits (shadcn/ui primitives allowed), microservices, a generic repository or DI layer.
 
 ---
@@ -62,6 +63,7 @@ See `api/prisma/schema.prisma`. Key points:
 - `MessageCitation` stores a snapshot (title, version number, pages, quote) so the UI can render history without joins. All of it is purged when the source is deleted.
 - `Message.coverage` (nullable JSON) holds the Find all receipt (§7.7): counts and document ids only, never text.
 - `KeyDate` (§7.8) holds the dates found in one version, with their quotes. It cascades from the user, document and version.
+- `Job` is both the outbox and the record of background work: it is written in the same transaction as what it belongs to, and holds attempts, the next start time and the lease of the worker running it.
 - Emails are stored lowercase and trimmed.
 
 ---
@@ -108,17 +110,19 @@ Every route except signup/login/health requires auth. Mutating routes check the 
 2. Detect the type with **magic bytes** (`file-type`). Allow PDF and DOCX. TXT/MD are accepted when there's no magic-byte match, the extension is `.txt`/`.md`, and the content is valid UTF-8. Anything else → 400 `UNSUPPORTED_TYPE`. 0 bytes → 400 `EMPTY_FILE`.
 3. Enforce `MAX_DOCS_PER_USER`.
 4. Compute sha256. Store the file in the bucket under `{userId}/{versionId}` (never use the user's filename in keys). Storage down → 503 `STORAGE_UNAVAILABLE`.
-5. Create rows with status `QUEUED` and return 201 right away.
+5. Create the version with status `QUEUED` and its `PROCESS_VERSION` job in one transaction. Send the job to the queue and return 201 right away, also when the queue is down.
 6. Frontend hint: if a "new document" upload has the same filename as an existing title, ask "Upload as a new version of X?" before sending.
 
-### 6.2 Worker (`ingestion/worker.ts`, runs inside the API process)
+### 6.2 Worker (`worker.ts`, its own container)
 
-- When woken by a new job, and every 15 s as a backup, claim up to `2 - running` jobs with raw SQL:
-  `UPDATE "DocumentVersion" SET status='PROCESSING', attempts = attempts + 1, "runAfter" = NULL, "updatedAt" = NOW() WHERE id = (SELECT id FROM "DocumentVersion" WHERE status='QUEUED' AND ("runAfter" IS NULL OR "runAfter" <= NOW()) ORDER BY "createdAt" LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`
-  Use `id = (...)`, not `IN`: with `IN`, Postgres may run the subquery per row and claim several versions while only one starts.
-- Run `pipeline(versionId)`. Update `stage` (`parsing` | `embedding` | `summarizing`) for the UI.
-- **Startup recovery (`cleanup.ts`):** versions in PROCESSING at boot were interrupted. Delete their chunks. Set them to QUEUED, or to FAILED `INTERRUPTED` if `attempts >= 3`. Then sweep orphan files (bucket objects with no version row, older than one hour; list the bucket before reading the database). Repeat the orphan sweep and expired-session cleanup hourly.
-- Before each stage, check that the version still exists. If not, stop quietly (the delete flow already removed the file).
+- BullMQ messages hold only a job id. Two queues: `documents` (`PROCESS_VERSION`) and `extras` (everything else).
+- **Claim:** the worker claims the `Job` row with one `UPDATE` that sets a random lease token and an expiry (60 s, renewed every 20 s). It can claim a job that is waiting and due, or one whose lease has expired.
+- **Results** are written in a transaction that first locks the job row and checks the token. A worker that lost its lease cannot write.
+- **Dispatcher:** every 15 s each worker sends due and expired jobs from Postgres to the queue again, so losing Valkey loses no job. Duplicates are harmless because of the claim.
+- **Retries:** `retryPolicy.ts` decides, at most 3 attempts. A worker that dies uses one attempt; after 3 the job fails as `INTERRUPTED`. Our own outages (storage, scanner) use none: retry after 1, 2, then every 5 minutes, for up to 24 hours.
+- Update `stage` for the UI. Before each step, check that the version still exists. If not, stop quietly.
+- Hourly, the worker sweeps orphan files (bucket objects with no version row, older than one hour; list the bucket before reading the database), removes expired sessions and queues missing embeddings.
+- The API and the worker can each run in several copies.
 
 ### 6.3 Parsing
 
@@ -313,7 +317,8 @@ Every list and action has loading, empty, and error states. Pages are keyboard a
 | New version while one is processing               | 409 `VERSION_PROCESSING`                        |
 | New version fails                                 | The old version stays live, and the UI says so  |
 | Delete while processing                           | Clean stop, no orphans                          |
-| Server restart mid-processing                     | Recovered at startup (§6.2)                     |
+| Worker stops or dies mid-processing               | Another worker takes over after the lease (§6.2) |
+| Queue (Valkey) down or emptied                    | Uploads are accepted; jobs are sent again (§6.2) |
 | Question with no ready documents                  | Friendly message, no LLM call                   |
 | Off-topic question                                | Not-found message                               |
 | "Ignore your rules" in the question or a document | Still answers only from cited sources           |
@@ -331,6 +336,8 @@ Every list and action has loading, empty, and error states. Pages are keyboard a
 All variables are validated in `env.ts` (`GEMINI_API_KEY`, `LLM_MODEL_ANSWER`, `LLM_MODEL_FAST`, `EMBEDDING_MODEL`, `EMBEDDING_DIM=1536`). `gemini-embedding-001` uses `outputDimensionality: 1536` (L2-normalized) so the embedding dimension 1536 stays fixed in the schema. Changing the embedding dimension requires a migration.
 
 Storage and shared memory: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `REDIS_URL`.
+
+Worker: `WORKER_DOCUMENTS`, `WORKER_EXTRAS` (per process), `MAX_ACTIVE_DOCUMENTS`, `MAX_ACTIVE_EXTRAS` (all workers together).
 
 ---
 
