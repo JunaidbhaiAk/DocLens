@@ -34,6 +34,7 @@ import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { AppError } from "../src/lib/errors.js";
 import { prisma } from "../src/lib/prisma.js";
 import { resetDb, signupUser } from "./helpers.js";
+import { TEST_FILES_DIR } from "./testFilesDir.js";
 
 const UNREAD_MESSAGE = "Scanned pages couldn't be read right now. Please try again later.";
 const mutableEnv = env as unknown as { MAX_VISION_PAGES: number; VISION_IMAGE_COVERAGE: number };
@@ -59,8 +60,8 @@ async function buildPdf(pages: Array<"blank" | "text">): Promise<Buffer> {
 }
 
 async function writePdf(name: string, buf: Buffer): Promise<string> {
-  await mkdir(env.UPLOAD_DIR, { recursive: true });
-  const path = join(env.UPLOAD_DIR, name);
+  await mkdir(TEST_FILES_DIR, { recursive: true });
+  const path = join(TEST_FILES_DIR, name);
   await writeFile(path, buf);
   return path;
 }

@@ -330,7 +330,7 @@ Every list and action has loading, empty, and error states. Pages are keyboard a
 
 All variables are validated in `env.ts` (`GEMINI_API_KEY`, `LLM_MODEL_ANSWER`, `LLM_MODEL_FAST`, `EMBEDDING_MODEL`, `EMBEDDING_DIM=1536`). `gemini-embedding-001` uses `outputDimensionality: 1536` (L2-normalized) so the embedding dimension 1536 stays fixed in the schema. Changing the embedding dimension requires a migration.
 
-Storage and shared memory: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `REDIS_URL`. `UPLOAD_DIR` is read only by the one-time file move.
+Storage and shared memory: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `REDIS_URL`.
 
 ---
 

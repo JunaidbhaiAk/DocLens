@@ -10,8 +10,6 @@ const envSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((v) => v === "true"),
-  // Only the one-time file move reads this folder; files live in the S3 bucket (TECH-08).
-  UPLOAD_DIR: z.string().min(1).default("./uploads"),
   S3_ENDPOINT: z.string().url().default("http://localhost:19000"),
   S3_REGION: z.string().min(1).default("us-east-1"),
   S3_BUCKET: z.string().min(3).default("doclens"),

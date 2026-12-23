@@ -1,6 +1,6 @@
 # TECH-08: Shared foundation (scaling phase 1)
 
-**Status:** APPROVED by the owner on 2026-12-23 (section 9, with RustFS as the storage), built and checked on 2026-12-23. Open: removing the old upload volume and then the `migrate-files` step
+**Status:** APPROVED by the owner on 2026-12-23 (section 9, with RustFS as the storage), built and checked on 2026-12-23
 **Goal:** move everything that lives inside one API process or on one disk to shared services, so later phases can run
 several copies. Users see no change, except fairer login limits.
 
@@ -48,13 +48,8 @@ Image versions are pinned. Neither container publishes a port to the host, and t
 
 ### Moving existing files
 
-- A one-shot `migrate-files` step runs before the API starts, like `migrate` does for the database.
-- For every version in the database it copies the file, reads it back and compares its SHA-256 with the stored one.
-  It can be run again safely and skips files already moved.
-- Any mismatch stops the start with a clear message. A file already missing from the old volume is reported and skipped.
-- The old volume is mounted read-only and never changed by the step.
-- **The old volume must then be removed.** It still holds copies of documents that users may delete later, which would
-  break the deletion promise. This is a separate manual step, done only with the owner's OK after checking.
+Done and removed. All 60 files were copied and checked on 2026-12-23. The owner then chose to start with an empty
+database and bucket, so the old volume and the move step are gone.
 
 ## 4. Rate limits
 
@@ -79,8 +74,7 @@ Image versions are pinned. Neither container publishes a port to the host, and t
 ## 6. Settings
 
 `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `REDIS_URL`.
-Compose supplies local values, so `docker compose up --build` still works with no extra setup. `UPLOAD_DIR` is used only
-by the move step.
+Compose supplies local values, so `docker compose up --build` still works with no extra setup.
 
 ## 7. Not in this phase
 

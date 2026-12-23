@@ -60,6 +60,7 @@ import { runIngestionPipeline } from "../src/ingestion/pipeline.js";
 import { wakeIngestionWorker } from "../src/ingestion/worker.js";
 import { prisma } from "../src/lib/prisma.js";
 import { resetDb, signupUser } from "./helpers.js";
+import { TEST_FILES_DIR } from "./testFilesDir.js";
 
 describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & Worker Wake", () => {
   beforeEach(async () => {
@@ -122,8 +123,8 @@ describe("Phase 1 Close-out (C4) — Parallel Summary, Degrade, Vision Order & W
     pdfDoc.addPage([595, 842]).drawText("p2", { x: 50, y: 750, size: 12, font });
     const bytes = Buffer.from(await pdfDoc.save());
 
-    const tmpPath = join(env.UPLOAD_DIR, "vision-order-test.pdf");
-    await import("node:fs/promises").then((fs) => fs.mkdir(env.UPLOAD_DIR, { recursive: true }));
+    const tmpPath = join(TEST_FILES_DIR, "vision-order-test.pdf");
+    await import("node:fs/promises").then((fs) => fs.mkdir(TEST_FILES_DIR, { recursive: true }));
     await writeFile(tmpPath, bytes);
 
     let callIdx = 0;

@@ -16,6 +16,7 @@ vi.mock("@google/genai", () => ({
 import { env } from "../src/env.js";
 import { parsePdf } from "../src/ingestion/parsePdf.js";
 import { resetProviderHealth } from "../src/lib/providerHealth.js";
+import { TEST_FILES_DIR } from "./testFilesDir.js";
 
 const MIXED_FIXTURE = fileURLToPath(new URL("./fixtures/mixed-text-image.pdf", import.meta.url));
 const SCANNED_FIXTURE = fileURLToPath(new URL("./fixtures/scanned-sample.pdf", import.meta.url));
@@ -28,8 +29,8 @@ const keys = ["GEMINI_API_KEY", "OPENAI_API_KEY", "VISION_IMAGE_COVERAGE"];
 const orig = Object.fromEntries(keys.map((key) => [key, mutableEnv[key]]));
 
 async function writePdf(name: string, pdf: PDFDocument): Promise<string> {
-  await mkdir(env.UPLOAD_DIR, { recursive: true });
-  const path = join(env.UPLOAD_DIR, name);
+  await mkdir(TEST_FILES_DIR, { recursive: true });
+  const path = join(TEST_FILES_DIR, name);
   await writeFile(path, Buffer.from(await pdf.save()));
   return path;
 }

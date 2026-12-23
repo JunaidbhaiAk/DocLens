@@ -12,8 +12,8 @@ export const s3 = new S3Client({
   // Attempts include the first one.
   maxAttempts: 3,
   requestHandler: {
-    // Storage is on the same network, and a user may be waiting for all three attempts.
-    connectionTimeout: 1_000,
+    // 1 s was too short on a busy machine: all three attempts failed although storage was up.
+    connectionTimeout: 3_000,
     // Until the response headers arrive (an upload is at most MAX_FILE_MB). Without the flag the
     // SDK only warns and keeps waiting.
     requestTimeout: 30_000,
