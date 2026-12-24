@@ -73,6 +73,13 @@ export async function queueVersionJob(versionId: string): Promise<string> {
   return job.id;
 }
 
+export async function markVersionScanned(versionId: string): Promise<void> {
+  await prisma.documentVersion.update({
+    where: { id: versionId },
+    data: { scannedAt: new Date() },
+  });
+}
+
 export async function processVersion(versionId: string): Promise<void> {
   await runJobNow(await queueVersionJob(versionId));
 }

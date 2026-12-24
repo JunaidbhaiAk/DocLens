@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { beforeEach } from "vitest";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
+import { ensureSharedFakeScanner } from "./fakeScanner.js";
 
 function loadRootEnvIfPresent(): void {
   const envPath = resolve(process.cwd(), "..", ".env");
@@ -48,6 +48,10 @@ process.env.S3_ACCESS_KEY_ID = "doclens-test";
 process.env.S3_SECRET_ACCESS_KEY = "doclens-test-secret";
 process.env.S3_FORCE_PATH_STYLE = "true";
 process.env.REDIS_URL = `${process.env.TEST_REDIS_URL ?? "redis://localhost:16379"}/${/\d+$/.exec(testDbName)?.[0] ?? "0"}`;
+// Started before env.ts loads so every test talks to the fake scanner over TCP, never ClamAV.
+const fakeScanner = await ensureSharedFakeScanner();
+process.env.SCANNER_HOST = fakeScanner.host;
+process.env.SCANNER_PORT = String(fakeScanner.port);
 
 // The provider breaker is module state; a test that trips it must not poison the next one.
 beforeEach(async () => {

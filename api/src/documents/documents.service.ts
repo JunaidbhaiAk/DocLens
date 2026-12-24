@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { env } from "../env.js";
+import { FILE_INFECTED_MESSAGE } from "../ingestion/scanStep.js";
 import { parseStoredWatchOuts } from "../ingestion/watchOuts.js";
 import { notifyJob } from "../jobs/queue.js";
 import { createJobInTx, findLatestJob } from "../jobs/jobStore.js";
@@ -261,6 +262,7 @@ export async function getDocumentDetail(userId: string, documentId: string) {
           mimeType: true,
           sizeBytes: true,
           pageCount: true,
+          scannedAt: true,
           parseStats: true,
           overview: true,
           watchOuts: true,
@@ -327,6 +329,7 @@ export async function getDocumentDetail(userId: string, documentId: string) {
       mimeType: v.mimeType,
       sizeBytes: v.sizeBytes,
       pageCount: v.pageCount,
+      scannedAt: v.scannedAt,
       parseStats: v.parseStats,
       ...readNoticesFromParseStats(v.parseStats),
       overview: v.overview,
@@ -348,13 +351,35 @@ export async function getOwnedVersionFile(
 ) {
   const version = await prisma.documentVersion.findFirst({
     where: { id: versionId, documentId, userId },
-    select: { id: true, storageKey: true, mimeType: true, sizeBytes: true },
+    select: {
+      id: true,
+      storageKey: true,
+      mimeType: true,
+      sizeBytes: true,
+      scannedAt: true,
+      errorCode: true,
+    },
   });
 
   if (!version) {
     throw new AppError(404, "NOT_FOUND", "Document version not found.");
   }
-  return version;
+  if (version.errorCode === "FILE_INFECTED") {
+    throw new AppError(410, "FILE_INFECTED", FILE_INFECTED_MESSAGE);
+  }
+  if (!version.scannedAt) {
+    throw new AppError(
+      409,
+      "FILE_NOT_SCANNED",
+      "This file is still being checked for viruses. Please try again in a moment.",
+    );
+  }
+  return {
+    id: version.id,
+    storageKey: version.storageKey,
+    mimeType: version.mimeType,
+    sizeBytes: version.sizeBytes,
+  };
 }
 
 export async function deleteDocument(userId: string, documentId: string): Promise<void> {

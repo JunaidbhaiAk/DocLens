@@ -137,6 +137,8 @@ model DocumentVersion {
   mimeType      String
   sizeBytes     Int
   sha256        String
+  /// When the virus scan found the file clean. Until then nothing may open it.
+  scannedAt     DateTime?
   pageCount     Int?
   parseStats    Json?
   overview      Json?

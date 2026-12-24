@@ -16,13 +16,15 @@ Private document Q&A workspace built from scratch with retrieval-augmented gener
 
    Edit `.env` and set `GEMINI_API_KEY=...` (all other defaults work out of the box).
 
-2. Build and start PostgreSQL (with `pgvector`), the file storage, Valkey, the Express API, the document worker, and the Next.js web app:
+2. Build and start PostgreSQL (with `pgvector`), the file storage, Valkey, the virus scanner, the Express API, the document worker, and the Next.js web app:
 
    ```bash
    docker compose up --build
    ```
 
 3. Open [http://localhost:3000](http://localhost:3000), sign up for an account, upload PDF / DOCX / TXT / MD files, and ask questions.
+
+> **Memory note:** the virus scanner (ClamAV) needs about 1 GB of memory. Documents uploaded in its first minute wait and start by themselves.
 
 > **Port note:** `docker-compose.yml` exposes Postgres on host port `5434` by default (`DB_HOST_PORT=5434`) to avoid colliding with any local Postgres on `5432`, while containers talk over `db:5432`.
 
@@ -41,6 +43,8 @@ flowchart LR
   Valkey -->|"Job messages"| Worker["worker container (documents and extras queues)"]
   Worker -->|"Claims jobs, writes results"| Db
   Worker -->|"Read uploaded files"| Files
+  Worker -->|"Scan before opening"| Scanner["scanner (ClamAV)"]
+  Worker -->|"Open PDF and Word files"| Parser["locked-down process, one per request"]
   Worker -->|"Page transcription, overview, embeddings"| Gemini["Google Gemini (@google/genai)"]
   Api -->|"Query rewrite, streaming answers, query embed"| Gemini
 ```
@@ -66,7 +70,8 @@ flowchart LR
 
 - **Upload validation:** `multer` writes uploads to a temp file (`MAX_FILE_MB=10`), `file-type` verifies magic bytes for PDF/DOCX, and `.txt`/`.md` files require valid UTF-8 with no null bytes. Files go to a private S3-compatible bucket under `{userId}/{versionId}` (never using user filenames) and start `QUEUED`. (`MAX_DOCS_PER_USER=20`, `MAX_PAGES=50`, `MAX_VISION_PAGES=10`, `VISION_IMAGE_COVERAGE=0.25`, `MAX_CHUNKS_PER_DOC=100`.)
 - **Worker & recovery:** An upload creates its version and a `Job` row in one transaction, then sends the job id through BullMQ on Valkey to the separate `worker` container. Postgres is the truth and the queue only delivers: every 15 seconds the worker sends again whatever is due, so losing Valkey loses no job. A worker holds a job for 60 seconds at a time and renews that every 20; if it dies, another one takes the job over, and the old one can no longer write. After three interrupted runs the document fails with `INTERRUPTED`. Waiting for our own storage does not use up attempts. More workers can run side by side (`docker compose up -d --scale worker=2`), and `MAX_ACTIVE_DOCUMENTS` / `MAX_ACTIVE_EXTRAS` cap what they do together. The worker also sweeps orphan files and expired sessions at startup and hourly.
-- **Parsing:**
+- **Virus scan:** the worker sends each file to ClamAV before anything opens it. An infected file is deleted and its version fails with `FILE_INFECTED`; while the scanner is down, documents wait.
+- **Parsing** (PDF and Word files are opened only in a separate process without network, file writes, child processes or API keys, limited to 512 MB and 120 s):
   - **PDF (`parsePdf.ts`):** `pdfjs-dist` (`4.10.38`) extracts text per page and marks headings (`>= 1.25×` median font height). Scanned (`< 20` non-space chars) or table-like pages (`>= 4` multi-gap lines or `> 40%` numeric tokens) are extracted with `pdf-lib` and sent inline as `application/pdf` to Gemini (`PROMPTS.transcribePage`). If Gemini is unavailable the page is rendered to PNG and read by NIM vision instead, and only if both fail does it fall back to the extracted text.
   - **DOCX (`parseDocx.ts`):** `mammoth` → HTML table normalization → `turndown` + `turndown-plugin-gfm` → Markdown tables (`pageStart`/`pageEnd` null).
   - **TXT/MD (`parseText.ts`):** UTF-8 with BOM stripped as page 1.
@@ -146,7 +151,7 @@ Full decision log lives in [docs/decisions.md](docs/decisions.md). Key trade-off
 
 ### Integration & Unit Tests (`api`)
 
-Start the throwaway storage and Valkey first (nothing in them is kept): `docker compose -f docker-compose.test.yml up -d --wait`.
+Start the throwaway storage and Valkey first (nothing in them is kept): `docker compose -f docker-compose.test.yml up -d --wait`. The tests bring their own stand-in for the virus scanner; to run the worker outside Docker, add `--profile scan`.
 
 Also requires Postgres with `pgvector` reachable at `TEST_DATABASE_URL` (e.g., `postgresql://doclens:doclens@localhost:5434/doclens_test` with migrations applied):
 
@@ -155,7 +160,7 @@ cd api
 npm run typecheck && npm test
 ```
 
-Current suite: **41 test files, 325 tests passing** (unit + Postgres integration tests covering auth, upload, chunker, ingestion, retrieval, citations, chat/steps/SSE, folders, limits, isolation, versioning, deletion, edge cases, F1/F2/F3/F4, and TECH-03–TECH-06).
+Current suite: **59 test files, 609 tests passing** (unit + Postgres integration tests covering auth, upload, chunker, ingestion, retrieval, citations, chat/steps/SSE, folders, limits, isolation, versioning, deletion, edge cases, F1/F2/F3/F4, and TECH-03–TECH-06).
 
 Web typecheck:
 

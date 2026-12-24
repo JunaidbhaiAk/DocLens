@@ -43,9 +43,13 @@ export async function enqueueEmbedBackfills(): Promise<void> {
 async function removeOrphans(keys: string[]): Promise<number> {
   const versions = await prisma.documentVersion.findMany({
     where: { storageKey: { in: keys } },
-    select: { storageKey: true },
+    select: { storageKey: true, errorCode: true },
   });
-  const known = new Set(versions.map((v) => v.storageKey));
+  // An infected version does not protect its file: this finishes a removal that failed. Filtered here
+  // because `not` in the query would also skip every version without an error, and delete its file.
+  const known = new Set(
+    versions.filter((v) => v.errorCode !== "FILE_INFECTED").map((v) => v.storageKey),
+  );
   let removed = 0;
   for (const key of keys) {
     if (!known.has(key) && (await removeFileIfExists(key))) removed++;

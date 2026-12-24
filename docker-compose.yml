@@ -53,6 +53,26 @@ services:
       timeout: 5s
       retries: 10
 
+  # Checks every uploaded file for viruses before the worker opens it. No published port. Uses about 1 GB of
+  # memory. Downloads new virus lists by itself; files never leave it.
+  scanner:
+    image: clamav/clamav-debian:stable
+    # clamd is the main process, unlike in the image's own command, so that a crash restarts the container.
+    command: ["sh", "-c", "freshclam --daemon --foreground --stdout --user=clamav --checks=4 & exec clamd --foreground"]
+    init: true
+    environment:
+      # Loading a new list next to the old one would take a second gigabyte. Scans wait a little instead.
+      CLAMD_CONF_ConcurrentDatabaseReload: "no"
+    volumes:
+      - virusdb:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 4
+      start_period: 120s
+    restart: unless-stopped
+
   api:
     build:
       context: ./api
@@ -79,6 +99,8 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-doclens-local-secret}
       S3_FORCE_PATH_STYLE: "true"
       REDIS_URL: redis://valkey:6379
+      SCANNER_HOST: scanner
+      SCANNER_PORT: 3310
       WORKER_DOCUMENTS: ${WORKER_DOCUMENTS:-2}
       WORKER_EXTRAS: ${WORKER_EXTRAS:-3}
       MAX_ACTIVE_DOCUMENTS: ${MAX_ACTIVE_DOCUMENTS:-4}
@@ -140,10 +162,19 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
+      # Only started: it needs most of a minute, and until it answers documents wait.
+      scanner:
+        condition: service_started
     environment: *api-env
     command: ["node", "dist/worker.js"]
     # Without it node is process 1 and ignores a stop signal that comes before its handler is set.
     init: true
+    # It opens files from strangers, so it can change nothing but its own temporary folder.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     # Longer than the worker's own 60 s limit for finishing running jobs.
     stop_grace_period: 75s
     healthcheck:
@@ -170,3 +201,4 @@ services:
 volumes:
   pgdata:
   files:
+  virusdb:

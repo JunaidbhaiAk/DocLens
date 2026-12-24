@@ -20,6 +20,9 @@ const envSchema = z.object({
     .default("true")
     .transform((v) => v === "true"),
   REDIS_URL: z.string().url().default("redis://localhost:16379"),
+  // ClamAV. Only the worker talks to it.
+  SCANNER_HOST: z.string().min(1).default("localhost"),
+  SCANNER_PORT: z.coerce.number().int().positive().default(13310),
   // Jobs one worker process runs at a time.
   WORKER_DOCUMENTS: z.coerce.number().int().positive().default(2),
   WORKER_EXTRAS: z.coerce.number().int().positive().default(3),

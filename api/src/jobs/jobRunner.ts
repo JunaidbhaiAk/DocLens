@@ -21,6 +21,7 @@ import {
   isTerminalQuotaError,
   MAX_BACKGROUND_ATTEMPTS,
 } from "../lib/retryPolicy.js";
+import { getStorageKey, removeFileIfExists } from "../lib/storage.js";
 import {
   type ClaimedJob,
   claimJob,
@@ -58,7 +59,7 @@ const HANDLERS: Record<JobType, Handler> = {
 // last attempt (a later one often succeeds) and on the last one only when nothing else was read.
 const RETRYABLE_INGESTION_CODES = new Set(["EMBEDDING_FAILED", "AI_UNAVAILABLE", "VISION_UNAVAILABLE"]);
 /** Our own services being down is not the job's fault: these waits use up no attempts. */
-const OWN_OUTAGE_CODES = new Set(["STORAGE_UNAVAILABLE"]);
+const OWN_OUTAGE_CODES = new Set(["STORAGE_UNAVAILABLE", "SCANNER_UNAVAILABLE"]);
 const OUTAGE_DELAYS_MS = { first: 60_000, second: 120_000, later: 300_000 };
 /** Waited longer than this, the outage is past its second delay. */
 const OUTAGE_LATER_AFTER_MS = 150_000;
@@ -111,6 +112,10 @@ async function fail(job: ClaimedJob, failure: Failure): Promise<void> {
     if (job.type === "WATCH_OUTS") await markWatchOutsUnavailableIfNull(tx, job.userId, job.targetId);
     if (job.type === "CHANGE_SUMMARY") await markChangeSummaryUnavailable(tx, job.userId, job.targetId);
   });
+  // After the commit: from then on the hourly sweep finishes a removal that fails here.
+  if (failure.code === "FILE_INFECTED") {
+    await removeFileIfExists(getStorageKey(job.userId, job.targetId));
+  }
   logger.warn(
     { jobId: job.id, type: job.type, targetId: job.targetId, errorCode: failure.code },
     "Background job failed",

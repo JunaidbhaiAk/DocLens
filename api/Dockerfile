@@ -26,5 +26,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/dist ./dist
 
+# Nothing in the image has to be written while it runs.
+USER node
 EXPOSE 4000
 CMD ["node", "dist/server.js"]

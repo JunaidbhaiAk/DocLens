@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ApiError, apiDelete } from "@/lib/api";
+import { fileBlockedReason } from "@/lib/fileScan";
 import type { DocumentVersionDetailDto } from "@/lib/types";
 
 interface VersionListProps {
@@ -95,14 +96,16 @@ export function VersionList({
                         </Link>
                       </Button>
                     ) : null}
-                    <a
-                      href={`/api/documents/${documentId}/versions/${ver.id}/file`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs font-medium text-brand-strong underline-offset-4 hover:underline"
-                    >
-                      File
-                    </a>
+                    {fileBlockedReason(ver) ? null : (
+                      <a
+                        href={`/api/documents/${documentId}/versions/${ver.id}/file`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-xs font-medium text-brand-strong underline-offset-4 hover:underline"
+                      >
+                        File
+                      </a>
+                    )}
                     {canDelete ? (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>

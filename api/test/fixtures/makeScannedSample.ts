@@ -4,7 +4,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { PDFDocument } from "pdf-lib";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { renderPdfPageToPng } from "../../src/ingestion/renderPage.js";
+import { renderPdfPageToPng } from "../../src/parsing/renderPage.js";
 
 const source = await readFile(new URL("../../../eval/docs/security-policy.pdf", import.meta.url));
 const probe = await getDocument({ data: new Uint8Array(source), verbosity: 0 }).promise;

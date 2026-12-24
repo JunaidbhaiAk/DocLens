@@ -45,6 +45,7 @@ import {
 } from "../src/lib/storage.js";
 import {
   isStored,
+  markVersionScanned,
   resetDb,
   signupUser,
   processVersion,
@@ -287,6 +288,7 @@ describe.each([
   it("answers 503, retries ingestion later, and never blocks deletion or startup", async () => {
     const user = await signupUser("outage@example.com", "password-12345");
     const { docId, versionId } = await upload(user.cookies);
+    await markVersionScanned(versionId);
     const broken = await brokenModules();
     const unavailable = { statusCode: 503, code: "STORAGE_UNAVAILABLE" };
 

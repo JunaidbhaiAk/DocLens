@@ -15,7 +15,7 @@ vi.mock("@google/genai", () => ({
 
 import { env } from "../src/env.js";
 import { parsePdf } from "../src/ingestion/parsePdf.js";
-import { RENDER_LONG_SIDE_PX, renderPdfPageToPng } from "../src/ingestion/renderPage.js";
+import { RENDER_LONG_SIDE_PX, renderPdfPageToPng } from "../src/parsing/renderPage.js";
 import { transcribePage } from "../src/lib/llm.js";
 import { isDown, markDown } from "../src/lib/providerHealth.js";
 import { TEST_FILES_DIR } from "./testFilesDir.js";

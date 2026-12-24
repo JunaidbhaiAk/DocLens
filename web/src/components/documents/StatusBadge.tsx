@@ -12,6 +12,12 @@ interface StatusBadgeProps {
   hideReady?: boolean;
 }
 
+function processingLabel(stage: string | null): string {
+  if (!stage) return "Processing";
+  if (stage.toLowerCase() === "scanning") return "Checking for viruses";
+  return `Processing (${stage.toLowerCase()})`;
+}
+
 export function StatusBadge({
   version,
   status,
@@ -52,7 +58,7 @@ export function StatusBadge({
     return (
       <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
         <Loader2 className="size-3 shrink-0 animate-spin" />
-        <span>{effectiveStage ? `Processing (${effectiveStage.toLowerCase()})` : "Processing"}</span>
+        <span>{processingLabel(effectiveStage)}</span>
       </span>
     );
   }
