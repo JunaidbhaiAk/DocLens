@@ -17,6 +17,7 @@ import { parsePdf } from "../src/ingestion/parsePdf.js";
 import { readVisionPages } from "../src/ingestion/pdfVision.js";
 import { resetProviderHealth } from "../src/lib/providerHealth.js";
 import type { ParsedPage } from "../src/ingestion/types.js";
+import { runParser } from "../src/parsing/parserProcess.js";
 import { ENCRYPTED_PDF_TEXT, buildOwnerEncryptedPdf } from "./fixtures/makeEncryptedPdf.js";
 
 const PLAIN_PDF = fileURLToPath(new URL("./fixtures/form-blank.pdf", import.meta.url));
@@ -26,6 +27,14 @@ type GeminiPart = { text?: string; inlineData?: { mimeType: string; data: string
 function geminiParts(): GeminiPart[] {
   const request = mockGenerateContent.mock.calls[0]?.[0] as { contents: Array<{ parts: GeminiPart[] }> };
   return request.contents[0]?.parts ?? [];
+}
+
+/** Reads page 1 with vision, given what the parser process really returns for the file. */
+async function readFirstPage(buffer: Buffer, pages: ParsedPage[]) {
+  // Coverage 0 sends every page to vision.
+  const limits = { maxPages: 10, imageCoverage: 0, maxVisionPages: 1, skipPages: [] };
+  const { visionPdfs } = await runParser({ op: "pdf", file: buffer, ...limits });
+  return readVisionPages(buffer, pages, [{ page: 1, reason: "noText" }], { visionPdfs });
 }
 
 async function darkPixels(pngBase64: string): Promise<number> {
@@ -69,7 +78,7 @@ describe("TECH-07 F8: owner-password PDFs go to Gemini as an image", () => {
     const buffer = buildOwnerEncryptedPdf();
     const pages: ParsedPage[] = [{ page: 1, markdown: "" }];
 
-    const outcome = await readVisionPages(buffer, pages, [{ page: 1, reason: "noText" }]);
+    const outcome = await readFirstPage(buffer, pages);
 
     expect(outcome.visionPages).toEqual([1]);
     expect(outcome.visionProviders).toEqual({ gemini: 1, openai: 0 });
@@ -85,7 +94,7 @@ describe("TECH-07 F8: owner-password PDFs go to Gemini as an image", () => {
     const buffer = await readFile(PLAIN_PDF);
     const pages: ParsedPage[] = [{ page: 1, markdown: "" }];
 
-    await readVisionPages(buffer, pages, [{ page: 1, reason: "noText" }]);
+    await readFirstPage(buffer, pages);
 
     const [, page] = geminiParts();
     expect(page?.inlineData?.mimeType).toBe("application/pdf");
@@ -106,7 +115,7 @@ describe("TECH-07 F8: owner-password PDFs go to Gemini as an image", () => {
     Object.assign(mutableEnv, { OPENAI_API_KEY: "nvapi-test-key", LLM_MODEL_VISION_FALLBACK: "nvidia/test-vl" });
     try {
       const pages: ParsedPage[] = [{ page: 1, markdown: "" }];
-      const outcome = await readVisionPages(buildOwnerEncryptedPdf(), pages, [{ page: 1, reason: "noText" }]);
+      const outcome = await readFirstPage(buildOwnerEncryptedPdf(), pages);
       expect(outcome.visionProviders).toEqual({ gemini: 0, openai: 1 });
       expect(pages[0]?.markdown).toBe("NIM page");
       const body = JSON.parse(String(mockFetch.mock.calls[0]?.[1]?.body)) as {

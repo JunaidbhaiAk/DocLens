@@ -26,6 +26,20 @@ export interface ParsedDocument {
   parseStats: ParseStats;
 }
 
+export type VisionReason = "noText" | "table" | "image";
+
+export interface VisionCandidate {
+  page: number;
+  reason: VisionReason;
+}
+
+/** A page with fewer non-space characters than this has no usable text layer. */
+export const MIN_TEXT_CHARS = 20;
+
+export function countNonSpace(text: string): number {
+  return text.replace(/\s+/g, "").length;
+}
+
 export class IngestionError extends Error {
   readonly code: string;
 
@@ -44,10 +58,10 @@ export interface VisionRead {
 
 /** Some pages could not be read for now; carries the ones that were. */
 export class VisionRetryError extends IngestionError {
-  constructor(
-    message: string,
-    readonly read: VisionRead,
-  ) {
+  readonly read: VisionRead;
+
+  constructor(message: string, read: VisionRead) {
     super("VISION_UNAVAILABLE", message);
+    this.read = read;
   }
 }

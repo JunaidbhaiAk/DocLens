@@ -46,6 +46,7 @@ import {
   formatRelativeDate,
   pageReadNotices,
 } from "@/lib/format";
+import { fileBlockedReason } from "@/lib/fileScan";
 import type {
   CitationDto,
   ConversationDto,
@@ -314,6 +315,7 @@ export default function DocumentDetailPage() {
     latestVersion?.status === "FAILED" &&
     doc.currentVersionId !== null &&
     latestVersion.id !== doc.currentVersionId;
+  const blockedReason = currentVersion ? fileBlockedReason(currentVersion) : null;
   const overview = currentVersion?.overview ?? null;
   const mimeType = currentVersion?.mimeType ?? "";
   const isPdf = mimeType === "application/pdf";
@@ -603,7 +605,13 @@ export default function DocumentDetailPage() {
         </TabsContent>
 
         <TabsContent value="preview">
-          {currentVersion && isPdf ? (
+          {currentVersion && blockedReason ? (
+            <div className="rounded-[14px] border border-border bg-card p-6">
+              <p role="status" className="text-center text-[13px] text-muted-foreground">
+                {blockedReason}
+              </p>
+            </div>
+          ) : currentVersion && isPdf ? (
             <div className="rounded-[14px] border border-border bg-card p-4">
               <PdfViewer documentId={doc.id} versionId={currentVersion.id} initialPage={1} />
             </div>

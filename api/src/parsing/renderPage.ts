@@ -13,22 +13,12 @@ const pdfjsDir = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/pack
 const STANDARD_FONTS_URL = join(pdfjsDir, "standard_fonts") + "/";
 const CMAPS_URL = join(pdfjsDir, "cmaps") + "/";
 
-// ponytail: one render at a time per process (RULES §11) so parallel vision workers never hold several
-// full-size bitmaps at once. Renders take ~250 ms against ~2 s vision calls, so the calls stay parallel.
-let renderQueue: Promise<unknown> = Promise.resolve();
-
 /**
- * Render one PDF page to a base64 PNG for the NIM vision fallback. In memory only, never on disk.
+ * Render one PDF page to a base64 PNG for vision. In memory only, never on disk.
  * pdfjs loads the same @napi-rs/canvas module for its own Node canvas factory, so the canvas we draw
  * into and the ones pdfjs creates internally (masks, patterns) are compatible.
  */
-export function renderPdfPageToPng(pdfBuffer: Buffer, pageIndex: number): Promise<string> {
-  const run = renderQueue.then(() => renderNow(pdfBuffer, pageIndex));
-  renderQueue = run.catch(() => undefined);
-  return run;
-}
-
-async function renderNow(pdfBuffer: Buffer, pageIndex: number): Promise<string> {
+export async function renderPdfPageToPng(pdfBuffer: Buffer, pageIndex: number): Promise<string> {
   const loadingTask = getDocument({
     data: new Uint8Array(pdfBuffer),
     standardFontDataUrl: STANDARD_FONTS_URL,

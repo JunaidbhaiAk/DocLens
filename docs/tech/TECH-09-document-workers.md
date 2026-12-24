@@ -1,6 +1,6 @@
 # TECH-09: Document workers (scaling phase 2)
 
-**Status:** APPROVED by the owner on 2026-12-23. Two of three pull requests done (queue, lease and worker container; separate steps)
+**Status:** APPROVED by the owner on 2026-12-23. All three pull requests done (queue, lease and worker container; separate steps; virus scan and locked-down parsing)
 **Goal:** documents are processed outside the API, a crash loses no work, and several copies of the API and the worker
 can run together. Users can ask questions sooner, and a failed summary repairs itself.
 

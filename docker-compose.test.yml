@@ -21,6 +21,13 @@ services:
       timeout: 3s
       retries: 20
 
+  # The tests use a stand-in. This one is for running the worker outside Docker: add --profile scan.
+  scanner:
+    image: clamav/clamav-debian:stable
+    profiles: ["scan"]
+    ports:
+      - "127.0.0.1:13310:3310"
+
   valkey:
     image: valkey/valkey:9-alpine
     command: ["valkey-server", "--save", "", "--appendonly", "no"]

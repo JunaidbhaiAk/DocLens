@@ -29,7 +29,8 @@ safe for user data and honest in answers**, and record it in `docs/decisions.md`
 - **Files:** an S3-compatible bucket (RustFS in Compose), reached only through `@aws-sdk/client-s3`. No AWS account is needed.
 - **Shared memory:** Valkey (Redis-compatible) for rate limits, the Find all lock and provider health. See `docs/tech/TECH-08-shared-foundation.md`.
 - **Jobs:** BullMQ on Valkey delivers them; the `Job` table in Postgres is the truth. A separate worker container runs them. See `docs/tech/TECH-09-document-workers.md`.
-- **Run:** `docker compose up --build` starts db, storage, valkey, api, worker, and web.
+- **Virus scan:** ClamAV in its own container, reached over its TCP protocol without a package. It uses about 1 GB of memory.
+- **Run:** `docker compose up --build` starts db, storage, valkey, scanner, api, worker, and web.
 
 ### Deliberately NOT used (don't add them)
 
@@ -63,6 +64,7 @@ See `api/prisma/schema.prisma`. Key points:
 - `MessageCitation` stores a snapshot (title, version number, pages, quote) so the UI can render history without joins. All of it is purged when the source is deleted.
 - `Message.coverage` (nullable JSON) holds the Find all receipt (§7.7): counts and document ids only, never text.
 - `KeyDate` (§7.8) holds the dates found in one version, with their quotes. It cascades from the user, document and version.
+- `DocumentVersion.scannedAt` is when the virus scan found the file clean. While it is empty, nothing opens the file.
 - `ParsedText` holds the text read from a version's file while its jobs may still need it (§6.2).
 - `Job` is both the outbox and the record of background work: it is written in the same transaction as what it belongs to, and holds attempts, the next start time and the lease of the worker running it.
 - Emails are stored lowercase and trimmed.
@@ -91,7 +93,7 @@ Every route except signup/login/health requires auth. Mutating routes check the 
 | DELETE | `/documents/:id`                          | Hard delete + redaction (§8)                                                                                              |
 | POST   | `/documents/:id/versions`                 | multipart `file` → new version. 409 if a version is already processing. 409 if identical (sha256) to the current version. |
 | DELETE | `/documents/:id/versions/:versionId`      | Only SUPERSEDED or FAILED versions. To remove the current version, delete the document.                                   |
-| GET    | `/documents/:id/versions/:versionId/file` | Streams the original. `Content-Type` from the DB, `nosniff`, inline.                                                      |
+| GET    | `/documents/:id/versions/:versionId/file` | Streams the original. `Content-Type` from the DB, `nosniff`, inline. 409 `FILE_NOT_SCANNED` until the virus scan is done, 410 `FILE_INFECTED` if it found one. |
 | GET    | `/conversations`                          | List                                                                                                                      |
 | POST   | `/conversations`                          | `{ scopeDocumentIds?: string[] }` (empty = all documents)                                                                 |
 | PATCH  | `/conversations/:id`                      | `{ title?, scopeDocumentIds? }`                                                                                           |
@@ -118,17 +120,30 @@ Every route except signup/login/health requires auth. Mutating routes check the 
 ### 6.2 Worker (`worker.ts`, its own container)
 
 - BullMQ messages hold only a job id. Two queues: `documents` (`PROCESS_VERSION`) and `extras` (everything else).
-- **Steps:** `PROCESS_VERSION` reads the file, embeds it and makes the version current. From then on the user can ask questions. In the same transaction it queues `OVERVIEW`, `WATCH_OUTS`, `CHANGE_SUMMARY` (if an older version differs) and `KEY_DATES`. Each runs and retries on its own and never changes the version's status.
+- **Steps:** `PROCESS_VERSION` scans the file for viruses, reads it, embeds it and makes the version current. From then on the user can ask questions. In the same transaction it queues `OVERVIEW`, `WATCH_OUTS`, `CHANGE_SUMMARY` (if an older version differs) and `KEY_DATES`. Each runs and retries on its own and never changes the version's status.
 - **Saved text:** what was read is kept in `ParsedText`, so a retry reads neither the file nor scanned pages again. If one scanned page fails, only that page is sent again. The hourly cleanup deletes it once no job of the version is waiting, and after 7 days at the latest.
 - **Claim:** the worker claims the `Job` row with one `UPDATE` that sets a random lease token and an expiry (60 s, renewed every 20 s). It can claim a job that is waiting and due, or one whose lease has expired.
 - **Results** are written in a transaction that first locks the job row and checks the token. A worker that lost its lease cannot write.
 - **Dispatcher:** every 15 s each worker sends due and expired jobs from Postgres to the queue again, so losing Valkey loses no job. Duplicates are harmless because of the claim.
 - **Retries:** `retryPolicy.ts` decides, at most 3 attempts. A worker that dies uses one attempt; after 3 the job fails as `INTERRUPTED`. Our own outages (storage, scanner) use none: retry after 1, 2, then every 5 minutes, for up to 24 hours.
 - Update `stage` for the UI. Before each step, check that the version still exists. If not, stop quietly.
-- Hourly, the worker sweeps orphan files (bucket objects with no version row, older than one hour; list the bucket before reading the database), removes expired sessions and queues missing embeddings.
+- Hourly, the worker sweeps orphan files (bucket objects with no version row, or of a version that failed as `FILE_INFECTED`, older than one hour; list the bucket before reading the database), removes expired sessions and queues missing embeddings.
 - The API and the worker can each run in several copies.
 
-### 6.3 Parsing
+### 6.3 Virus scan and parsing
+
+**Scan (`scanner.ts`)**
+
+1. The worker sends the file to ClamAV before anything reads it. Clean → set `scannedAt`; a retry does not scan again.
+2. Virus found → the version fails with `FILE_INFECTED`: "This file was blocked because it contains a known virus.", and the stored file is deleted at once. The current version stays in use.
+3. No clear answer from the scanner → `SCANNER_UNAVAILABLE`, and the document waits (§6.2). It is never processed unscanned.
+
+**Locked-down process (`src/parsing/`)**
+
+- PDF and DOCX files are opened only in a separate Node process, one per request, started with Node's permission model: no network, no child processes, no file writes, reads limited to the program itself, and an empty environment (no keys). Only the process that draws a page may load a native add-on.
+- Limits: 512 MB of memory and 120 s. Over that, the version fails with `PARSE_LIMIT_EXCEEDED` and the worker carries on.
+- AI calls stay in the worker. The process only returns text and pages.
+- The worker container runs as a non-root user with a read-only file system.
 
 **PDF (`parsePdf.ts`)**
 
@@ -317,6 +332,10 @@ Every list and action has loading, empty, and error states. Pages are keyboard a
 | Renamed or unsupported file                       | 400 `UNSUPPORTED_TYPE`                          |
 | Over the size limit                               | 413 `FILE_TOO_LARGE`                            |
 | Encrypted / corrupted / too many pages / no text  | FAILED with a clear message                     |
+| File contains a known virus                       | FAILED `FILE_INFECTED`, file deleted (§6.3)     |
+| Preview before the virus scan is done             | 409 `FILE_NOT_SCANNED`                          |
+| Virus scanner down                                | The document waits, then finishes (§6.2)        |
+| File that hangs or uses too much memory           | FAILED `PARSE_LIMIT_EXCEEDED`; the next one works |
 | Same file as the current version                  | 409 `DUPLICATE_VERSION`                         |
 | New version while one is processing               | 409 `VERSION_PROCESSING`                        |
 | New version fails                                 | The old version stays live, and the UI says so  |
@@ -341,13 +360,13 @@ All variables are validated in `env.ts` (`GEMINI_API_KEY`, `LLM_MODEL_ANSWER`, `
 
 Storage and shared memory: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `REDIS_URL`.
 
-Worker: `WORKER_DOCUMENTS`, `WORKER_EXTRAS` (per process), `MAX_ACTIVE_DOCUMENTS`, `MAX_ACTIVE_EXTRAS` (all workers together).
+Worker: `WORKER_DOCUMENTS`, `WORKER_EXTRAS` (per process), `MAX_ACTIVE_DOCUMENTS`, `MAX_ACTIVE_EXTRAS` (all workers together). Virus scanner: `SCANNER_HOST`, `SCANNER_PORT`.
 
 ---
 
 ## 12. Tests & Eval
 
-**Vitest + Supertest against a real Postgres** (`TEST_DATABASE_URL`), a real RustFS and a real Valkey. LLM and embeddings are replaced by fakes: deterministic hash-based vectors and scripted answers.
+**Vitest + Supertest against a real Postgres** (`TEST_DATABASE_URL`), a real RustFS and a real Valkey. LLM and embeddings are replaced by fakes: deterministic hash-based vectors and scripted answers. The virus scanner is replaced by a small server that speaks the same protocol.
 Required tests:
 
 1. **isolation:** user B gets 404 on A's document, version, file, conversation, and messages. B's chat never returns A's chunks, even when asking about A's exact content.
@@ -357,6 +376,8 @@ Required tests:
 5. **chunker:** tables never split mid-row, header repeated, sectionPath and pages correct.
 6. **citations:** invalid markers stripped, zero citations → NOT_FOUND, exact not-found sentence → NOT_FOUND.
 7. **auth:** signup, login, logout, wrong password, protected route without a cookie.
+8. **virus scan:** an infected file is blocked and gone, an unscanned file cannot be opened, and a scanner outage makes documents wait.
+9. **parsing process:** a file that hangs or eats memory fails cleanly and the next one works; the process has no network, writes, child processes or keys.
 
 **Eval (`npx tsx eval/run-eval.ts`)** runs against the real stack over HTTP. It signs up a fresh user, uploads `eval/docs`, waits for READY, and asks the questions in `eval/questions.json`:
 `{ "question", "expect": "answer" | "not_found", "mustContain"?: string[], "doc"?: string, "page"?: number }`.

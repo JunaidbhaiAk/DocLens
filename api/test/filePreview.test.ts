@@ -23,7 +23,7 @@ import { parseRange } from "../src/documents/fileResponse.js";
 import { env } from "../src/env.js";
 import { prisma } from "../src/lib/prisma.js";
 import { removeFileIfExists } from "../src/lib/storage.js";
-import { resetDb, signupUser } from "./helpers.js";
+import { markVersionScanned, resetDb, signupUser } from "./helpers.js";
 
 const SMALL = "0123456789abcdefghij";
 
@@ -35,6 +35,7 @@ async function uploadFile(content: string, email: string) {
     .set("Cookie", user.cookies)
     .attach("file", Buffer.from(content, "utf8"), "file.txt");
   const versionId = res.body.latestVersion.id as string;
+  await markVersionScanned(versionId);
   return {
     ...user,
     key: `${user.id}/${versionId}`,

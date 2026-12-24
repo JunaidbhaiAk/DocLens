@@ -4,7 +4,7 @@
 // Run from api/: npx tsx test/fixtures/makeMixedSample.ts
 import { readFile, writeFile } from "node:fs/promises";
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { renderPdfPageToPng } from "../../src/ingestion/renderPage.js";
+import { renderPdfPageToPng } from "../../src/parsing/renderPage.js";
 
 const source = await readFile(new URL("../../../eval/docs/home-insurance-policy.pdf", import.meta.url));
 const out = await PDFDocument.create();

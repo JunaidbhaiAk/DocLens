@@ -6,7 +6,7 @@ import { prisma } from "../src/lib/prisma.js";
 import { withIngestionLlmSlot } from "../src/lib/geminiClient.js";
 import { isRetryableProviderError } from "../src/lib/llm.js";
 import { readStoredFile } from "../src/lib/storage.js";
-import { isStored, resetDb, signupUser } from "./helpers.js";
+import { isStored, markVersionScanned, resetDb, signupUser } from "./helpers.js";
 
 function buildStoredZip(entries: Array<{ name: string; content: string }>): Buffer {
   const localParts: Buffer[] = [];
@@ -267,6 +267,7 @@ describe("Upload & Documents API", () => {
 
     const docId = uploadRes.body.id as string;
     const versionId = uploadRes.body.latestVersion.id as string;
+    await markVersionScanned(versionId);
     const fileUrl = `/api/documents/${docId}/versions/${versionId}/file`;
 
     const first = await request(app).get(fileUrl).set("Cookie", user.cookies);

@@ -29,7 +29,7 @@ vi.mock("../src/lib/llm.js", () => ({
 import { app } from "../src/app.js";
 import { env } from "../src/env.js";
 import { parsePdf } from "../src/ingestion/parsePdf.js";
-import { orderVisionCandidates } from "../src/ingestion/pdfVision.js";
+import { orderVisionCandidates } from "../src/parsing/extractPdf.js";
 import { AppError } from "../src/lib/errors.js";
 import { prisma } from "../src/lib/prisma.js";
 import {

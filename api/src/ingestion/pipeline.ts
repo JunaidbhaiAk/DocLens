@@ -6,7 +6,6 @@ import { logger } from "../lib/logger.js";
 import { normalizeText } from "../lib/normalizeText.js";
 import { prisma } from "../lib/prisma.js";
 import { isTerminalQuotaError, MAX_BACKGROUND_ATTEMPTS } from "../lib/retryPolicy.js";
-import { MissingFileError, readStoredFile } from "../lib/storage.js";
 import { type ChunkOutput, chunkDocument } from "./chunker.js";
 import { prepareVersionDiff } from "./changeSummary.js";
 import { parseDocx } from "./parseDocx.js";
@@ -14,6 +13,7 @@ import { type ParsePdfOptions, parsePdf } from "./parsePdf.js";
 import { loadParsedText, saveParsedText } from "./parsedText.js";
 import { parseText } from "./parseText.js";
 import { replaceChunks } from "./saveChunks.js";
+import { readVersionFile, scanVersionFile } from "./scanStep.js";
 import {
   IngestionError,
   type ParsedDocument,
@@ -33,28 +33,13 @@ async function loadVersion(job: ClaimedJob) {
       status: true,
       storageKey: true,
       mimeType: true,
+      scannedAt: true,
       document: { select: { title: true, currentVersionId: true } },
     },
   });
 }
 
 type Version = NonNullable<Awaited<ReturnType<typeof loadVersion>>>;
-
-/** A storage outage passes through as a 503; a file that is gone fails at once. */
-async function readVersionFile(storageKey: string): Promise<Buffer> {
-  try {
-    return await readStoredFile(storageKey);
-  } catch (err) {
-    if (err instanceof MissingFileError) {
-      throw new IngestionError(
-        "PARSE_FAILED",
-        "The uploaded file could not be found. Please upload it again.",
-        { cause: err },
-      );
-    }
-    throw err;
-  }
-}
 
 async function parseByMimeType(
   file: Buffer,
@@ -65,7 +50,7 @@ async function parseByMimeType(
     return parsePdf(file, options);
   }
   if (mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
-    return parseDocx(file);
+    return parseDocx(file, { signal: options.signal });
   }
   return parseText(file);
 }
@@ -76,12 +61,15 @@ async function readText(
   signal: AbortSignal,
   version: Version,
   alreadyRead: VisionRead | undefined,
+  scannedFile: Buffer | undefined,
 ): Promise<ParsedDocument> {
   const owner = { userId: job.userId, versionId: version.id };
   try {
-    const raw = await parseByMimeType(await readVersionFile(version.storageKey), version.mimeType, {
+    const file = scannedFile ?? (await readVersionFile(version.storageKey));
+    const raw = await parseByMimeType(file, version.mimeType, {
       finalAttempt: job.attempts >= MAX_BACKGROUND_ATTEMPTS,
       alreadyRead,
+      signal,
     });
     // One normalized text for chunks, overview, watch-outs and diffs, so they all agree (F14).
     return {
@@ -129,7 +117,12 @@ function chunkParsed(title: string, parsed: ParsedDocument): ChunkOutput[] {
 }
 
 /** A retry after the text was saved reads neither the file nor the scanned pages again. */
-async function readAndChunk(job: ClaimedJob, signal: AbortSignal, version: Version) {
+async function readAndChunk(
+  job: ClaimedJob,
+  signal: AbortSignal,
+  version: Version,
+  scannedFile: Buffer | undefined,
+) {
   const saved = await loadParsedText(job.userId, version.id);
   if (saved?.complete) {
     return { parsed: saved.document, chunks: chunkParsed(version.document.title, saved.document) };
@@ -140,7 +133,7 @@ async function readAndChunk(job: ClaimedJob, signal: AbortSignal, version: Versi
         providers: saved.document.parseStats.visionProviders ?? { gemini: 0, openai: 0 },
       }
     : undefined;
-  const parsed = await readText(job, signal, version, alreadyRead);
+  const parsed = await readText(job, signal, version, alreadyRead, scannedFile);
   const chunks = chunkParsed(version.document.title, parsed);
   await commitToVersion(job, signal, (tx) =>
     saveParsedText(
@@ -179,8 +172,13 @@ async function ingest(job: ClaimedJob, signal: AbortSignal, version: Version): P
       }),
     );
 
+  let scannedFile: Buffer | undefined;
+  if (!version.scannedAt) {
+    await setStage("scanning");
+    scannedFile = await scanVersionFile(job, signal, version);
+  }
   await setStage("parsing");
-  const { parsed, chunks } = await readAndChunk(job, signal, version);
+  const { parsed, chunks } = await readAndChunk(job, signal, version, scannedFile);
   const parsedAt = Date.now();
   await setStage("embedding");
   const vectors = await embedChunks(chunks);

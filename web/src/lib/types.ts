@@ -153,6 +153,8 @@ export interface DocumentListDto {
 export interface DocumentVersionDetailDto extends VersionSummaryDto {
   mimeType: string;
   sizeBytes: number;
+  /** When the virus scan found the file clean; null until then. */
+  scannedAt: string | null;
   citedMessageCount: number;
   overview: DocumentOverviewDto | null;
   watchOuts: DocumentWatchOutsDto | null;
