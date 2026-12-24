@@ -3,9 +3,9 @@ import mammoth from "mammoth";
 import { PDFDocument } from "pdf-lib";
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
-import { addHeaderFooterHtml, readHeaderFooter, type HeaderFooterLines } from "../ingestion/docxHeaderFooter.js";
-import { applyDocxNumbering } from "../ingestion/docxNumberDocument.js";
-import { normalizeDocxHtmlTables } from "../ingestion/docxTables.js";
+import { addHeaderFooterHtml, readHeaderFooter, type HeaderFooterLines } from "./docxHeaderFooter.js";
+import { applyDocxNumbering } from "./docxNumberDocument.js";
+import { normalizeDocxHtmlTables } from "./docxTables.js";
 import { IngestionError } from "../ingestion/types.js";
 import type { ParserResults } from "./requests.js";
 

@@ -10,8 +10,8 @@ vi.mock("../src/lib/llm.js", () => ({
   isDailyQuotaError: vi.fn(() => false),
 }));
 
-import { findGutter } from "../src/ingestion/pdfColumns.js";
-import { groupItemsIntoLines } from "../src/ingestion/pdfLines.js";
+import { findGutter } from "../src/parsing/pdfColumns.js";
+import { groupItemsIntoLines } from "../src/parsing/pdfLines.js";
 import { parsePdf } from "../src/ingestion/parsePdf.js";
 import {
   LEFT_COLUMN,

@@ -11,10 +11,10 @@ vi.mock("../src/lib/llm.js", () => ({
 }));
 
 import { chunkDocument } from "../src/ingestion/chunker.js";
-import { partLines } from "../src/ingestion/docxHeaderFooter.js";
-import { expandTableSpans, normalizeDocxHtmlTables } from "../src/ingestion/docxTables.js";
-import { numberDocumentXml } from "../src/ingestion/docxNumberDocument.js";
-import { createNumberer, formatNumber, readNumberingDefs } from "../src/ingestion/docxNumbering.js";
+import { partLines } from "../src/parsing/docxHeaderFooter.js";
+import { expandTableSpans, normalizeDocxHtmlTables } from "../src/parsing/docxTables.js";
+import { numberDocumentXml } from "../src/parsing/docxNumberDocument.js";
+import { createNumberer, formatNumber, readNumberingDefs } from "../src/parsing/docxNumbering.js";
 import { parseDocx } from "../src/ingestion/parseDocx.js";
 import {
   NUMPAGES_FIELD_SIMPLE,

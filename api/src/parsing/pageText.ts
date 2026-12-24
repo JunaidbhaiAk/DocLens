@@ -1,6 +1,6 @@
-import { annotationItems, type PositionedItem } from "../ingestion/pdfAnnotations.js";
-import { columnReadingOrder } from "../ingestion/pdfColumns.js";
-import { groupItemsIntoLines, linesToMarkdown, median, type ExtractedLine } from "../ingestion/pdfLines.js";
+import { annotationItems, type PositionedItem } from "./pdfAnnotations.js";
+import { columnReadingOrder } from "./pdfColumns.js";
+import { groupItemsIntoLines, linesToMarkdown, median, type ExtractedLine } from "./pdfLines.js";
 import { countNonSpace, MIN_TEXT_CHARS, type VisionReason } from "../ingestion/types.js";
 
 function classifyPage(

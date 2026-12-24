@@ -16,7 +16,7 @@ vi.mock("../src/lib/llm.js", () => ({
 
 // Reaches only extractDocx called here, not the parser process: see the last DOCX test.
 const { breakNumbering } = vi.hoisted(() => ({ breakNumbering: { on: false } }));
-vi.mock("../src/ingestion/docxNumberDocument.js", () => ({
+vi.mock("../src/parsing/docxNumberDocument.js", () => ({
   applyDocxNumbering: vi.fn(async (zip: { file: (name: string, data: string) => void }) => {
     if (!breakNumbering.on) return false;
     zip.file("word/document.xml", "<w:document><w:body><w:p>broken");
