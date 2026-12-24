@@ -1,6 +1,6 @@
 import { OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { describe, expect, it } from "vitest";
-import { imageCoverage } from "../src/ingestion/imageCoverage.js";
+import { imageCoverage } from "../src/parsing/imageCoverage.js";
 
 type Op = [number, unknown];
 const PAGE = [0, 0, 600, 800] as const;

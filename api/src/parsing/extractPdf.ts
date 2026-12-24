@@ -1,6 +1,6 @@
 import { PDFDocument } from "pdf-lib";
 import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { imageCoverage } from "../ingestion/imageCoverage.js";
+import { imageCoverage } from "./imageCoverage.js";
 import { IngestionError, type VisionCandidate, type VisionReason } from "../ingestion/types.js";
 import { extractPageText } from "./pageText.js";
 import type { ParserResults } from "./requests.js";

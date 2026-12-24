@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parsePdf } from "../src/ingestion/parsePdf.js";
-import { annotationItems } from "../src/ingestion/pdfAnnotations.js";
+import { annotationItems } from "../src/parsing/pdfAnnotations.js";
 
 const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 
