@@ -1,3 +1,62 @@
+x-api-env: &api-env
+  NODE_ENV: production
+  API_PORT: 4000
+  CHAT_PORT: 4001
+  CHAT_ROUTES_ENABLED: "true"
+  # Size connection_limit per process (API, chat, and worker each have their own pool; well under Postgres max_connections=100).
+  DATABASE_URL: postgresql://doclens:doclens@db:5432/doclens?connection_limit=10
+  WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  S3_ENDPOINT: http://storage:9000
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_BUCKET: ${S3_BUCKET:-doclens}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-doclens-local}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-doclens-local-secret}
+  S3_FORCE_PATH_STYLE: "true"
+  REDIS_URL: redis://valkey:6379
+  SCANNER_HOST: scanner
+  SCANNER_PORT: 3310
+  WORKER_DOCUMENTS: ${WORKER_DOCUMENTS:-2}
+  WORKER_EXTRAS: ${WORKER_EXTRAS:-3}
+  MAX_ACTIVE_DOCUMENTS: ${MAX_ACTIVE_DOCUMENTS:-4}
+  MAX_ACTIVE_EXTRAS: ${MAX_ACTIVE_EXTRAS:-6}
+  MAX_FILE_MB: ${MAX_FILE_MB:-10}
+  MAX_DOCS_PER_USER: ${MAX_DOCS_PER_USER:-20}
+  MAX_PAGES: ${MAX_PAGES:-50}
+  MAX_VISION_PAGES: ${MAX_VISION_PAGES:-10}
+  VISION_IMAGE_COVERAGE: ${VISION_IMAGE_COVERAGE:-0.25}
+  MAX_CHUNKS_PER_DOC: ${MAX_CHUNKS_PER_DOC:-100}
+  MAX_CONTEXT_TOKENS: ${MAX_CONTEXT_TOKENS:-6000}
+  SMALL_SCOPE_MAX_TOKENS: ${SMALL_SCOPE_MAX_TOKENS:-3000}
+  FIND_ALL_MAX_CHUNKS: ${FIND_ALL_MAX_CHUNKS:-400}
+  STREAM_FLUSH_MS: ${STREAM_FLUSH_MS:-250}
+  STREAM_TTL_MINUTES: ${STREAM_TTL_MINUTES:-15}
+  RETRIEVAL_TOP_K: ${RETRIEVAL_TOP_K:-8}
+  MIN_RELEVANCE: ${MIN_RELEVANCE:-0.35}
+  MIN_RELEVANCE_ALT: ${MIN_RELEVANCE_ALT:-0.25}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  LLM_PROVIDER_ANSWER: ${LLM_PROVIDER_ANSWER:-gemini}
+  LLM_PROVIDER_FAST: ${LLM_PROVIDER_FAST:-gemini}
+  LLM_PROVIDER_REWRITE: ${LLM_PROVIDER_REWRITE:-gemini}
+  OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://integrate.api.nvidia.com/v1}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  LLM_MODEL_TRANSCRIBE: ${LLM_MODEL_TRANSCRIBE:-gemini-3.1-flash-lite}
+  LLM_MODEL_VISION_FALLBACK: ${LLM_MODEL_VISION_FALLBACK-nvidia/nemotron-3.5-super-vl-120b-a12b}
+  LLM_MODEL_ANSWER: ${LLM_MODEL_ANSWER:-gemini-3.5-flash}
+  LLM_MODEL_FAST: ${LLM_MODEL_FAST:-gemini-3.1-flash-lite}
+  LLM_MODEL_REWRITE: ${LLM_MODEL_REWRITE:-gemma-4-31b-it}
+  LLM_FALLBACK_MODEL_ANSWER: ${LLM_FALLBACK_MODEL_ANSWER:-}
+  LLM_FALLBACK_MODEL_FAST: ${LLM_FALLBACK_MODEL_FAST:-}
+  LLM_FALLBACK_MODEL_REWRITE: ${LLM_FALLBACK_MODEL_REWRITE:-}
+  LLM_THINKING_WATCHOUTS: ${LLM_THINKING_WATCHOUTS:-0}
+  LLM_THINKING_ANSWER: ${LLM_THINKING_ANSWER:-0}
+  LLM_MAX_CONCURRENT: ${LLM_MAX_CONCURRENT:-6}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-gemini-embedding-001}
+  EMBEDDING_DIM: ${EMBEDDING_DIM:-1536}
+  EMBEDDING_ALT_MODEL: ${EMBEDDING_ALT_MODEL:-nvidia/nemotron-3.5-embed-1b}
+  EMBEDDING_ALT_DIM: ${EMBEDDING_ALT_DIM:-2048}
+  EMBEDDING_PRIMARY: ${EMBEDDING_PRIMARY:-gemini}
+
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -16,6 +75,7 @@ services:
       retries: 10
 
   migrate:
+    image: doclens-api:latest
     build:
       context: ./api
     depends_on:
@@ -74,6 +134,7 @@ services:
     restart: unless-stopped
 
   api:
+    image: doclens-api:latest
     build:
       context: ./api
     depends_on:
@@ -85,62 +146,10 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
-    environment: &api-env
-      NODE_ENV: production
-      API_PORT: 4000
-      # Size connection_limit per process (API and worker each have their own pool) (well under Postgres max_connections=100).
-      DATABASE_URL: postgresql://doclens:doclens@db:5432/doclens?connection_limit=10
-      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
-      S3_ENDPOINT: http://storage:9000
-      S3_REGION: ${S3_REGION:-us-east-1}
-      S3_BUCKET: ${S3_BUCKET:-doclens}
-      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-doclens-local}
-      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-doclens-local-secret}
-      S3_FORCE_PATH_STYLE: "true"
-      REDIS_URL: redis://valkey:6379
-      SCANNER_HOST: scanner
-      SCANNER_PORT: 3310
-      WORKER_DOCUMENTS: ${WORKER_DOCUMENTS:-2}
-      WORKER_EXTRAS: ${WORKER_EXTRAS:-3}
-      MAX_ACTIVE_DOCUMENTS: ${MAX_ACTIVE_DOCUMENTS:-4}
-      MAX_ACTIVE_EXTRAS: ${MAX_ACTIVE_EXTRAS:-6}
-      MAX_FILE_MB: ${MAX_FILE_MB:-10}
-      MAX_DOCS_PER_USER: ${MAX_DOCS_PER_USER:-20}
-      MAX_PAGES: ${MAX_PAGES:-50}
-      MAX_VISION_PAGES: ${MAX_VISION_PAGES:-10}
-      VISION_IMAGE_COVERAGE: ${VISION_IMAGE_COVERAGE:-0.25}
-      MAX_CHUNKS_PER_DOC: ${MAX_CHUNKS_PER_DOC:-100}
-      MAX_CONTEXT_TOKENS: ${MAX_CONTEXT_TOKENS:-6000}
-      SMALL_SCOPE_MAX_TOKENS: ${SMALL_SCOPE_MAX_TOKENS:-3000}
-      FIND_ALL_MAX_CHUNKS: ${FIND_ALL_MAX_CHUNKS:-400}
-      STREAM_FLUSH_MS: ${STREAM_FLUSH_MS:-250}
-      STREAM_TTL_MINUTES: ${STREAM_TTL_MINUTES:-15}
-      RETRIEVAL_TOP_K: ${RETRIEVAL_TOP_K:-8}
-      MIN_RELEVANCE: ${MIN_RELEVANCE:-0.35}
-      MIN_RELEVANCE_ALT: ${MIN_RELEVANCE_ALT:-0.25}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      LLM_PROVIDER_ANSWER: ${LLM_PROVIDER_ANSWER:-gemini}
-      LLM_PROVIDER_FAST: ${LLM_PROVIDER_FAST:-gemini}
-      LLM_PROVIDER_REWRITE: ${LLM_PROVIDER_REWRITE:-gemini}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://integrate.api.nvidia.com/v1}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      LLM_MODEL_TRANSCRIBE: ${LLM_MODEL_TRANSCRIBE:-gemini-3.1-flash-lite}
-      LLM_MODEL_VISION_FALLBACK: ${LLM_MODEL_VISION_FALLBACK-nvidia/nemotron-3.5-super-vl-120b-a12b}
-      LLM_MODEL_ANSWER: ${LLM_MODEL_ANSWER:-gemini-3.5-flash}
-      LLM_MODEL_FAST: ${LLM_MODEL_FAST:-gemini-3.1-flash-lite}
-      LLM_MODEL_REWRITE: ${LLM_MODEL_REWRITE:-gemma-4-31b-it}
-      LLM_FALLBACK_MODEL_ANSWER: ${LLM_FALLBACK_MODEL_ANSWER:-}
-      LLM_FALLBACK_MODEL_FAST: ${LLM_FALLBACK_MODEL_FAST:-}
-      LLM_FALLBACK_MODEL_REWRITE: ${LLM_FALLBACK_MODEL_REWRITE:-}
-      LLM_THINKING_WATCHOUTS: ${LLM_THINKING_WATCHOUTS:-0}
-      LLM_THINKING_ANSWER: ${LLM_THINKING_ANSWER:-0}
-      LLM_MAX_CONCURRENT: ${LLM_MAX_CONCURRENT:-6}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-gemini-embedding-001}
-      EMBEDDING_DIM: ${EMBEDDING_DIM:-1536}
-      EMBEDDING_ALT_MODEL: ${EMBEDDING_ALT_MODEL:-nvidia/nemotron-3.5-embed-1b}
-      EMBEDDING_ALT_DIM: ${EMBEDDING_ALT_DIM:-2048}
-      EMBEDDING_PRIMARY: ${EMBEDDING_PRIMARY:-gemini}
+    environment:
+      <<: *api-env
+      # Chat runs in its own container (TECH-10 PR 2).
+      CHAT_ROUTES_ENABLED: "false"
     # This computer only: the web proxy is the way in, and rate limits rely on the address it passes on.
     ports:
       - "127.0.0.1:4000:4000"
@@ -151,10 +160,33 @@ services:
       retries: 5
       start_period: 15s
 
+  # Serves /api/conversations* and long-lived resumable SSE streams separately from API CRUD (TECH-10 PR 2).
+  chat:
+    image: doclens-api:latest
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+    environment: *api-env
+    command: ["node", "dist/chatServer.js"]
+    init: true
+    ports:
+      - "127.0.0.1:4001:4001"
+    stop_grace_period: 65s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4001/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
   # Processes documents and background jobs. Add copies with --scale worker=2.
   worker:
-    build:
-      context: ./api
+    image: doclens-api:latest
     depends_on:
       db:
         condition: service_healthy
@@ -192,8 +224,11 @@ services:
       context: ./web
       args:
         API_INTERNAL_URL: http://api:4000
+        CHAT_INTERNAL_URL: http://chat:4001
     depends_on:
       api:
+        condition: service_healthy
+      chat:
         condition: service_healthy
     environment:
       NODE_ENV: production

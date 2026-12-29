@@ -1,5 +1,9 @@
 import { app } from "./app.js";
-import { abortAllLocalStreams, waitForActiveStreams } from "./chat/answerStream.js";
+import {
+  abortAllLocalStreams,
+  markActiveLocalStreamsInterrupted,
+  waitForActiveStreams,
+} from "./chat/answerStream.js";
 import { closeStreamSignals } from "./chat/streamSignals.js";
 import { env } from "./env.js";
 import { closeQueues } from "./jobs/queue.js";
@@ -22,6 +26,7 @@ async function startServer(): Promise<void> {
     server.close(async () => {
       const timedOut = await waitForActiveStreams(10_000);
       if (timedOut) {
+        await markActiveLocalStreamsInterrupted();
         abortAllLocalStreams("Server shutting down");
         await waitForActiveStreams(2_000);
       }

@@ -7,7 +7,9 @@ RUN npm ci
 
 FROM base AS build
 ARG API_INTERNAL_URL=http://api:4000
+ARG CHAT_INTERNAL_URL=
 ENV API_INTERNAL_URL=${API_INTERNAL_URL}
+ENV CHAT_INTERNAL_URL=${CHAT_INTERNAL_URL}
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY package*.json tsconfig.json next.config.ts postcss.config.mjs ./
