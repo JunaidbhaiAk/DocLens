@@ -23,8 +23,17 @@ import {
 } from "@/components/workspace/WorkspaceProvider";
 import { ApiError, apiGet, apiPatch } from "@/lib/api";
 import { formatDisplayName } from "@/lib/format";
-import { streamChatQuestion } from "@/lib/stream";
-import type { CitationDto, ConversationDto, MessageDto, SseStatusPayload } from "@/lib/types";
+import { resumeChatStream, stopChatStream, streamChatQuestion } from "@/lib/stream";
+import type {
+  ActiveStreamDto,
+  CitationDto,
+  ConversationDto,
+  MessageDto,
+  SseFinalPayload,
+  SseStatusPayload,
+} from "@/lib/types";
+
+const RECONNECT_DELAYS_MS = [500, 1000, 2000] as const;
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
 
@@ -58,12 +67,18 @@ export default function ChatDetailPage() {
   const initialQuery = searchParams.get("q");
   const autoSentRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const activeStreamIdRef = useRef<string | null>(null);
+  const receivedCharsRef = useRef(0);
+  const receivedStagesRef = useRef(0);
+  const stopRequestedRef = useRef(false);
+  const unmountedRef = useRef(false);
   const viewportMode = useViewportMode();
 
   const { tree, allDocuments, refreshTree } = useWorkspace();
   const [messages, setMessages] = useState<MessageDto[]>([]);
   const [streamingText, setStreamingText] = useState<string | null>(null);
   const [streamSteps, setStreamSteps] = useState<SseStatusPayload[]>([]);
+  const [stopping, setStopping] = useState(false);
   const [selectedCitation, setSelectedCitation] = useState<CitationDto | null>(null);
   const [pdfModal, setPdfModal] = useState<{
     documentId: string;
@@ -96,16 +111,172 @@ export default function ChatDetailPage() {
     }
   }, [params.id]);
 
+  const clearStreamState = useCallback(() => {
+    activeStreamIdRef.current = null;
+    receivedCharsRef.current = 0;
+    receivedStagesRef.current = 0;
+    setStreamingText(null);
+    setStreamSteps([]);
+    setStopping(false);
+  }, []);
+
+  const buildStreamHandlers = useCallback(
+    (reaskMessageId?: string) => ({
+      onStream: (payload: { streamId: string; seq: number }) => {
+        activeStreamIdRef.current = payload.streamId;
+      },
+      onStatus: (payload: SseStatusPayload) => {
+        receivedStagesRef.current += 1;
+        setStreamSteps((prev) => [...prev, payload]);
+      },
+      onToken: (text: string) => {
+        receivedCharsRef.current += text.length;
+        setStreamingText((prev) => `${prev ?? ""}${text}`);
+      },
+      onFinal: (payload: SseFinalPayload) => {
+        clearStreamState();
+        const finalMessage: MessageDto = {
+          id: payload.messageId,
+          role: "ASSISTANT",
+          content: payload.content,
+          status: payload.status,
+          notice: payload.notice ?? null,
+          verification: payload.verification ?? null,
+          coverage: payload.coverage ?? null,
+          listHint: payload.listHint ?? false,
+          reaskedFromMessageId: payload.reaskedFromMessageId ?? null,
+          outdatedInfo: payload.outdatedInfo ?? null,
+          createdAt: new Date().toISOString(),
+          citations: payload.citations,
+        };
+        setMessages((prev) => [...prev, finalMessage]);
+        if (payload.citations[0]) {
+          setSelectedCitation(payload.citations[0]);
+        }
+        if (reaskMessageId) {
+          void loadMessages();
+        }
+        void refreshTree();
+      },
+      onStopped: () => {
+        clearStreamState();
+      },
+      onError: (msg: string) => {
+        clearStreamState();
+        setError(msg);
+        void loadMessages();
+      },
+    }),
+    [clearStreamState, loadMessages, refreshTree],
+  );
+
+  const followWithReconnect = useCallback(
+    async (
+      streamId: string,
+      controller: AbortController,
+      handlers: ReturnType<typeof buildStreamHandlers>,
+    ): Promise<boolean> => {
+      for (const delayMs of RECONNECT_DELAYS_MS) {
+        if (stopRequestedRef.current || unmountedRef.current || controller.signal.aborted) {
+          return false;
+        }
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (stopRequestedRef.current || unmountedRef.current || controller.signal.aborted) {
+          return false;
+        }
+        try {
+          const terminal = await resumeChatStream(
+            params.id,
+            streamId,
+            receivedCharsRef.current,
+            receivedStagesRef.current,
+            handlers,
+            controller.signal,
+          );
+          if (terminal) {
+            return true;
+          }
+        } catch (err) {
+          if (err instanceof Error && err.name === "AbortError") {
+            return false;
+          }
+          if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+            clearStreamState();
+            if (err.status === 404) {
+              void loadMessages();
+            }
+            return false;
+          }
+        }
+      }
+      clearStreamState();
+      setError("Lost connection to the answer stream. Refresh to check the saved answer.");
+      void loadMessages();
+      return false;
+    },
+    [clearStreamState, loadMessages, params.id],
+  );
+
   useEffect(() => {
-    void loadMessages();
+    unmountedRef.current = false;
+    let cancelled = false;
+    void (async () => {
+      await loadMessages();
+      if (cancelled) return;
+      try {
+        const active = await apiGet<{ stream: ActiveStreamDto | null }>(
+          `/conversations/${params.id}/streams/active`,
+        );
+        if (cancelled || !active.stream || abortControllerRef.current) return;
+        const streamId = active.stream.streamId;
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+        activeStreamIdRef.current = streamId;
+        receivedCharsRef.current = 0;
+        receivedStagesRef.current = 0;
+        stopRequestedRef.current = false;
+        setStreamingText("");
+        setStreamSteps([]);
+        const handlers = buildStreamHandlers();
+        try {
+          const terminal = await resumeChatStream(
+            params.id,
+            streamId,
+            0,
+            0,
+            handlers,
+            controller.signal,
+          );
+          if (!terminal) {
+            await followWithReconnect(streamId, controller, handlers);
+          }
+        } catch (err) {
+          if (err instanceof Error && err.name === "AbortError") return;
+          await followWithReconnect(streamId, controller, handlers);
+        } finally {
+          if (abortControllerRef.current === controller) {
+            abortControllerRef.current = null;
+          }
+        }
+      } catch {
+        // Active-stream lookup is additive; messages already loaded.
+      }
+    })();
     return () => {
+      cancelled = true;
+      unmountedRef.current = true;
+      // Navigating away or reloading must not cancel the server-side answer (TECH-10).
       abortControllerRef.current?.abort();
     };
-  }, [loadMessages]);
+  }, [buildStreamHandlers, followWithReconnect, loadMessages, params.id]);
 
   const sendQuestion = useCallback(
     async (question: string, reaskMessageId?: string, findAll = false) => {
       setError(null);
+      stopRequestedRef.current = false;
+      activeStreamIdRef.current = null;
+      receivedCharsRef.current = 0;
+      receivedStagesRef.current = 0;
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
@@ -127,59 +298,34 @@ export default function ChatDetailPage() {
       setStreamingText("");
       setStreamSteps([]);
 
+      const handlers = buildStreamHandlers(reaskMessageId);
       try {
-        await streamChatQuestion(
+        const terminal = await streamChatQuestion(
           params.id,
           question,
-          {
-            onStatus: (payload) => setStreamSteps((prev) => [...prev, payload]),
-            onToken: (text) => setStreamingText((prev) => `${prev ?? ""}${text}`),
-            onFinal: (payload) => {
-              setStreamingText(null);
-              setStreamSteps([]);
-              const finalMessage: MessageDto = {
-                id: payload.messageId,
-                role: "ASSISTANT",
-                content: payload.content,
-                status: payload.status,
-                notice: payload.notice ?? null,
-                verification: payload.verification ?? null,
-                coverage: payload.coverage ?? null,
-                listHint: payload.listHint ?? false,
-                reaskedFromMessageId: payload.reaskedFromMessageId ?? null,
-                outdatedInfo: payload.outdatedInfo ?? null,
-                createdAt: new Date().toISOString(),
-                citations: payload.citations,
-              };
-              setMessages((prev) => [...prev, finalMessage]);
-              if (payload.citations[0]) {
-                setSelectedCitation(payload.citations[0]);
-              }
-              if (reaskMessageId) {
-                void loadMessages();
-              }
-              void refreshTree();
-            },
-            onError: (msg) => {
-              setStreamingText(null);
-              setStreamSteps([]);
-              setError(msg);
-              void loadMessages();
-            },
-          },
+          handlers,
           controller.signal,
           reaskMessageId,
           findAll,
         );
+        if (!terminal && activeStreamIdRef.current) {
+          await followWithReconnect(activeStreamIdRef.current, controller, handlers);
+        }
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
-          setStreamingText(null);
-          setStreamSteps([]);
-          toast.info("Generation stopped");
+          clearStreamState();
           return;
         }
-        setStreamingText(null);
-        setStreamSteps([]);
+        if (
+          activeStreamIdRef.current &&
+          !(err instanceof ApiError) &&
+          !stopRequestedRef.current &&
+          !unmountedRef.current
+        ) {
+          await followWithReconnect(activeStreamIdRef.current, controller, handlers);
+          return;
+        }
+        clearStreamState();
         setError(err instanceof ApiError ? err.message : "Failed to send message.");
       } finally {
         if (abortControllerRef.current === controller) {
@@ -187,11 +333,20 @@ export default function ChatDetailPage() {
         }
       }
     },
-    [loadMessages, params.id, refreshTree],
+    [buildStreamHandlers, clearStreamState, followWithReconnect, params.id],
   );
 
-  function handleStop() {
+  async function handleStop() {
+    if (stopping) return;
+    stopRequestedRef.current = true;
+    setStopping(true);
+    const streamId = activeStreamIdRef.current;
     abortControllerRef.current?.abort();
+    if (streamId) {
+      await stopChatStream(params.id, streamId);
+    }
+    clearStreamState();
+    toast.info("Generation stopped");
   }
 
   useEffect(() => {
@@ -392,8 +547,9 @@ export default function ChatDetailPage() {
 
         <ChatInput
           streaming={streamingText !== null}
+          stopping={stopping}
           onSend={(question, findAll) => sendQuestion(question, undefined, findAll)}
-          onStop={handleStop}
+          onStop={() => void handleStop()}
           scopeSlot={
             activeConversation ? (
               <ScopeSelector

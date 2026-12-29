@@ -10,12 +10,13 @@ import { cn } from "@/lib/utils";
 
 interface ChatInputProps {
   streaming: boolean;
+  stopping?: boolean;
   onSend: (question: string, findAll: boolean) => Promise<void> | void;
   onStop?: () => void;
   scopeSlot?: ReactNode;
 }
 
-export function ChatInput({ streaming, onSend, onStop, scopeSlot }: ChatInputProps) {
+export function ChatInput({ streaming, stopping = false, onSend, onStop, scopeSlot }: ChatInputProps) {
   const [question, setQuestion] = useState("");
   // Applies to one question only: it switches off again after each send (F3).
   const [findAll, setFindAll] = useState(false);
@@ -100,6 +101,7 @@ export function ChatInput({ streaming, onSend, onStop, scopeSlot }: ChatInputPro
               type="button"
               size="icon"
               variant="outline"
+              disabled={stopping}
               aria-label="Stop generating"
               onClick={onStop}
               className="size-8 shrink-0 rounded-[10px]"

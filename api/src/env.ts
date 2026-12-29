@@ -40,6 +40,9 @@ const envSchema = z.object({
   SMALL_SCOPE_MAX_TOKENS: z.coerce.number().int().positive().default(3000),
   // SSE comment sent while an answer is open; must stay under proxy idle timeouts (Next rewrite ~30 s).
   SSE_HEARTBEAT_MS: z.coerce.number().int().positive().default(15_000),
+  // Resumable chat streams (TECH-10): flush buffered tokens to Postgres and retain finished rows briefly.
+  STREAM_FLUSH_MS: z.coerce.number().int().positive().default(250),
+  STREAM_TTL_MINUTES: z.coerce.number().int().positive().default(15),
   // Find all (F3) reads at most this many chunks per question; the receipt reports the shortfall.
   FIND_ALL_MAX_CHUNKS: z.coerce.number().int().positive().default(400),
   RETRIEVAL_TOP_K: z.coerce.number().int().positive().default(8),

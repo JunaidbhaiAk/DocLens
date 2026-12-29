@@ -338,6 +338,15 @@ export interface SseFinalPayload {
   notice?: string;
 }
 
+export interface ActiveStreamDto {
+  streamId: string;
+  userMessageId: string;
+  status: "RUNNING";
+  seq: number;
+  stageCount: number;
+  startedAt: string;
+}
+
 /** F5 key dates. Mirrors api/src/dates/dates.types.ts. */
 export type KeyDateType = "RENEWAL" | "EXPIRY" | "PAYMENT_DUE" | "NOTICE_DEADLINE" | "OTHER_DEADLINE";
 
