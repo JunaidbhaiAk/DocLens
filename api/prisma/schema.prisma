@@ -73,6 +73,7 @@ model User {
   jobs                  Job[]
   keyDates              KeyDate[]
   parsedTexts           ParsedText[]
+  answerStreams         AnswerStream[]
 }
 
 model Session {
@@ -217,6 +218,7 @@ model Conversation {
   user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   folder           Folder?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
   messages         Message[]
+  answerStreams    AnswerStream[]
 
   @@index([userId, updatedAt])
   @@index([userId, folderId])
@@ -334,4 +336,29 @@ model Job {
   @@index([status, runAfter])
   @@index([status, leaseUntil])
   @@index([type, targetId, status])
+}
+
+/// Resumable chat answer stream state (TECH-10). Kept in Postgres only, never Valkey.
+model AnswerStream {
+  id                 String       @id @default(uuid()) @db.Uuid
+  userId             String       @db.Uuid
+  conversationId     String       @db.Uuid
+  userMessageId      String       @db.Uuid
+  assistantMessageId String?      @db.Uuid
+  status             String       @default("RUNNING")
+  cancelRequested    Boolean      @default(false)
+  stages             Json         @default("[]")
+  content            String       @default("")
+  seq                Int          @default(0)
+  finalPayload       Json?
+  errorCode          String?
+  errorMessage       String?
+  heartbeatAt        DateTime     @default(now())
+  createdAt          DateTime     @default(now())
+  expiresAt          DateTime
+  user               User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation       Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([userId, conversationId, status])
+  @@index([status, expiresAt])
 }

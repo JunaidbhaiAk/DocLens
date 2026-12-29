@@ -30,12 +30,12 @@ safe for user data and honest in answers**, and record it in `docs/decisions.md`
 - **Shared memory:** Valkey (Redis-compatible) for rate limits, the Find all lock and provider health. See `docs/tech/TECH-08-shared-foundation.md`.
 - **Jobs:** BullMQ on Valkey delivers them; the `Job` table in Postgres is the truth. A separate worker container runs them. See `docs/tech/TECH-09-document-workers.md`.
 - **Virus scan:** ClamAV in its own container, reached over its TCP protocol without a package. It uses about 1 GB of memory.
-- **Run:** `docker compose up --build` starts db, storage, valkey, scanner, api, worker, and web.
+- **Run:** `docker compose up --build` starts db, storage, valkey, scanner, api, worker, chat, and web.
 
 ### Deliberately NOT used (don't add them)
 
 Postgres RLS, HNSW/ANN index (exact search per user is fast at this size),
-monorepo tooling or a shared package, a reranker, LangChain/LlamaIndex, React Query/Redux, heavy UI kits (shadcn/ui primitives allowed), microservices, a generic repository or DI layer.
+monorepo tooling or a shared package, LangChain/LlamaIndex, React Query/Redux, heavy UI kits (shadcn/ui primitives allowed), general microservices (only the same-repo, same-image `worker` and `chat` containers split off), a generic repository or DI layer, or an external/local reranker dependency (optional flag-gated fast-model listwise rerank via `llm.ts` is allowed, off by default; see `docs/tech/TECH-10-chat-service.md`).
 
 ---
 
@@ -67,6 +67,7 @@ See `api/prisma/schema.prisma`. Key points:
 - `DocumentVersion.scannedAt` is when the virus scan found the file clean. While it is empty, nothing opens the file.
 - `ParsedText` holds the text read from a version's file while its jobs may still need it (§6.2).
 - `Job` is both the outbox and the record of background work: it is written in the same transaction as what it belongs to, and holds attempts, the next start time and the lease of the worker running it.
+- `AnswerStream` holds the in-flight state and buffered text of a resumable chat answer (§7.4) in Postgres only (never Valkey). It cascades on user or conversation delete and is swept hourly after expiry.
 - Emails are stored lowercase and trimmed.
 
 ---
@@ -99,7 +100,10 @@ Every route except signup/login/health requires auth. Mutating routes check the 
 | PATCH  | `/conversations/:id`                      | `{ title?, scopeDocumentIds? }`                                                                                           |
 | DELETE | `/conversations/:id`                      | Hard delete                                                                                                               |
 | GET    | `/conversations/:id/messages`             | Messages + citations                                                                                                      |
-| POST   | `/conversations/:id/messages`             | `{ question, findAll? }` → **SSE stream** (§7.4, §7.7)                                                                      |
+| POST   | `/conversations/:id/messages`             | `{ question, findAll? }` → **SSE stream** (§7.4, §7.7). Detached from socket close; returns `X-Stream-Id`.                                                 |
+| GET    | `/conversations/:id/streams/active`       | Returns `{ stream }` metadata for a running answer in this conversation, or `null`.                                                                       |
+| GET    | `/conversations/:id/streams/:streamId`    | Replays missed stages/text from `?from=<charOffset>&stageFrom=<index>` and follows live until terminal (§7.4).                                            |
+| POST   | `/conversations/:id/streams/:streamId/stop` | Requests cancellation of a running answer across replicas. 202 `{ ok: true }`.                                                                          |
 | GET    | `/dates`                                  | Key dates of current versions, and the scan state per document (§7.8)                                                     |
 | POST   | `/dates/scan`                             | Queues a scan for READY documents not scanned yet or failed. 202 `{ queued }`. Rate limited.                              |
 | GET    | `/dates/calendar.ics?from=YYYY-MM-DD`     | Calendar file with the exact dates from that day on (§7.8)                                                                |
@@ -229,11 +233,15 @@ Input is the answer text and the source ids it was given. Output is `{ content, 
 Headers: `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`. Call `res.flushHeaders()`.
 
 ```
+event: stream  data: {"streamId":"...","seq":0}
 event: status  data: {"stage","text","detail"?}
 event: token   data: {"text":"..."}
 event: final   data: {"messageId","content","status","citations":[...],"notice"?}
+event: stopped data: {"streamId":"..."}
 event: error   data: {"code","message"}
 ```
+
+Disconnecting the HTTP socket does **not** abort generation: the server keeps flushing buffered tokens to `AnswerStream` and finishes saving the answer. Only `POST /conversations/:id/streams/:streamId/stop` cancels generation (emitting `stopped` and saving no assistant reply). Clients reconnect with `GET /conversations/:id/streams/:streamId?from=<chars>&stageFrom=<stages>` (or discover an active answer on reload via `GET /conversations/:id/streams/active`). Valkey pub/sub sends ID-only wake/cancel pings; DB polling is the fallback when Valkey is down.
 
 `status` events show progress and are additive: clients ignore unknown stages, and `detail` is optional. Stages, in order:
 
@@ -361,6 +369,7 @@ All variables are validated in `env.ts` (`GEMINI_API_KEY`, `LLM_MODEL_ANSWER`, `
 Storage and shared memory: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `REDIS_URL`.
 
 Worker: `WORKER_DOCUMENTS`, `WORKER_EXTRAS` (per process), `MAX_ACTIVE_DOCUMENTS`, `MAX_ACTIVE_EXTRAS` (all workers together). Virus scanner: `SCANNER_HOST`, `SCANNER_PORT`.
+Chat service & resumable streams (`TECH-10`): `CHAT_PORT`, `CHAT_ROUTES_ENABLED`, `CHAT_INTERNAL_URL`, `STREAM_FLUSH_MS`, `STREAM_TTL_MINUTES`, `RERANK_ENABLED`, `RERANK_CANDIDATES`, `RERANK_TIMEOUT_MS`.
 
 ---
 

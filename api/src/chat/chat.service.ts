@@ -25,6 +25,13 @@ import {
   tryAcquireFindAll,
   type FindAllScan,
 } from "./findAll.service.js";
+import {
+  createAnswerStreamSession,
+  STREAM_SOURCE_DELETED_MESSAGE,
+  trackStreamPromise,
+  type AnswerStreamSession,
+  type StreamEmitter,
+} from "./answerStream.js";
 import { getSmallLibraryChunks, getSmallScopeChunks, retrieveChunks, type RetrievedChunk } from "./retrieval.js";
 
 // Retrieval-ranked chunks first so the most relevant passages get the lowest marker numbers.
@@ -33,7 +40,16 @@ function rankedFirst(ranked: RetrievedChunk[], all: RetrievedChunk[]): Retrieved
   return [...ranked, ...all.filter((c) => !seen.has(c.chunkId))];
 }
 
-export type SseEmitter = (event: "token" | "status" | "final" | "error", data: unknown) => void;
+export type SseEmitter = StreamEmitter;
+
+function isForeignKeyError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: unknown }).code === "P2003"
+  );
+}
 
 const conversationSelect = {
   id: true,
@@ -248,40 +264,18 @@ function logFindAllDone(
   );
 }
 
-export async function answerQuestionStream(
-  userId: string,
-  conversationId: string,
-  question: string,
-  emit: SseEmitter,
-  signal?: AbortSignal,
-  reaskMessageId?: string,
-  findAll = false,
-): Promise<void> {
-  if (!findAll) {
-    return answerQuestion(userId, conversationId, question, emit, false, signal, reaskMessageId);
-  }
-  // One Find all per user at a time: it is the expensive path (many model calls).
-  const lease = await tryAcquireFindAll(userId);
-  if (!lease) {
-    emit("error", { code: "FIND_ALL_BUSY", message: FIND_ALL_BUSY_MESSAGE });
-    return;
-  }
-  try {
-    await answerQuestion(userId, conversationId, question, emit, true, signal, reaskMessageId);
-  } finally {
-    await releaseFindAll(lease);
-  }
-}
+export type PreparedAnswerStream =
+  | { kind: "busy"; message: string }
+  | { kind: "started"; session: AnswerStreamSession; run: (callerSignal?: AbortSignal) => Promise<void> };
 
-async function answerQuestion(
-  userId: string,
-  conversationId: string,
-  question: string,
-  emit: SseEmitter,
-  findAll: boolean,
-  signal?: AbortSignal,
-  reaskMessageId?: string,
-): Promise<void> {
+export async function prepareAnswerStream(params: {
+  userId: string;
+  conversationId: string;
+  question: string;
+  reaskMessageId?: string;
+  findAll?: boolean;
+}): Promise<PreparedAnswerStream> {
+  const { userId, conversationId, question, reaskMessageId, findAll = false } = params;
   const conversation = await getOwnedConversation(userId, conversationId);
   if (reaskMessageId) {
     const targetMsg = await prisma.message.findFirst({
@@ -292,6 +286,14 @@ async function answerQuestion(
       throw new AppError(404, "NOT_FOUND", "Target answer not found.");
     }
   }
+
+  // Acquire the Find all lock before creating AnswerStream or saving the question.
+  const lease = findAll ? await tryAcquireFindAll(userId) : null;
+  if (findAll && !lease) {
+    return { kind: "busy", message: FIND_ALL_BUSY_MESSAGE };
+  }
+
+  // Load recent history before inserting the new user message so it does not include itself.
   const recentMessages = await prisma.message.findMany({
     where: { conversationId, userId },
     orderBy: { createdAt: "desc" },
@@ -300,37 +302,112 @@ async function answerQuestion(
   });
   const history: ChatTurn[] = recentMessages.reverse();
 
-  await prisma.$transaction([
-    prisma.message.create({
-      data: { conversationId, userId, role: "USER", content: question, status: "COMPLETE" },
-    }),
-    prisma.conversation.update({
-      where: { id: conversationId },
-      data: { title: conversation.title ?? question.slice(0, 60), updatedAt: new Date() },
-    }),
-  ]);
+  let session: AnswerStreamSession;
+  try {
+    session = await createAnswerStreamSession({
+      userId,
+      conversationId,
+      conversationTitle: conversation.title,
+      question,
+    });
+  } catch (err) {
+    if (lease) {
+      await releaseFindAll(lease);
+    }
+    throw err;
+  }
 
-  if (signal?.aborted) {
+  const run = async (callerSignal?: AbortSignal): Promise<void> => {
+    const combinedSignal = callerSignal
+      ? AbortSignal.any([session.signal, callerSignal])
+      : session.signal;
+    try {
+      await runAnswerPipeline({
+        userId,
+        conversationId,
+        question,
+        history,
+        session,
+        signal: combinedSignal,
+        findAll,
+        ...(reaskMessageId ? { reaskMessageId } : {}),
+      });
+    } finally {
+      await session.close();
+      if (lease) {
+        await releaseFindAll(lease);
+      }
+    }
+  };
+
+  return { kind: "started", session, run };
+}
+
+export async function answerQuestionStream(
+  userId: string,
+  conversationId: string,
+  question: string,
+  emit: SseEmitter,
+  signal?: AbortSignal,
+  reaskMessageId?: string,
+  findAll = false,
+): Promise<void> {
+  const prepared = await prepareAnswerStream({
+    userId,
+    conversationId,
+    question,
+    findAll,
+    ...(reaskMessageId ? { reaskMessageId } : {}),
+  });
+  if (prepared.kind === "busy") {
+    emit("error", { code: "FIND_ALL_BUSY", message: prepared.message });
+    return;
+  }
+  prepared.session.attachWriter(emit);
+  const runner = prepared.run(signal);
+  trackStreamPromise(runner);
+  await runner;
+}
+
+async function runAnswerPipeline(params: {
+  userId: string;
+  conversationId: string;
+  question: string;
+  history: ChatTurn[];
+  session: AnswerStreamSession;
+  signal: AbortSignal;
+  findAll: boolean;
+  reaskMessageId?: string;
+}): Promise<void> {
+  const { userId, conversationId, question, history, session, signal, findAll, reaskMessageId } =
+    params;
+  const emit = session.emit;
+
+  if (signal.aborted) {
+    await session.markStopped();
     return;
   }
 
+  const currentConv = await getOwnedConversation(userId, conversationId);
   const scope = await resolveConversationScope(
     userId,
-    conversation.scopeDocumentIds,
-    conversation.folderId,
+    currentConv.scopeDocumentIds,
+    currentConv.folderId,
   );
   if (scope.emptyReply) {
     emit("token", { text: scope.emptyReply });
-    emit(
-      "final",
-      await saveAssistantReply({
-        userId,
-        conversationId,
-        content: scope.emptyReply,
-        status: "NOT_FOUND",
-        notice: scope.notice,
-        reaskedFromMessageId: reaskMessageId ?? null,
-      }),
+    await session.complete((tx) =>
+      saveAssistantReply(
+        {
+          userId,
+          conversationId,
+          content: scope.emptyReply,
+          status: "NOT_FOUND",
+          notice: scope.notice,
+          reaskedFromMessageId: reaskMessageId ?? null,
+        },
+        tx,
+      ),
     );
     return;
   }
@@ -341,7 +418,8 @@ async function answerQuestion(
     const searchQuery =
       history.length > 0 ? await rewriteQuery(history, question, signal) : question;
     const rewriteMs = history.length > 0 ? Date.now() - rewriteStart : 0;
-    if (signal?.aborted) {
+    if (signal.aborted) {
+      await session.markStopped();
       return;
     }
     if (history.length > 0) {
@@ -360,10 +438,11 @@ async function answerQuestion(
           question: searchQuery,
           scopeDocumentIds: scope.readyIds,
           emit,
-          ...(signal ? { signal } : {}),
+          signal,
         })
       : null;
     if (findAll && !scan) {
+      await session.markStopped();
       return; // stopped by the user: nothing is saved, like a normal stop
     }
     if (scan?.allFailed) {
@@ -373,7 +452,8 @@ async function answerQuestion(
     }
 
     const retrieval = scan ? null : await retrieveChunks(userId, searchQuery, scope.readyIds);
-    if (signal?.aborted) {
+    if (signal.aborted) {
+      await session.markStopped();
       return;
     }
     const retrievalLog = {
@@ -391,7 +471,8 @@ async function answerQuestion(
       : scope.readyIds.length > 0
         ? await getSmallScopeChunks(userId, scope.readyIds, env.SMALL_SCOPE_MAX_TOKENS)
         : await getSmallLibraryChunks(userId, env.SMALL_SCOPE_MAX_TOKENS);
-    if (signal?.aborted) {
+    if (signal.aborted) {
+      await session.markStopped();
       return;
     }
     const scopeMode = scan ? "findAll" : wholeScope ? "whole" : "retrieved";
@@ -404,17 +485,26 @@ async function answerQuestion(
     if (scan && scan.items.length === 0) {
       // Nothing matched: the exact not-found reply with the receipt, no answer call (US5).
       emit("token", { text: NOT_FOUND_MESSAGE });
-      const savedNone = await saveAssistantReply({
-        userId,
-        conversationId,
-        content: NOT_FOUND_MESSAGE,
-        status: "NOT_FOUND",
-        notice: scope.notice,
-        coverage: scan.coverage,
-        reaskedFromMessageId: reaskMessageId ?? null,
+      let savedMessageId = "";
+      const completed = await session.complete(async (tx) => {
+        const saved = await saveAssistantReply(
+          {
+            userId,
+            conversationId,
+            content: NOT_FOUND_MESSAGE,
+            status: "NOT_FOUND",
+            notice: scope.notice,
+            coverage: scan.coverage,
+            reaskedFromMessageId: reaskMessageId ?? null,
+          },
+          tx,
+        );
+        savedMessageId = saved.messageId;
+        return saved;
       });
-      emit("final", savedNone);
-      logFindAllDone(conversationId, savedNone.messageId, "NOT_FOUND", scan, 0, answerStart);
+      if (completed) {
+        logFindAllDone(conversationId, savedMessageId, "NOT_FOUND", scan, 0, answerStart);
+      }
       return;
     }
 
@@ -437,29 +527,38 @@ async function answerQuestion(
         detail: { documentsSearched },
       });
       emit("token", { text: NOT_FOUND_MESSAGE });
-      const savedNotFound = await saveAssistantReply({
-        userId,
-        conversationId,
-        content: NOT_FOUND_MESSAGE,
-        status: "NOT_FOUND",
-        notice: scope.notice,
-        reaskedFromMessageId: reaskMessageId ?? null,
+      let savedMessageId = "";
+      const completed = await session.complete(async (tx) => {
+        const saved = await saveAssistantReply(
+          {
+            userId,
+            conversationId,
+            content: NOT_FOUND_MESSAGE,
+            status: "NOT_FOUND",
+            notice: scope.notice,
+            reaskedFromMessageId: reaskMessageId ?? null,
+          },
+          tx,
+        );
+        savedMessageId = saved.messageId;
+        return { ...saved, listHint: isListQuestion(question) };
       });
-      emit("final", { ...savedNotFound, listHint: isListQuestion(question) });
-      logger.info(
-        {
-          conversationId,
-          messageId: savedNotFound.messageId,
-          status: "NOT_FOUND",
-          scopeMode,
-          isFollowUp: history.length > 0,
-          rewriteMs,
-          ...retrievalLog,
-          firstTokenMs: Date.now() - answerStart,
-          totalMs: Date.now() - answerStart,
-        },
-        "Chat answer completed",
-      );
+      if (completed) {
+        logger.info(
+          {
+            conversationId,
+            messageId: savedMessageId,
+            status: "NOT_FOUND",
+            scopeMode,
+            isFollowUp: history.length > 0,
+            rewriteMs,
+            ...retrievalLog,
+            firstTokenMs: Date.now() - answerStart,
+            totalMs: Date.now() - answerStart,
+          },
+          "Chat answer completed",
+        );
+      }
       return;
     }
 
@@ -472,14 +571,18 @@ async function answerQuestion(
     });
     if (!fitted) {
       const limitMsg = `This question is too long to answer with the ${env.MAX_CONTEXT_TOKENS}-token limit. Shorten your question or narrow your document scope.`;
-      await saveAssistantReply({
-        userId,
-        conversationId,
-        content: limitMsg,
-        status: "ERROR",
-        notice: scope.notice,
-      });
-      emit("error", { code: "CONTEXT_TOO_LARGE", message: limitMsg });
+      await session.fail("CONTEXT_TOO_LARGE", limitMsg, (tx) =>
+        saveAssistantReply(
+          {
+            userId,
+            conversationId,
+            content: limitMsg,
+            status: "ERROR",
+            notice: scope.notice,
+          },
+          tx,
+        ),
+      );
       return;
     }
     const { trimmedSources, trimmedTurns } = fitted;
@@ -520,34 +623,47 @@ async function answerQuestion(
       signal,
     });
 
-    if (signal?.aborted) {
+    if (signal.aborted) {
+      await session.markStopped();
       return;
     }
 
     emit("status", { stage: "verifying", text: "Checking citations…" });
     const validated = validateCitations(rawAnswer, sources);
-    const saved = await saveAssistantReply({
-      userId,
-      conversationId,
-      content: validated.content,
-      status: validated.status,
-      notice: scope.notice,
-      verification: validated.verification,
-      // If the answer had to drop items to fit, the receipt says how many it shows.
-      coverage: scan ? { ...scan.coverage, itemsShown: fitted.chunks.length } : null,
-      reaskedFromMessageId: reaskMessageId ?? null,
-      citations: validated.markers,
+    let savedMessageId = "";
+    let savedStatus: string = validated.status;
+    const completed = await session.complete(async (tx) => {
+      const saved = await saveAssistantReply(
+        {
+          userId,
+          conversationId,
+          content: validated.content,
+          status: validated.status,
+          notice: scope.notice,
+          verification: validated.verification,
+          // If the answer had to drop items to fit, the receipt says how many it shows.
+          coverage: scan ? { ...scan.coverage, itemsShown: fitted.chunks.length } : null,
+          reaskedFromMessageId: reaskMessageId ?? null,
+          citations: validated.markers,
+        },
+        tx,
+      );
+      savedMessageId = saved.messageId;
+      savedStatus = saved.status;
+      return { ...saved, listHint: !scan && isListQuestion(question) };
     });
-    emit("final", { ...saved, listHint: !scan && isListQuestion(question) });
+    if (!completed) {
+      return;
+    }
     if (scan) {
-      logFindAllDone(conversationId, saved.messageId, saved.status, scan, fitted.chunks.length, answerStart);
+      logFindAllDone(conversationId, savedMessageId, savedStatus, scan, fitted.chunks.length, answerStart);
       return;
     }
     logger.info(
       {
         conversationId,
-        messageId: saved.messageId,
-        status: saved.status,
+        messageId: savedMessageId,
+        status: savedStatus,
         isFollowUp: history.length > 0,
         chunkCount: fitted.chunks.length,
         trimmedSources,
@@ -561,21 +677,31 @@ async function answerQuestion(
       "Chat answer completed",
     );
   } catch (err) {
-    if (signal?.aborted) {
+    if (signal.aborted) {
+      await session.markStopped();
+      return;
+    }
+    if (isForeignKeyError(err)) {
+      logger.warn({ conversationId, userId, streamId: session.streamId }, "Source deleted during answer");
+      await session.fail("SOURCE_DELETED", STREAM_SOURCE_DELETED_MESSAGE);
       return;
     }
     const errName = err instanceof Error ? err.name : "UnknownError";
     logger.warn({ conversationId, userId, errName }, "Chat answer generation failed");
-    await saveAssistantReply({
-      userId,
-      conversationId,
-      content: AI_ERROR_MESSAGE,
-      status: "ERROR",
-      notice: scope.notice,
-    }).catch(() => undefined);
-    emit("error", {
-      code: isDailyQuotaError(err) ? "AI_QUOTA_EXCEEDED" : "AI_UNAVAILABLE",
-      message: AI_ERROR_MESSAGE,
-    });
+    await session.fail(
+      isDailyQuotaError(err) ? "AI_QUOTA_EXCEEDED" : "AI_UNAVAILABLE",
+      AI_ERROR_MESSAGE,
+      (tx) =>
+        saveAssistantReply(
+          {
+            userId,
+            conversationId,
+            content: AI_ERROR_MESSAGE,
+            status: "ERROR",
+            notice: scope.notice,
+          },
+          tx,
+        ),
+    );
   }
 }

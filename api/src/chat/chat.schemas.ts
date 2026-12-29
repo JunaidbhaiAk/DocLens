@@ -5,6 +5,16 @@ export const conversationIdParamsSchema = z.object({
   id: z.string().uuid("Invalid conversation ID."),
 });
 
+export const streamIdParamsSchema = z.object({
+  id: z.string().uuid("Invalid conversation ID."),
+  streamId: z.string().uuid("Invalid stream ID."),
+});
+
+export const streamResumeQuerySchema = z.object({
+  from: z.coerce.number().int().min(0).default(0),
+  stageFrom: z.coerce.number().int().min(0).default(0),
+});
+
 export const createConversationSchema = z.object({
   scopeDocumentIds: z.array(z.string().uuid("Invalid document ID.")).optional().default([]),
   folderId: z.string().uuid("Invalid folder ID.").nullable().optional(),

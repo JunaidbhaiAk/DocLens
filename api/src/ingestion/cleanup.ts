@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { sweepExpiredAnswerStreams } from "../chat/answerStream.js";
 import { enqueueJob } from "../jobs/jobStore.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";
@@ -112,6 +113,7 @@ export async function runWorkerStartup(): Promise<void> {
   await enqueueEmbedBackfills().catch(warnSkipped("embedding backfill"));
   await cleanupExpiredSessions().catch(warnSkipped("sessions"));
   await sweepParsedText().catch(warnSkipped("parsed text"));
+  await sweepExpiredAnswerStreams().catch(warnSkipped("answer streams"));
 }
 
 export function startHourlyCleanup(): void {
@@ -124,6 +126,7 @@ export function startHourlyCleanup(): void {
     void enqueueEmbedBackfills().catch(() => undefined);
     void cleanupExpiredSessions().catch(() => undefined);
     void sweepParsedText().catch(() => undefined);
+    void sweepExpiredAnswerStreams().catch(() => undefined);
   }, HOURLY_INTERVAL_MS);
   cleanupTimer.unref();
 }

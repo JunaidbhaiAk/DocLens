@@ -1,4 +1,6 @@
 import { app } from "./app.js";
+import { abortAllLocalStreams, waitForActiveStreams } from "./chat/answerStream.js";
+import { closeStreamSignals } from "./chat/streamSignals.js";
 import { env } from "./env.js";
 import { closeQueues } from "./jobs/queue.js";
 import { logger } from "./lib/logger.js";
@@ -18,6 +20,12 @@ async function startServer(): Promise<void> {
     logger.info({ signal }, "Shutting down API server");
     stopProviderHealthSync();
     server.close(async () => {
+      const timedOut = await waitForActiveStreams(10_000);
+      if (timedOut) {
+        abortAllLocalStreams("Server shutting down");
+        await waitForActiveStreams(2_000);
+      }
+      await closeStreamSignals();
       await closeQueues();
       await closeValkey();
       await prisma.$disconnect();
@@ -34,6 +42,7 @@ startServer().catch(async (err) => {
   const errMessage = err instanceof Error ? err.message : "Failed to start server";
   logger.error({ errName, errMessage }, "Fatal startup error");
   stopProviderHealthSync();
+  await closeStreamSignals();
   await closeQueues();
   await closeValkey();
   await prisma.$disconnect();

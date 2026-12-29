@@ -181,30 +181,33 @@ export async function resolveConversationScope(
   return { readyIds, emptyReply: null, notice };
 }
 
-export async function saveAssistantReply(params: {
-  userId: string;
-  conversationId: string;
-  content: string;
-  status: "COMPLETE" | "NOT_FOUND" | "ERROR";
-  notice: string | null;
-  verification?: VerificationSummary | null;
-  coverage?: StoredCoverage | null;
-  reaskedFromMessageId?: string | null;
-  citations?: Array<{
-    marker: number;
-    documentId: string;
-    versionId: string;
-    chunkId: string;
-    documentTitle: string;
-    versionNumber: number;
-    pageStart: number | null;
-    pageEnd: number | null;
-    sectionPath: string | null;
-    quote: string;
-    supportingText: string | null;
-  }>;
-}) {
-  const created = await prisma.message.create({
+export async function saveAssistantReply(
+  params: {
+    userId: string;
+    conversationId: string;
+    content: string;
+    status: "COMPLETE" | "NOT_FOUND" | "ERROR";
+    notice: string | null;
+    verification?: VerificationSummary | null;
+    coverage?: StoredCoverage | null;
+    reaskedFromMessageId?: string | null;
+    citations?: Array<{
+      marker: number;
+      documentId: string;
+      versionId: string;
+      chunkId: string;
+      documentTitle: string;
+      versionNumber: number;
+      pageStart: number | null;
+      pageEnd: number | null;
+      sectionPath: string | null;
+      quote: string;
+      supportingText: string | null;
+    }>;
+  },
+  db: Prisma.TransactionClient = prisma,
+) {
+  const created = await db.message.create({
     data: {
       conversationId: params.conversationId,
       userId: params.userId,

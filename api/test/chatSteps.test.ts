@@ -155,11 +155,11 @@ describe("Chat status steps (UI-01)", () => {
     mutableEnv.SMALL_SCOPE_MAX_TOKENS = origCap;
     const events = parseSseEvents(res.text);
 
-    expect(events.map((e) => e.event)).toEqual(["status", "status", "token", "final"]);
+    expect(events.map((e) => e.event)).toEqual(["stream", "status", "status", "token", "final"]);
     const statuses = statusOf(events);
     expect(statuses.map((s) => s.stage)).toEqual(["searching", "notFound"]);
     expect(statuses[1]?.detail).toEqual({ documentsSearched: 1 });
     expect(mockStreamAnswer).not.toHaveBeenCalled();
-    expect(events[3]?.data).toMatchObject({ status: "NOT_FOUND" });
+    expect(events[4]?.data).toMatchObject({ status: "NOT_FOUND" });
   });
 });
