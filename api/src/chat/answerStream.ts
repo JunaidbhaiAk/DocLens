@@ -51,6 +51,24 @@ export function abortAllLocalStreams(reason = "Server shutting down"): void {
   }
 }
 
+/** Marks locally owned RUNNING streams INTERRUPTED during shutdown timeout so readers fail fast. */
+export async function markActiveLocalStreamsInterrupted(): Promise<void> {
+  const ids = [...activeControllers.keys()];
+  if (ids.length === 0) return;
+  await prisma.answerStream
+    .updateMany({
+      where: { id: { in: ids }, status: "RUNNING" },
+      data: {
+        status: "FAILED",
+        errorCode: "INTERRUPTED",
+        errorMessage: STREAM_INTERRUPTED_MESSAGE,
+        expiresAt: expiresAtFromNow(),
+      },
+    })
+    .catch(() => undefined);
+  await Promise.allSettled(ids.map((id) => publishStreamTick(id)));
+}
+
 export async function waitForActiveStreams(timeoutMs = 55_000): Promise<boolean> {
   if (inFlightStreams.size === 0) return false;
   let timer: ReturnType<typeof setTimeout> | null = null;

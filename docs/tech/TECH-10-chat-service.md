@@ -1,6 +1,6 @@
 # TECH-10: Chat service, resumable answers, and search improvements (scaling phase 4)
 
-**Status:** APPROVED by the owner on 2026-12-29 (PR 1 of 3 done: resumable SSE answers)
+**Status:** APPROVED by the owner on 2026-12-29 (PR 2 of 3 done: resumable SSE answers + separate chat service)
 **Note on numbering:** Scaling phase 3 (AI gateway: paid provider, shared quota, cost per user, `src/ai/` split) is deferred on owner instruction. Same Docker image is reused, so Phase 4 does not need to wait on `src/ai/`.
 **Goal:** chat runs in its own container so deploys and heavy document/API traffic do not cut live answers, a dropped connection or page reload resumes an in-flight answer without losing it, and retrieval handles single-document slots plus optional flag-gated reranking.
 

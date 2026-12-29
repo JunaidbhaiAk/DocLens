@@ -9,6 +9,8 @@
     "start": "node dist/server.js",
     "dev:worker": "tsx watch src/worker.ts",
     "start:worker": "node dist/worker.js",
+    "dev:chat": "tsx watch src/chatServer.ts",
+    "start:chat": "node dist/chatServer.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "prisma:generate": "prisma generate",

@@ -3,6 +3,12 @@ import { z } from "zod";
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   API_PORT: z.coerce.number().int().positive().default(4000),
+  CHAT_PORT: z.coerce.number().int().positive().default(4001),
+  // Single-process dev/tests keep chat routes mounted on api; Compose sets false when chat runs separately.
+  CHAT_ROUTES_ENABLED: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
   DATABASE_URL: z.string().min(1),
   TEST_DATABASE_URL: z.string().optional(),
   WEB_ORIGIN: z.string().url().default("http://localhost:3000"),
