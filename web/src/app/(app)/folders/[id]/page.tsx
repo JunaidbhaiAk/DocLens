@@ -221,9 +221,11 @@ export default function FolderDetailPage() {
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
           <FileIcon type="folder" />
-          <h1 className="text-lg font-semibold tracking-tight">{folder.name}</h1>
+          <h1 className="font-serif text-[26px] font-medium tracking-[-0.02em]">
+            {folder.name}
+          </h1>
         </div>
-        <span className="text-xs tabular-nums text-muted-foreground">
+        <span className="font-mono text-xs tabular-nums text-muted-foreground">
           {folder.counts.documents} {folder.counts.documents === 1 ? "doc" : "docs"} ·{" "}
           {folder.counts.subfolders} {folder.counts.subfolders === 1 ? "subfolder" : "subfolders"}
         </span>
@@ -240,7 +242,9 @@ export default function FolderDetailPage() {
         <div className="space-y-6">
           {folder.subfolders.length > 0 ? (
             <section className="space-y-2">
-              <h2 className="text-[12.5px] font-semibold text-muted-foreground">Subfolders</h2>
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+                Subfolders
+              </h2>
               <div className="overflow-hidden rounded-[14px] border border-border bg-card">
                 <div className="divide-y divide-border">
                   {folder.subfolders.map((sub) => (
@@ -323,7 +327,9 @@ export default function FolderDetailPage() {
 
           {folder.documents.length > 0 ? (
             <section className="space-y-2">
-              <h2 className="text-xs font-medium text-muted-foreground">Documents</h2>
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+                Documents
+              </h2>
               <DocumentTable documents={folder.documents} />
             </section>
           ) : null}
@@ -332,7 +338,9 @@ export default function FolderDetailPage() {
 
       {folder.conversations.length > 0 ? (
         <section className="space-y-2">
-          <h2 className="text-[12.5px] font-semibold text-muted-foreground">Chats</h2>
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+            Chats
+          </h2>
           <div className="overflow-hidden rounded-[14px] border border-border bg-card">
             <div className="divide-y divide-border">
               {folder.conversations.map((conv) => (

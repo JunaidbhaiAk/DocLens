@@ -36,8 +36,8 @@ export function DocumentTable({ documents, showFolder = false }: DocumentTablePr
   }, [tree]);
 
   return (
-    <div className="overflow-hidden rounded-[14px] border border-border bg-card">
-      <div className="hidden items-center gap-3 border-b border-border bg-muted/40 px-3.5 py-2 text-[12.5px] font-semibold text-muted-foreground sm:flex">
+    <div className="overflow-hidden rounded-[14px] border border-border bg-card shadow-xs">
+      <div className="hidden items-center gap-3 border-b border-border bg-surface-subtle px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground sm:flex">
         <span className="min-w-0 flex-1">Name</span>
         <span className="w-10 shrink-0">Type</span>
         <span className="w-14 shrink-0 text-right">Pages</span>

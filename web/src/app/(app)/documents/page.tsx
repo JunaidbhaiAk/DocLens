@@ -33,9 +33,9 @@ export default function DocumentsPage() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold tracking-tight">Documents</h1>
-        <span className="text-xs tabular-nums text-muted-foreground">
+      <div className="flex items-baseline justify-between">
+        <h1 className="font-serif text-[26px] font-medium tracking-[-0.02em]">Documents</h1>
+        <span className="font-mono text-xs tabular-nums text-muted-foreground">
           {allDocuments.length} {allDocuments.length === 1 ? "item" : "items"}
         </span>
       </div>

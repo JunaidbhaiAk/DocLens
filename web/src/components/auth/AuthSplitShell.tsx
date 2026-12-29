@@ -63,7 +63,7 @@ export function AuthSplitShell({
 
         <div className="relative z-10 my-auto max-w-lg space-y-6">
           <div className="space-y-2">
-            <h2 className="text-2xl font-semibold tracking-tight text-foreground">
+            <h2 className="font-serif text-[30px] font-medium leading-[1.18] tracking-[-0.02em] text-foreground">
               Answers you can check on the page.
             </h2>
             <p className="text-sm leading-relaxed text-muted-foreground">
@@ -105,7 +105,7 @@ export function AuthSplitShell({
                   </span>
                   <span className="font-mono text-[11px] tabular-nums">Page 2 · v2</span>
                 </div>
-                <p className="rounded-[3px] border-l-[3px] border-l-brand bg-highlight px-2.5 py-1.5 font-serif text-[13px] leading-relaxed text-foreground">
+                <p className="rounded-[6px] border border-brand/30 bg-highlight px-2.5 py-1.5 font-serif text-[13px] leading-relaxed text-foreground">
                   Full-time employees accrue 15 days of paid annual leave each calendar year.
                 </p>
                 <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
@@ -174,7 +174,9 @@ export function AuthSplitShell({
         </div>
 
         <div className="mx-auto w-full max-w-[340px] space-y-6">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">{title}</h1>
+          <h1 className="font-serif text-[26px] font-medium tracking-[-0.02em] text-foreground">
+            {title}
+          </h1>
           {children}
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Lock className="size-3.5 shrink-0" />

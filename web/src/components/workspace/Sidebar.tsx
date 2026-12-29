@@ -208,8 +208,8 @@ function SidebarContent({
                   className={cn(
                     "flex size-8 items-center justify-center rounded-[10px] transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     active
-                      ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
-                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                      ? "bg-card font-semibold text-foreground shadow-pill"
+                      : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
                   )}
                 >
                   <Icon className="size-4" />
@@ -262,43 +262,41 @@ function SidebarContent({
           type="button"
           onClick={() => {
             onNavigate?.();
-            setCommandOpen(true);
-          }}
-          className="flex h-9 w-full items-center justify-between rounded-[10px] border border-input bg-card px-2.5 text-[13px] text-muted-foreground transition-colors duration-[120ms] hover:border-brand/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span className="flex items-center gap-2 truncate">
-            <Search className="size-3.5 shrink-0" />
-            <span className="truncate">Search or jump to</span>
-          </span>
-          <kbd className="font-mono text-[11px] text-muted-foreground">⌘K</kbd>
-        </button>
-
-        <Button
-          type="button"
-          variant="brand"
-          size="sm"
-          onClick={() => {
-            onNavigate?.();
             void startChat({});
           }}
-          className="h-9 w-full justify-center gap-2 text-[13px] font-semibold"
+          className="flex h-9 w-full items-center justify-between rounded-[10px] border border-border-strong bg-card px-3 text-[13px] font-semibold text-foreground shadow-pill transition-all duration-150 hover:border-brand/50 hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <MessageSquarePlus className="size-4" />
-          <span>New question</span>
-        </Button>
+          <span className="flex items-center gap-2 truncate">
+            <MessageSquarePlus className="size-4 shrink-0 text-brand-strong" />
+            <span className="truncate">New question</span>
+          </span>
+          <kbd className="font-mono text-[10.5px] font-medium text-muted-foreground">⌘K</kbd>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onNavigate?.();
+            setCommandOpen(true);
+          }}
+          className="flex h-8 w-full items-center gap-2 rounded-[10px] px-2.5 text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Search className="size-3.5 shrink-0" />
+          <span className="truncate">Search workspace…</span>
+        </button>
       </div>
 
-      <nav className="space-y-0.5 px-2">
+      <nav className="space-y-0.5 px-2.5">
         {navItems.map(({ href, label, Icon, active }) => (
           <Link
             key={href}
             href={href}
             onClick={onNavigate}
             className={cn(
-              "flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[13px] transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[13px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active
-                ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                ? "bg-card font-semibold text-foreground shadow-pill"
+                : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
             )}
           >
             <Icon className="size-4 shrink-0" />
@@ -307,8 +305,10 @@ function SidebarContent({
         ))}
       </nav>
 
-      <div className="mt-4 flex items-center justify-between px-3.5 pb-1">
-        <span className="text-[12.5px] font-semibold text-muted-foreground">Documents</span>
+      <div className="mt-5 flex items-center justify-between px-4 pb-1.5">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+          Folders
+        </span>
         <div className="flex items-center gap-0.5">
           <Tooltip>
             <TooltipTrigger asChild>
@@ -377,8 +377,8 @@ function SidebarContent({
 
             {recentChats.length > 0 ? (
               <div className="space-y-0.5">
-                <p className="px-1.5 pb-1 text-[12.5px] font-semibold text-muted-foreground">
-                  Questions
+                <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+                  In workspace
                 </p>
                 {recentChats.map((conv) => {
                   const active = pathname === `/chat/${conv.id}`;
@@ -388,10 +388,10 @@ function SidebarContent({
                       href={`/chat/${conv.id}`}
                       onClick={onNavigate}
                       className={cn(
-                        "flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[13px] transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        "flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[13px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         active
-                          ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
-                          : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                          ? "bg-card font-semibold text-foreground shadow-pill"
+                          : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
                       )}
                     >
                       <MessageSquare className="size-3.5 shrink-0 opacity-75" />
@@ -447,15 +447,15 @@ export function Sidebar() {
     <>
       <aside
         className={cn(
-          "hidden h-screen shrink-0 border-r border-sidebar-border bg-sidebar transition-[width] duration-[120ms] lg:sticky lg:top-0 lg:block",
-          sidebarCollapsed ? "w-[52px]" : "w-[264px]",
+          "hidden h-screen shrink-0 border-r border-sidebar-border bg-sidebar transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] lg:sticky lg:top-0 lg:block",
+          sidebarCollapsed ? "w-[56px]" : "w-[252px]",
         )}
       >
         <SidebarContent collapsed={sidebarCollapsed} />
       </aside>
 
       <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
-        <SheetContent side="left" className="w-[264px] bg-sidebar p-0">
+        <SheetContent side="left" className="w-[252px] bg-sidebar p-0">
           <SheetTitle className="sr-only">Workspace navigation</SheetTitle>
           <SidebarContent onNavigate={() => setMobileSidebarOpen(false)} />
         </SheetContent>

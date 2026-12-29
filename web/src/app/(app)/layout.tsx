@@ -15,18 +15,34 @@ function AppShell({ children }: { children: ReactNode }) {
   if (loading) {
     return (
       <div className="flex min-h-screen bg-background">
-        <div className="hidden w-[264px] shrink-0 space-y-3 border-r border-sidebar-border bg-sidebar p-4 lg:block">
-          <Skeleton className="h-8 w-32" />
-          <Skeleton className="h-8 w-full" />
-          <Skeleton className="h-9 w-full" />
-          <Skeleton className="h-24 w-full" />
+        <div className="hidden w-[252px] shrink-0 space-y-3 border-r border-sidebar-border bg-sidebar p-4 lg:block">
+          <Skeleton className="h-7 w-28" />
+          <Skeleton className="h-9 w-full rounded-[10px]" />
+          <Skeleton className="h-8 w-full rounded-[10px]" />
+          <div className="space-y-1.5 pt-3">
+            <Skeleton className="h-3 w-16" />
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-8 w-5/6" />
+            <Skeleton className="h-8 w-4/5" />
+          </div>
+          <div className="space-y-1.5 pt-4">
+            <Skeleton className="h-3 w-14" />
+            <Skeleton className="h-7 w-full" />
+            <Skeleton className="h-7 w-3/4" />
+          </div>
         </div>
-        <div className="flex-1 space-y-6 p-6">
-          <Skeleton className="h-8 w-48" />
-          <div className="space-y-2">
-            <Skeleton className="h-11 w-full rounded-lg" />
-            <Skeleton className="h-11 w-full rounded-lg" />
-            <Skeleton className="h-11 w-full rounded-lg" />
+        <div className="flex flex-1 flex-col">
+          <div className="flex h-14 items-center border-b border-border px-6">
+            <Skeleton className="h-4 w-44" />
+          </div>
+          <div className="mx-auto w-full max-w-4xl space-y-5 p-6 lg:p-8">
+            <Skeleton className="h-8 w-56" />
+            <Skeleton className="h-4 w-72" />
+            <div className="space-y-2 pt-2">
+              <Skeleton className="h-12 w-full rounded-[14px]" />
+              <Skeleton className="h-12 w-full rounded-[14px]" />
+              <Skeleton className="h-12 w-full rounded-[14px]" />
+            </div>
           </div>
         </div>
       </div>
@@ -55,7 +71,7 @@ function AppShell({ children }: { children: ReactNode }) {
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <AppHeader />
-        <main className="flex-1 px-4 py-6 lg:px-8">{children}</main>
+        <main className="studio-view flex-1 px-4 py-6 lg:px-8">{children}</main>
       </div>
       <CommandPalette />
       <WorkspaceDialogs />

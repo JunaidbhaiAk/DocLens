@@ -36,25 +36,33 @@ export function OutdatedBanner({
 
   const isWarn = info.strength === "changed";
 
-  // A plain sentence with an inline action, like an "edited" note in a messaging app.
   return (
-    <p role="note" className={`text-xs leading-relaxed ${isWarn ? "text-warn" : "text-muted-foreground"}`}>
-      {isWarn ? (
-        <AlertTriangle className="mr-1 inline size-3.5 -translate-y-px" aria-hidden="true" />
-      ) : null}
-      {copy}
+    <div
+      role="note"
+      className={`flex flex-wrap items-center justify-between gap-2 rounded-[12px] border px-3.5 py-2.5 text-xs leading-relaxed ${
+        isWarn
+          ? "border-warn/30 bg-warn-soft/55 text-warn"
+          : "border-border bg-surface-subtle text-muted-foreground"
+      }`}
+    >
+      <span className="inline-flex items-start gap-1.5">
+        {isWarn ? (
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+        ) : null}
+        <span>{copy}</span>
+      </span>
       {onReask ? (
         <button
           type="button"
           disabled={busy}
           onClick={onReask}
-          className="ml-2 inline-flex items-center gap-1 font-medium text-brand-strong hover:underline disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-card px-2.5 py-1 font-medium text-brand-strong shadow-pill transition-colors hover:bg-highlight/50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {busy ? <RotateCw className="size-3 animate-spin" aria-hidden="true" /> : null}
-          Re-ask on version {info.newVersionNumber}
+          Re-ask on v{info.newVersionNumber}
         </button>
       ) : null}
-    </p>
+    </div>
   );
 }
 
@@ -118,29 +126,40 @@ export function AnswerComparePanel({
   const oldNums = extractNumericSet(earlier.content);
   const newNums = extractNumericSet(newer.content);
 
-  // Before/now lines like an edit history: old numbers struck through, new ones marked.
+  // Side-by-side Editorial comparison cards: old version vs verified live version.
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 border-l-2 border-border py-0.5 pl-3 text-sm">
-      <dt className="pt-0.5 text-xs text-muted-foreground">
-        Before{olderVersion ? ` (v${olderVersion})` : ""}
-      </dt>
-      <dd className="font-serif leading-relaxed text-muted-foreground">
-        {highlightChangedNumbers(
-          earlier.content,
-          newNums,
-          "bg-transparent text-muted-foreground line-through decoration-warn",
-        )}
-      </dd>
-      <dt className="pt-0.5 text-xs text-muted-foreground">
-        Now{newerVersion ? ` (v${newerVersion})` : ""}
-      </dt>
-      <dd className="font-serif leading-relaxed text-foreground">
-        {highlightChangedNumbers(
-          newer.content,
-          oldNums,
-          "rounded-[2px] bg-highlight px-0.5 font-semibold text-foreground",
-        )}
-      </dd>
-    </dl>
+    <div className="studio-view grid grid-cols-1 gap-3 md:grid-cols-2">
+      <div className="space-y-2 rounded-[14px] border border-border bg-surface-subtle p-4">
+        <div className="flex items-center justify-between gap-2">
+          <span className="rounded-full bg-card px-2 py-0.5 text-[11px] font-semibold text-muted-foreground shadow-pill">
+            Before{olderVersion ? ` · v${olderVersion}` : ""}
+          </span>
+          <span className="text-[11px] text-muted-foreground">Superseded</span>
+        </div>
+        <p className="font-serif text-[14px] leading-relaxed text-muted-foreground">
+          {highlightChangedNumbers(
+            earlier.content,
+            newNums,
+            "bg-transparent text-muted-foreground line-through decoration-warn",
+          )}
+        </p>
+      </div>
+
+      <div className="space-y-2 rounded-[14px] border border-brand/45 bg-card p-4 shadow-sheet">
+        <div className="flex items-center justify-between gap-2">
+          <span className="rounded-full bg-verified-soft px-2 py-0.5 text-[11px] font-semibold text-verified">
+            Now{newerVersion ? ` · v${newerVersion}` : ""}
+          </span>
+          <span className="text-[11px] font-medium text-verified">Current</span>
+        </div>
+        <p className="font-serif text-[14px] leading-relaxed text-foreground">
+          {highlightChangedNumbers(
+            newer.content,
+            oldNums,
+            "rounded-[3px] bg-highlight px-1 font-semibold text-foreground",
+          )}
+        </p>
+      </div>
+    </div>
   );
 }

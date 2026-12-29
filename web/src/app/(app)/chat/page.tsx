@@ -123,9 +123,9 @@ export default function ChatIndexPage() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold tracking-tight">Chats</h1>
-        <span className="text-xs tabular-nums text-muted-foreground">
+      <div className="flex items-baseline justify-between">
+        <h1 className="font-serif text-[26px] font-medium tracking-[-0.02em]">Chats</h1>
+        <span className="font-mono text-xs tabular-nums text-muted-foreground">
           {conversations.length} {conversations.length === 1 ? "thread" : "threads"}
         </span>
       </div>

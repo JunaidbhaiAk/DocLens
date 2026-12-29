@@ -436,7 +436,7 @@ export default function DocumentDetailPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <h1 className="truncate text-[20px] font-semibold tracking-tight">
+                  <h1 className="truncate font-serif text-[26px] font-medium tracking-[-0.02em]">
                     {displayTitle}
                   </h1>
                 </TooltipTrigger>
@@ -466,7 +466,7 @@ export default function DocumentDetailPage() {
       </div>
 
       {showNewVersionBanner && currentVersion && changeMeta ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border border-l-[3px] border-l-brand bg-highlight/50 px-4 py-2.5 text-[13px]">
+        <div className="studio-view flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-brand/35 bg-highlight/45 px-4 py-2.5 text-[13px] shadow-sheet">
           <div className="flex items-center gap-2 text-foreground">
             <Sparkles className="size-4 shrink-0 text-brand-strong" aria-hidden="true" />
             <span role={changeMeta.status === "PENDING" ? "status" : undefined}>
