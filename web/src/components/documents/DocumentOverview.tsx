@@ -50,8 +50,14 @@ export function DocumentOverview({
 
       <aside className="space-y-6">
 
-        <section aria-labelledby="ask-doc" className="rounded-[14px] border border-border bg-card p-4">
-          <h2 id="ask-doc" className="text-[13px] font-semibold text-foreground">
+        <section
+          aria-labelledby="ask-doc"
+          className="studio-card rounded-[14px] border border-border bg-card p-4"
+        >
+          <h2
+            id="ask-doc"
+            className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground"
+          >
             Ask this document
           </h2>
           {overview && overview.suggestedQuestions.length > 0 ? (
@@ -83,7 +89,10 @@ export function DocumentOverview({
 
         {overview && overview.keyTopics.length > 0 ? (
           <section aria-labelledby="topics">
-            <h2 id="topics" className="text-[12.5px] font-semibold text-muted-foreground">
+            <h2
+              id="topics"
+              className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground"
+            >
               Topics
             </h2>
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -100,7 +109,10 @@ export function DocumentOverview({
         ) : null}
 
         <section aria-labelledby="details">
-          <h2 id="details" className="text-[12.5px] font-semibold text-muted-foreground">
+          <h2
+            id="details"
+            className="text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground"
+          >
             Details
           </h2>
           <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px]">
@@ -164,7 +176,7 @@ function Summary({
   }
 
   return (
-    <section className="rounded-[14px] border border-border bg-card p-4">
+    <section className="studio-card rounded-[14px] border border-border bg-card p-4">
       <SectionHeading id={id} title="In short" note="Written by DocLens from this document" />
       {content}
     </section>

@@ -28,7 +28,9 @@ export function KeyDatesHeader({
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="space-y-1">
-        <h1 className="text-[18px] font-semibold tracking-tight text-foreground">Dates</h1>
+        <h1 className="font-serif text-[26px] font-medium tracking-[-0.02em] text-foreground">
+          Dates
+        </h1>
         <p className="text-sm text-muted-foreground">
           Renewals, expiries, payments, and deadlines from current document versions.
         </p>

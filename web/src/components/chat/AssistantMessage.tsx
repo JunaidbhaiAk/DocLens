@@ -255,7 +255,7 @@ function MobileInlinePreview({
           </div>
 
           {excerpt ? (
-            <div className="rounded-[8px] border border-border border-l-[3px] border-l-brand bg-sheet p-3 font-serif text-sm leading-relaxed text-foreground">
+            <div className="rounded-[10px] border border-brand/30 bg-sheet p-3 font-serif text-sm leading-relaxed text-foreground">
               <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
                 {excerpt}
               </ReactMarkdown>
@@ -411,7 +411,7 @@ export function AssistantMessage({
   const footerSources = uniqueByPage(message.citations);
 
   return (
-    <div className="min-w-0 space-y-2">
+    <div className="studio-view min-w-0 space-y-2">
       {message.reaskedFromMessageId ? (
         <p className="text-xs font-medium text-verified">
           {reaskedVersion ? `Updated for version ${reaskedVersion}` : "Updated for the latest version"}
@@ -519,7 +519,7 @@ export function AssistantMessage({
       </div>
 
       {detailsOpen && verification && verification.items.length > 0 ? (
-        <ul className="space-y-1.5 border-l-2 border-warn/50 pl-3 font-sans text-xs">
+        <ul className="studio-view space-y-2 rounded-[12px] border border-warn/30 bg-warn-soft/40 p-3 font-sans text-xs">
           {verification.items.map((item, idx) => {
             const firstMarker = item.citationMarkers[0];
             const targetCit =

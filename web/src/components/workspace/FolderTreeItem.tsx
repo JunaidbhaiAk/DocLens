@@ -43,10 +43,10 @@ export function SidebarDocRow({
     <div
       style={{ paddingLeft: `${indentPx}px` }}
       className={cn(
-        "group flex h-8 items-center gap-2 rounded-[10px] pr-1 text-[13px] transition-colors duration-[120ms]",
+        "group flex h-8 items-center gap-2 rounded-[10px] pr-1 text-[13px] transition-all duration-150",
         active
-          ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
-          : "text-muted-foreground hover:bg-accent hover:text-foreground",
+          ? "bg-card font-semibold text-foreground shadow-pill"
+          : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
       )}
     >
       <Tooltip>
@@ -152,10 +152,10 @@ export function FolderTreeItem({
       <div
         style={{ paddingLeft: `${padLeft}px` }}
         className={cn(
-          "group flex h-8 items-center gap-1 rounded-[10px] pr-1 text-[13px] transition-colors duration-[120ms]",
+          "group flex h-8 items-center gap-1 rounded-[10px] pr-1 text-[13px] transition-all duration-150",
           active
-            ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
-            : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            ? "bg-card font-semibold text-foreground shadow-pill"
+            : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
         )}
       >
         <CollapsibleTrigger asChild>
@@ -184,7 +184,7 @@ export function FolderTreeItem({
           <FileIcon type="folder" />
           <span className="truncate">{folder.name}</span>
           {folder.documentCount > 0 ? (
-            <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">
+            <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
               {folder.documentCount}
             </span>
           ) : null}

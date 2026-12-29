@@ -90,6 +90,7 @@ export default function ChatDetailPage() {
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [scopeBusy, setScopeBusy] = useState(false);
 
   const activeConversation = useMemo(
     () => tree?.conversations.find((c) => c.id === params.id) ?? null,
@@ -359,12 +360,67 @@ export default function ChatDetailPage() {
 
   const handleChangeScope = useCallback(
     async (next: { scopeDocumentIds: string[]; folderId: string | null }) => {
-      await apiPatch<ConversationDto>(`/conversations/${params.id}`, next);
-      await refreshTree();
-      toast.success("Chat scope updated");
+      setScopeBusy(true);
+      try {
+        await apiPatch<ConversationDto>(`/conversations/${params.id}`, next);
+        await refreshTree();
+        toast.success("Chat scope updated");
+      } catch (err) {
+        toast.error(err instanceof ApiError ? err.message : "Failed to update scope.");
+      } finally {
+        setScopeBusy(false);
+      }
     },
     [params.id, refreshTree],
   );
+
+  const handleToggleScopeDoc = useCallback(
+    (docId: string) => {
+      if (!activeConversation) return;
+      const readyIds = allDocuments.filter((d) => d.currentVersion !== null).map((d) => d.id);
+      const isAll =
+        activeConversation.scopeDocumentIds.length === 0 && !activeConversation.folderId;
+      const currentSet = new Set(
+        isAll
+          ? readyIds
+          : activeConversation.scopeDocumentIds.length > 0
+            ? activeConversation.scopeDocumentIds
+            : allDocuments
+                .filter((d) => d.currentVersion !== null && d.folderId === activeConversation.folderId)
+                .map((d) => d.id),
+      );
+      if (currentSet.has(docId)) {
+        currentSet.delete(docId);
+      } else {
+        currentSet.add(docId);
+      }
+      if (currentSet.size === 0 || currentSet.size === readyIds.length) {
+        void handleChangeScope({ scopeDocumentIds: [], folderId: null });
+      } else {
+        void handleChangeScope({ scopeDocumentIds: Array.from(currentSet), folderId: null });
+      }
+    },
+    [activeConversation, allDocuments, handleChangeScope],
+  );
+
+  const outdatedMessages = useMemo(
+    () => messages.filter((m) => m.outdatedInfo && m.outdatedInfo.reaskedVersionNumber === null),
+    [messages],
+  );
+
+  const latestVerification = useMemo(() => {
+    const latest = [...messages].reverse().find((m) => m.role === "ASSISTANT" && m.verification);
+    return latest?.verification ?? null;
+  }, [messages]);
+
+  const handleJumpOutdated = useCallback(() => {
+    const first = outdatedMessages[0];
+    if (!first) return;
+    document.getElementById(`msg-${first.id}`)?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+  }, [outdatedMessages]);
 
   const orderedCitationEntries = useMemo(() => {
     const entries: Array<{ messageId: string; citation: CitationDto }> = [];
@@ -570,6 +626,15 @@ export default function ChatDetailPage() {
         activeCitation={desktopActiveCitation}
         onSelectCitation={handleSelectCitation}
         onOpenPdf={openPdfDialog}
+        documents={allDocuments}
+        selectedScopeIds={activeConversation?.scopeDocumentIds ?? []}
+        scopeFolderId={activeConversation?.folderId ?? null}
+        onToggleScopeDoc={handleToggleScopeDoc}
+        onResetScope={() => void handleChangeScope({ scopeDocumentIds: [], folderId: null })}
+        scopeBusy={scopeBusy || streamingText !== null}
+        outdatedCount={outdatedMessages.length}
+        latestVerification={latestVerification}
+        onJumpOutdated={handleJumpOutdated}
       />
 
       <SourcePanel

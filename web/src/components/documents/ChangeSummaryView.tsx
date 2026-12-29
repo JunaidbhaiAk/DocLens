@@ -38,7 +38,7 @@ function ChangeCard({
   const isNumber = item.kind === "NUMBERS" && item.numberOld && item.numberNew;
 
   return (
-    <div className="space-y-3 rounded-[14px] border border-border bg-card p-4">
+    <div className="studio-card space-y-3 rounded-[14px] border border-border bg-card p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-1">
           {isNumber ? (
@@ -84,7 +84,7 @@ function ChangeCard({
             <p className="text-[12px] font-medium text-muted-foreground">
               New wording (v{toVersion})
             </p>
-            <div className="rounded-[10px] border border-border border-l-[3px] border-l-brand bg-sheet p-3 font-serif text-sm leading-relaxed text-foreground">
+            <div className="rounded-[10px] border border-brand/35 bg-sheet p-3 font-serif text-sm leading-relaxed text-foreground shadow-sheet">
               {item.newQuote}
             </div>
           </div>
@@ -198,7 +198,7 @@ export function ChangeSummaryView({ data, retrying, onRetry }: ChangeSummaryView
         <p className="text-xs font-medium text-muted-foreground">
           {formatDisplayName(summary.documentTitle)}
         </p>
-        <h1 className="text-[20px] font-semibold tracking-tight text-foreground">
+        <h1 className="font-serif text-[26px] font-medium tracking-[-0.02em] text-foreground">
           What changed in version {summary.toVersionNumber}
         </h1>
         <p className="text-[13px] text-muted-foreground">

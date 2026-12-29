@@ -145,27 +145,30 @@ export function MessageList({
 
   if (messages.length === 0 && streamingText === null) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center px-4 py-12">
+      <div className="studio-view flex flex-1 flex-col items-center justify-center px-4 py-12">
         <div className="w-full max-w-xl space-y-5">
-          <h2 className="text-center text-base font-medium text-foreground">
-            Ask about documents in scope
-          </h2>
+          <div className="space-y-1.5 text-center">
+            <h2 className="font-serif text-[26px] font-medium tracking-[-0.02em] text-foreground">
+              Ask about documents in scope
+            </h2>
+            <p className="text-[13px] text-muted-foreground">
+              Every answer cites exact passages from live versions only.
+            </p>
+          </div>
 
           {suggestedQuestions.length > 0 ? (
-            <div className="overflow-hidden rounded-lg border border-border bg-card">
-              <div className="divide-y divide-border">
-                {suggestedQuestions.slice(0, 4).map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    onClick={() => onPickQuestion(q)}
-                    className="group flex w-full items-center justify-between gap-4 px-3.5 py-2.5 text-left text-[13px] transition-colors duration-[120ms] hover:bg-accent"
-                  >
-                    <span className="truncate text-foreground">{q}</span>
-                    <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-[120ms] group-hover:translate-x-0.5 group-hover:text-foreground" />
-                  </button>
-                ))}
-              </div>
+            <div className="space-y-2">
+              {suggestedQuestions.slice(0, 4).map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => onPickQuestion(q)}
+                  className="studio-card group flex w-full items-center justify-between gap-4 rounded-[12px] border border-border bg-card px-4 py-3 text-left text-[13.5px] font-medium hover:bg-highlight/30"
+                >
+                  <span className="truncate text-foreground">{q}</span>
+                  <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-brand-strong" />
+                </button>
+              ))}
             </div>
           ) : null}
         </div>
@@ -237,7 +240,7 @@ export function MessageList({
           })}
 
           {streamingText !== null ? (
-            <div className="mt-4 space-y-2">
+            <div className="studio-view mt-4 space-y-2">
               <ChatSteps steps={streamSteps} />
               {streamingText.length > 0 ? (
                 <div className="font-serif text-[17px] leading-[1.7] text-foreground whitespace-pre-wrap">

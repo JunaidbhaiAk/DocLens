@@ -64,7 +64,7 @@ export default function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <h1 className="text-lg font-semibold tracking-tight">Settings</h1>
+      <h1 className="font-serif text-[26px] font-medium tracking-[-0.02em]">Settings</h1>
 
       <section className="space-y-3 rounded-[14px] border border-border bg-card p-5">
         <h2 className="text-[12.5px] font-semibold text-muted-foreground">Account</h2>
@@ -87,8 +87,8 @@ export default function SettingsPage() {
                 className={cn(
                   "flex items-center justify-center gap-2 rounded-[8px] px-3 py-2 text-[13px] transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   active
-                    ? "bg-card font-semibold text-foreground shadow-[inset_3px_0_0_var(--brand)]"
-                    : "font-medium text-muted-foreground hover:bg-accent hover:text-foreground",
+                    ? "bg-card font-semibold text-foreground shadow-pill"
+                    : "font-medium text-muted-foreground hover:bg-accent/70 hover:text-foreground",
                 )}
               >
                 <Icon className="size-3.5" />
