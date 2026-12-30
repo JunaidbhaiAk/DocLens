@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { STREAM_STALE_MS } from "../chat/answerStream.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { removeFileIfExists, removeFiles } from "../lib/storage.js";
@@ -83,7 +84,7 @@ async function redactCitationsInTx(
 
 // A Find all receipt names the documents it read, also on replies that have no citation rows
 // (a not-found list, or items that came from other documents), so it is cleared by document id.
-async function scrubCoverageInTx(tx: Prisma.TransactionClient, docIds: string[]): Promise<void> {
+async function scrubDerivedCopiesInTx(tx: Prisma.TransactionClient, docIds: string[]): Promise<void> {
   const owners = await tx.document.findMany({
     where: { id: { in: docIds } },
     select: { id: true, userId: true },
@@ -92,6 +93,7 @@ async function scrubCoverageInTx(tx: Prisma.TransactionClient, docIds: string[])
   for (const doc of owners) {
     idsByUser.set(doc.userId, [...(idsByUser.get(doc.userId) ?? []), doc.id]);
   }
+  await removeAnswerCopiesInTx(tx, [...idsByUser.keys()]);
   for (const [userId, ids] of idsByUser) {
     await tx.$executeRaw`
       UPDATE "Message"
@@ -101,6 +103,23 @@ async function scrubCoverageInTx(tx: Prisma.TransactionClient, docIds: string[])
         AND "coverage"->'documentIds' ?| ${ids}::text[]
     `;
   }
+}
+
+// A finished answer keeps a second copy with its quotes for replay. The saved message is the lasting
+// one, so all of the user's copies go, with any left by a crash. A running answer cleans up itself.
+async function removeAnswerCopiesInTx(
+  tx: Prisma.TransactionClient,
+  userIds: string[],
+): Promise<void> {
+  await tx.answerStream.deleteMany({
+    where: {
+      userId: { in: userIds },
+      OR: [
+        { status: { not: "RUNNING" } },
+        { heartbeatAt: { lt: new Date(Date.now() - STREAM_STALE_MS) } },
+      ],
+    },
+  });
 }
 
 export async function deleteDocumentsInTx(
@@ -113,7 +132,7 @@ export async function deleteDocumentsInTx(
   // Before the citations, the order a version swap locks them in: otherwise the two can deadlock.
   await tx.$queryRaw`SELECT "id" FROM "Document" WHERE "id" = ANY(${docIds}::uuid[]) ORDER BY "id" FOR UPDATE`;
   await redactCitationsInTx(tx, { documentId: { in: docIds } });
-  await scrubCoverageInTx(tx, docIds);
+  await scrubDerivedCopiesInTx(tx, docIds);
   await tx.document.updateMany({
     where: { id: { in: docIds } },
     data: { currentVersionId: null },
@@ -168,7 +187,11 @@ export async function deleteOwnedVersion(
 
   await prisma.$transaction(async (tx) => {
     await redactCitationsInTx(tx, { versionId: target.id });
-    await tx.documentVersion.delete({ where: { id: target.id } });
+    const { userId } = await tx.documentVersion.delete({
+      where: { id: target.id },
+      select: { userId: true },
+    });
+    await removeAnswerCopiesInTx(tx, [userId]);
   });
 
   await removeFileIfExists(target.storageKey);

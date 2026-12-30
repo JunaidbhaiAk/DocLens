@@ -1,9 +1,5 @@
 import { app } from "./app.js";
-import {
-  abortAllLocalStreams,
-  markActiveLocalStreamsInterrupted,
-  waitForActiveStreams,
-} from "./chat/answerStream.js";
+import { drainServer } from "./chat/drainServer.js";
 import { closeStreamSignals } from "./chat/streamSignals.js";
 import { env } from "./env.js";
 import { closeQueues } from "./jobs/queue.js";
@@ -11,6 +7,9 @@ import { logger } from "./lib/logger.js";
 import { prisma } from "./lib/prisma.js";
 import { startProviderHealthSync, stopProviderHealthSync } from "./lib/providerHealth.js";
 import { closeValkey, connectValkey } from "./lib/valkey.js";
+
+// Below the 10 s Compose gives this container to stop.
+const API_SHUTDOWN_GRACE_MS = 7_000;
 
 async function startServer(): Promise<void> {
   void connectValkey();
@@ -23,13 +22,7 @@ async function startServer(): Promise<void> {
   const shutdown = (signal: string) => {
     logger.info({ signal }, "Shutting down API server");
     stopProviderHealthSync();
-    server.close(async () => {
-      const timedOut = await waitForActiveStreams(10_000);
-      if (timedOut) {
-        await markActiveLocalStreamsInterrupted();
-        abortAllLocalStreams("Server shutting down");
-        await waitForActiveStreams(2_000);
-      }
+    void drainServer(server, API_SHUTDOWN_GRACE_MS).then(async () => {
       await closeStreamSignals();
       await closeQueues();
       await closeValkey();
