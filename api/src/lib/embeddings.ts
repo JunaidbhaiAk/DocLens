@@ -113,7 +113,7 @@ async function altBatch(
  */
 function providersByHealth(order: Provider[]): { healthy: Provider[]; down: Provider[] } {
   const configured = order.filter(isProviderConfigured);
-  return { healthy: configured.filter((p) => !isDown(p)), down: configured.filter(isDown) };
+  return { healthy: configured.filter((p) => !isDown(p, "embed")), down: configured.filter((p) => isDown(p, "embed")) };
 }
 
 /**
@@ -184,7 +184,7 @@ export async function embedDocuments(texts: string[]): Promise<DocumentEmbedding
       return await embedDocumentsWith(provider, texts);
     } catch (err) {
       if (shouldFallback(err)) {
-        markDownForError(provider, err);
+        markDownForError(provider, err, "embed");
       }
       throw err;
     }
@@ -245,7 +245,7 @@ export async function embedQuery(
       if (!shouldFallback(err)) {
         throw err;
       }
-      markDownForError(provider, err);
+      markDownForError(provider, err, "embed");
       logProviderFallback("embedQuery", provider, candidates[index + 1] ?? "keyword-only", err);
     }
   }

@@ -70,7 +70,7 @@ export async function readDocxImages(
       } catch (err) {
         signal?.throwIfAborted();
         if (isDailyQuotaError(err)) {
-          markDown("gemini", LONG_DOWN_MS);
+          markDown("gemini", LONG_DOWN_MS, ["text"]);
         } else if (shouldFallback(err)) {
           markDownForError("gemini", err);
         }

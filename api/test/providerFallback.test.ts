@@ -476,6 +476,19 @@ describe("TECH-03 A2/A3 — provider fallback on the real llm.ts and embeddings.
     expect(isDown("openai")).toBe(false);
   });
 
+  it("a broken embedding model never marks the provider down for answers; a refused key does", () => {
+    markDownForError("openai", new Error("Timeout"), "embed");
+    expect(isDown("openai", "embed")).toBe(true);
+    expect(isDown("openai")).toBe(false);
+
+    markDownForError("gemini", new OpenAiHttpError(503, "overloaded"));
+    expect(isDown("gemini")).toBe(true);
+    expect(isDown("gemini", "embed")).toBe(false);
+
+    markDownForError("openai", new OpenAiHttpError(403, "suspended"), "embed");
+    expect(isDown("openai")).toBe(true);
+  });
+
   it("embedDocuments: throws only when both providers fail", async () => {
     mockEmbedContent.mockRejectedValueOnce(Object.assign(new Error("PERMISSION_DENIED"), { status: 403 }));
     mockFetch.mockResolvedValueOnce(new Response("bad key", { status: 401 }));

@@ -106,7 +106,7 @@ export async function readVisionPages(
           if (err instanceof AppError && err.code === "PARSER_UNAVAILABLE") {
             failures.set(target.page, err);
           } else if (isDailyQuotaError(err)) {
-            markDown("gemini", LONG_DOWN_MS);
+            markDown("gemini", LONG_DOWN_MS, ["text"]);
           } else if (shouldFallback(err)) {
             markDownForError("gemini", err);
           }

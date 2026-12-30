@@ -144,6 +144,20 @@ async function uploadFile(client: HttpClient, path: string, filePath: string): P
   return client.json<DocumentSummary>(path, { method: "POST", body: form });
 }
 
+/**
+ * Change summaries and watch-outs are background jobs that finish after the document is READY.
+ * Returns the last value even on timeout, so the report shows the unfinished state.
+ */
+async function pollUntil<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
+  const deadline = Date.now() + 180_000;
+  let value = await read();
+  while (!done(value) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 2000));
+    value = await read();
+  }
+  return value;
+}
+
 async function waitForAllReady(
   client: HttpClient,
   expectedDocs: number,
@@ -513,7 +527,7 @@ async function run() {
 
     let f1SummarySection: string[] = [];
     if (handbookDetail.currentVersionId) {
-      const f1Data = await client.json<{
+      type EvalChanges = {
         summary: {
           status: string;
           totalChanges: number;
@@ -529,7 +543,12 @@ async function run() {
           changed: Array<{ messageId: string }>;
           unchanged: Array<{ messageId: string }>;
         };
-      }>(`/api/documents/${handbookDocId}/versions/${handbookDetail.currentVersionId}/changes`);
+      };
+      const changesPath = `/api/documents/${handbookDocId}/versions/${handbookDetail.currentVersionId}/changes`;
+      const f1Data = await pollUntil(
+        () => client.json<EvalChanges>(changesPath),
+        (data) => data.summary.status !== "PENDING",
+      );
 
       const numberChanges = f1Data.summary.changes.filter((c) => c.kind === "NUMBERS");
       const summaryText = JSON.stringify(f1Data.summary.changes);
@@ -621,10 +640,21 @@ async function run() {
       versions: Array<{ id: string; watchOuts?: EvalWatchOutData | null }>;
     };
 
+    const currentWatchOuts = (detail: EvalDocDetail) =>
+      (detail.versions.find((v) => v.id === detail.currentVersionId) ?? detail.versions[0])
+        ?.watchOuts ?? null;
+    const readWithWatchOuts = (id: string) =>
+      pollUntil(
+        () => client.json<EvalDocDetail>(`/api/documents/${id}`),
+        (detail) => {
+          const status = currentWatchOuts(detail)?.status;
+          return status !== undefined && status !== "PENDING";
+        },
+      );
     const [insDetail, tenDetail, hbDetail] = await Promise.all([
-      client.json<EvalDocDetail>(`/api/documents/${insDoc.id}`),
-      client.json<EvalDocDetail>(`/api/documents/${tenDoc.id}`),
-      client.json<EvalDocDetail>(`/api/documents/${handbookDocId}`),
+      readWithWatchOuts(insDoc.id),
+      readWithWatchOuts(tenDoc.id),
+      readWithWatchOuts(handbookDocId),
     ]);
 
     const f4Docs: Array<{
@@ -671,10 +701,7 @@ async function run() {
     const f4Lines: string[] = [];
 
     for (const entry of f4Docs) {
-      const currentV =
-        entry.detail.versions.find((v) => v.id === entry.detail.currentVersionId) ??
-        entry.detail.versions[0];
-      const wo = currentV?.watchOuts ?? null;
+      const wo = currentWatchOuts(entry.detail);
       const isReady = wo?.status === "READY";
       if (isReady) f4ReadyCount += 1;
       const items = wo?.items ?? [];
