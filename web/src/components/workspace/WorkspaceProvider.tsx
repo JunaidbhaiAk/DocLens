@@ -91,6 +91,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<UserDto | null>(null);
   const [tree, setTree] = useState<WorkspaceTreeDto | null>(null);
+  const [treeStale, setTreeStale] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsedState] = useState(false);
@@ -172,10 +173,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [router],
   );
 
+  // Never rejects: callers refresh after an action that already succeeded, so a failed refresh must
+  // not be reported as a failed action. The tree is marked stale and the poll below catches up.
   const refreshTree = useCallback(async () => {
-    const nextTree = await apiGet<WorkspaceTreeDto>("/workspace/tree");
-    reconcilePendingToasts(nextTree);
-    setTree(nextTree);
+    try {
+      const nextTree = await apiGet<WorkspaceTreeDto>("/workspace/tree");
+      reconcilePendingToasts(nextTree);
+      setTree(nextTree);
+      setTreeStale(false);
+    } catch {
+      setTreeStale(true);
+    }
   }, [reconcilePendingToasts]);
 
   useEffect(() => {
@@ -212,14 +220,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const shouldPoll = useMemo(
-    () => allDocuments.some((d) => d.pendingVersion !== null || Boolean(d.preparing)),
-    [allDocuments],
+    () => treeStale || allDocuments.some((d) => d.pendingVersion !== null || Boolean(d.preparing)),
+    [allDocuments, treeStale],
   );
 
   useEffect(() => {
     if (!shouldPoll) return;
     const timer = window.setInterval(() => {
-      void refreshTree().catch(() => undefined);
+      void refreshTree();
     }, 3000);
     return () => window.clearInterval(timer);
   }, [shouldPoll, refreshTree]);

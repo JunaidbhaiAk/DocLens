@@ -3,7 +3,7 @@ import {
   abortAllLocalStreams,
   markActiveLocalStreamsInterrupted,
   waitForActiveStreams,
-} from "./answerStream.js";
+} from "./streamRegistry.js";
 
 const INTERRUPT_WAIT_MS = 2_000;
 

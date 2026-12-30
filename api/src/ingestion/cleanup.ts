@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { sweepExpiredAnswerStreams } from "../chat/answerStream.js";
+import { sweepExpiredAnswerStreams } from "../chat/streamQueries.js";
 import { enqueueJob } from "../jobs/jobStore.js";
 import { logger } from "../lib/logger.js";
 import { prisma } from "../lib/prisma.js";

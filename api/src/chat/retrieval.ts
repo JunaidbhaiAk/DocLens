@@ -1,12 +1,16 @@
 import { Prisma } from "@prisma/client";
 import { env } from "../env.js";
 import { embedQuery } from "../lib/embeddings.js";
+import { rerankChunks } from "../lib/llm.js";
+import { logger } from "../lib/logger.js";
 import { normalizeText } from "../lib/normalizeText.js";
 import { prisma } from "../lib/prisma.js";
+import { formatSourcesBlock } from "./prompts.js";
+import { applyRerankOrder, bestExcerpt, mergeRanked, selectChunks } from "./retrievalRank.js";
 
-const RRF_K = 60;
 const CANDIDATE_LIMIT = 30;
 const MAX_CHUNKS_PER_DOC = 5;
+const RERANK_EXCERPT_CHARS = 400;
 
 export interface RetrievedChunk {
   chunkId: string;
@@ -40,6 +44,7 @@ export interface RetrievalResult {
   timing: {
     embedMs: number;
     sqlMs: number;
+    rerankMs: number;
   };
 }
 
@@ -76,6 +81,33 @@ async function searchVectors(
   `;
 }
 
+/**
+ * Lets the fast model reorder the best candidates. It can only reorder: anything wrong with the call
+ * or its answer keeps the given order, and it never costs more than RERANK_TIMEOUT_MS.
+ */
+async function rerank(
+  query: string,
+  ranked: RetrievedChunk[],
+  signal?: AbortSignal,
+): Promise<RetrievedChunk[]> {
+  const candidates = ranked.slice(0, env.RERANK_CANDIDATES);
+  const startedAt = Date.now();
+  const sourcesBlock = formatSourcesBlock(
+    candidates.map((chunk, index) => ({
+      ...chunk,
+      id: index + 1,
+      content: bestExcerpt(chunk.content, query, RERANK_EXCERPT_CHARS),
+    })),
+  );
+  const ids = await rerankChunks({ question: query, sourcesBlock, ...(signal ? { signal } : {}) });
+  const reordered = ids && applyRerankOrder(candidates, ids.map((id) => id - 1));
+  logger.info(
+    { candidates: candidates.length, applied: Boolean(reordered), rerankMs: Date.now() - startedAt },
+    "Rerank finished",
+  );
+  return reordered ? [...reordered, ...ranked.slice(candidates.length)] : ranked;
+}
+
 export async function retrieveChunks(
   userId: string,
   rawQuery: string,
@@ -85,6 +117,8 @@ export async function retrieveChunks(
     topK: env.RETRIEVAL_TOP_K,
     perDocument: MAX_CHUNKS_PER_DOC,
   },
+  // Asked for only by a normal answer: elsewhere the order does not decide what is read.
+  rerankFor?: { signal?: AbortSignal },
 ): Promise<RetrievalResult> {
   // Same normalization as the stored text, so look-alike hyphens and ligatures still match.
   const query = normalizeText(rawQuery);
@@ -130,51 +164,20 @@ export async function retrieveChunks(
   const bestSimilarity = vectorRows[0]?.similarity ?? 0;
   const keywordCount = keywordRows.length;
 
-  const rrfScores = new Map<string, { chunk: RetrievedChunk; score: number }>();
-
-  vectorRows.forEach((row, index) => {
-    const score = 1 / (RRF_K + index + 1);
-    const existing = rrfScores.get(row.chunkId);
-    if (existing) {
-      existing.score += score;
-    } else {
-      rrfScores.set(row.chunkId, { chunk: row, score });
-    }
-  });
-
-  keywordRows.forEach((row, index) => {
-    const score = 1 / (RRF_K + index + 1);
-    const existing = rrfScores.get(row.chunkId);
-    if (existing) {
-      existing.score += score;
-    } else {
-      rrfScores.set(row.chunkId, { chunk: row, score });
-    }
-  });
-
-  const sorted = Array.from(rrfScores.values()).sort((a, b) => b.score - a.score);
-  const selected: RetrievedChunk[] = [];
-  const countPerDoc = new Map<string, number>();
-
-  for (const item of sorted) {
-    if (selected.length >= limits.topK) {
-      break;
-    }
-    const docCount = countPerDoc.get(item.chunk.documentId) ?? 0;
-    if (docCount >= limits.perDocument) {
-      continue;
-    }
-    countPerDoc.set(item.chunk.documentId, docCount + 1);
-    selected.push(item.chunk);
+  let ranked = mergeRanked(query, [vectorRows, keywordRows]);
+  const rerankStart = Date.now();
+  if (rerankFor && env.RERANK_ENABLED && ranked.length > limits.topK) {
+    ranked = await rerank(query, ranked, rerankFor.signal);
   }
+  const rerankMs = Date.now() - rerankStart;
 
   return {
-    chunks: selected,
+    chunks: selectChunks(ranked, limits),
     bestSimilarity,
     keywordCount,
     minRelevance,
     retrievalMode,
-    timing: { embedMs, sqlMs },
+    timing: { embedMs, sqlMs, rerankMs },
   };
 }
 

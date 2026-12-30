@@ -1,6 +1,6 @@
 # TECH-10: Chat service, resumable answers, and search improvements (scaling phase 4)
 
-**Status:** APPROVED by the owner on 2026-12-29 (PR 2 of 3 done: resumable SSE answers + separate chat service)
+**Status:** APPROVED by the owner on 2026-12-29 (all 3 PRs done: resumable SSE answers, separate chat service, search changes)
 **Note on numbering:** Scaling phase 3 (AI gateway: paid provider, shared quota, cost per user, `src/ai/` split) is deferred on owner instruction. Same Docker image is reused, so Phase 4 does not need to wait on `src/ai/`.
 **Goal:** chat runs in its own container so deploys and heavy document/API traffic do not cut live answers, a dropped connection or page reload resumes an in-flight answer without losing it, and retrieval handles single-document slots plus optional flag-gated reranking.
 
@@ -135,11 +135,11 @@ All chunk queries remain inside `api/src/chat/retrieval.ts` (RULES §0 rule 2). 
 1. **Single-document slot fill (TECH-01 F13, always on):**
    - Keep the `perDocument = 5` first pass so multi-document searches stay balanced.
    - If `selected.length < limits.topK` after that pass, fill remaining slots with skipped chunks in RRF order. A 1-document chat now receives up to `topK` (8) passages instead of 5.
-2. **Exact heading / phrase boost (pure TypeScript, zero extra calls, always on):**
+2. **Exact phrase bonus (pure TypeScript, zero extra calls, always on).** The planned heading boost was built, measured and removed: `embedText` already contains the section path, so it counted headings twice. On 38 questions over 56 similar sections it helped none and moved 1 or 2 right answers from first to second place, at every strength tried. What was built:
    - Keep `to_tsvector('simple', ...)` unchanged so non-English documents (§10) are not harmed.
-   - Add a small bounded boost (e.g. `+0.005`, smaller than top-rank RRF step spread) when the normalized query's key terms match `sectionPath`, or when a literal multi-word phrase (≥ 3 chars, quoted or full short query) appears verbatim in `content`. Pure helper in `retrieval.ts` (or `retrievalRank.ts`) with unit tests.
+   - `mergeRanked` in `retrievalRank.ts` adds `+0.0025` when a literal multi-word phrase (≥ 3 chars, quoted or a full short query) appears verbatim in `content`. Pure function with unit tests.
 3. **Optional listwise reranker (`RERANK_ENABLED=false` default):**
-   - **Why flag-gated:** we are currently on free-tier provider quotas, so every extra LLM call risks 429s and adds latency. Turn on only after measuring gain with `eval/run-eval.ts` (or after moving to a paid key).
+   - **Why flag-gated:** we are currently on free-tier provider quotas, so every extra LLM call risks 429s and adds latency. Turn on only after measuring gain with `eval/run-eval.ts` (or after moving to a paid key). Measured 2026-12-30 on the free tier: no gain (the right section was already first for 24 of 24 questions) and a median of 3.3 s per call, above the 2.5 s limit, so it stays off.
    - **How:** when `RERANK_ENABLED=true` and `sorted.length > limits.topK`, send up to `RERANK_CANDIDATES` (20) short excerpts (`<= 400` chars each, escaped inside `<sources>`) to `rerankChunks()` (`LLM_MODEL_FAST` via `withTextFallback`, `thinkingBudget: 0`, JSON zod-validated array of passage indices, timeout `RERANK_TIMEOUT_MS = 2500`).
    - **Strict safety rules:**
      - Reranker can **only reorder** already-retrieved candidates; it can never inject chunks or weaken `MIN_RELEVANCE` / `validateCitations`.
@@ -185,7 +185,7 @@ All chunk queries remain inside `api/src/chat/retrieval.ts` (RULES §0 rule 2). 
 6. Killing a `chat` replica mid-stream marks the stream `FAILED` (`INTERRUPTED`) after heartbeat expiry instead of hanging forever.
 7. Deleting a conversation or account removes all `AnswerStream` rows immediately; deleting a document or version removes the finished ones; expired terminal rows are swept hourly.
 8. Docker Compose runs `api` (without chat routes) + `chat` (with healthcheck) + `web` rewriting `/api/conversations*` to `chat`; restarting `api` does not interrupt an open chat stream; `--scale chat=2` works with shared rate limits and Find all lock.
-9. Single-document retrieval returns up to `RETRIEVAL_TOP_K` (8) chunks; section/phrase boost tests pass; `RERANK_ENABLED=true` reorders safely and fails open on timeout/bad JSON/injection without changing the not-found gate; `RERANK_ENABLED=false` makes zero extra LLM calls.
+9. Single-document retrieval returns up to `RETRIEVAL_TOP_K` (8) chunks; phrase bonus tests pass; `RERANK_ENABLED=true` reorders safely and fails open on timeout/bad JSON/injection without changing the not-found gate; `RERANK_ENABLED=false` makes zero extra LLM calls.
 10. `api` `npm run typecheck && npm test` and `web` `npm run typecheck` pass, plus live Docker + Chrome verification of reload-mid-stream, Stop, and `api` restart during streaming.
 
 ## 9. Approvals needed before coding

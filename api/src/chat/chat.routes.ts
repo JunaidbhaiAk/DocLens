@@ -3,13 +3,7 @@ import { env } from "../env.js";
 import { asyncHandler } from "../lib/errors.js";
 import { askRateLimit } from "../middleware/rateLimits.js";
 import { getAuthUserId, requireAuth } from "../middleware/requireAuth.js";
-import {
-  ensureOwnedStream,
-  getActiveStream,
-  requestStopStream,
-  trackStreamPromise,
-  type StreamEventName,
-} from "./answerStream.js";
+import { prepareAnswerStream } from "./answerPipeline.js";
 import {
   conversationIdParamsSchema,
   createConversationSchema,
@@ -19,7 +13,10 @@ import {
   updateConversationSchema,
 } from "./chat.schemas.js";
 import * as chatService from "./chat.service.js";
+import type { StreamEventName } from "./streamConstants.js";
+import { ensureOwnedStream, getActiveStream, requestStopStream } from "./streamQueries.js";
 import { followAnswerStream } from "./streamReader.js";
+import { trackStreamPromise } from "./streamRegistry.js";
 
 function initSse(res: import("express").Response, extraHeaders?: Record<string, string>): void {
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -172,7 +169,7 @@ chatRouter.post(
     const { id } = conversationIdParamsSchema.parse(req.params);
     const { question, reaskMessageId, findAll } = parseAskQuestionBody(req.body);
 
-    const prepared = await chatService.prepareAnswerStream({
+    const prepared = await prepareAnswerStream({
       userId,
       conversationId: id,
       question,

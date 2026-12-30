@@ -12,7 +12,8 @@ import {
   chatVision,
   type OpenAiUsage,
 } from "./openaiCompat.js";
-import { isProviderConfigured, type Provider } from "./providerHealth.js";
+import { createHedgedStream, type StreamRun } from "./hedgedStream.js";
+import { isProviderConfigured, otherProvider, type Provider } from "./providerHealth.js";
 import { isDailyQuotaError, isRetryableProviderError } from "./retryPolicy.js";
 import { InvalidModelOutputError, withTextFallback } from "./textFallback.js";
 
@@ -23,6 +24,8 @@ const WATCHOUTS_TIMEOUT_MS = 45_000;
 const TRANSCRIBE_TIMEOUT_MS = 30_000;
 const REWRITE_TIMEOUT_MS = 30_000;
 const ANSWER_TIMEOUT_MS = 60_000;
+/** Normal first token: 2 to 3 s. After this much silence the other provider is started as well. */
+const ANSWER_HEDGE_AFTER_MS = 8_000;
 const MAX_RETRIES = 3;
 
 export const overviewSchema = z.object({
@@ -817,6 +820,65 @@ export async function extractFindAllItems(input: {
   });
 }
 
+const rerankSchema = z.object({ order: z.array(z.number().int().positive()).max(60) });
+
+/**
+ * Source ids of a search result, best first, or null when no usable order came in time. The time
+ * limit covers both providers together and counts as the caller's own stop: a slow answer here must
+ * not mark a provider down just before the real answer needs it. No retries, for the same reason.
+ */
+export async function rerankChunks(input: {
+  question: string;
+  sourcesBlock: string;
+  signal?: AbortSignal;
+}): Promise<number[] | null> {
+  const userText = `${input.sourcesBlock}\n\n<question>\n${input.question.replace(/<\/?(question|sources?)>/gi, "")}\n</question>`;
+  const combined = createCombinedAbortSignal(env.RERANK_TIMEOUT_MS, input.signal);
+  const { signal } = combined;
+
+  const runOpenAi = async (model: string): Promise<number[]> => {
+    const startedAt = Date.now();
+    const { data, usages } = await chatJson(model, PROMPTS.rerank, userText, rerankSchema, {
+      abortSignal: signal,
+      temperature: 0,
+    });
+    logLlmUsage("rerank", model, Date.now() - startedAt, fromOpenAiUsage(usages[usages.length - 1]));
+    if (!data) {
+      throw new InvalidModelOutputError();
+    }
+    return data.order;
+  };
+
+  const runGemini = async (model: string): Promise<number[]> => {
+    const startedAt = Date.now();
+    const { config } = buildModelConfig(model, {
+      responseMimeType: "application/json",
+      thinkingBudget: 0,
+      abortSignal: signal,
+    });
+    const response = await getGenAiClient().models.generateContent({
+      model,
+      contents: `${PROMPTS.rerank}\n\n${userText}`,
+      config,
+    });
+    logLlmUsage("rerank", model, Date.now() - startedAt, response.usageMetadata);
+    return rerankSchema.parse(JSON.parse(response.text ?? "")).order;
+  };
+
+  try {
+    return await withTextFallback("rerank", env.LLM_PROVIDER_FAST, {
+      primaryModel: env.LLM_MODEL_FAST,
+      fallbackModel: env.LLM_FALLBACK_MODEL_FAST,
+      run: { gemini: runGemini, openai: runOpenAi },
+      signal,
+    });
+  } catch {
+    return null;
+  } finally {
+    combined.cleanup();
+  }
+}
+
 export async function streamAnswer(params: {
   sourcesBlock: string;
   history: ChatTurn[];
@@ -825,28 +887,22 @@ export async function streamAnswer(params: {
   signal?: AbortSignal;
 }): Promise<string> {
   const userMessageText = `${params.sourcesBlock}\n\n<question>\n${params.question.replace(/<\/?(question|sources?)>/gi, "")}\n</question>`;
-  let emittedAny = false;
-  let fullText = "";
 
-  const runOpenAiStream = async (model: string) => {
+  const runOpenAiStream: StreamRun = async (model, emit, signal) => {
     const startedAt = Date.now();
     const result = await chatStream(
       model,
       PROMPTS.answer,
       params.history,
       userMessageText,
-      (token) => {
-        emittedAny = true;
-        fullText += token;
-        params.onToken(token);
-      },
-      params.signal,
+      emit,
+      signal,
       ANSWER_TIMEOUT_MS,
     );
     logLlmUsage("answer", model, Date.now() - startedAt, fromOpenAiUsage(result.usage));
   };
 
-  const runGeminiStream = async (model: string) => {
+  const runGeminiStream: StreamRun = async (model, emit, signal) => {
     const ai = getGenAiClient();
     const contents = [
       ...params.history.slice(-4).map((turn) => ({
@@ -860,7 +916,7 @@ export async function streamAnswer(params: {
     ];
     const startedAt = Date.now();
     let usageMeta: UsageMetaLike | undefined;
-    const combined = createCombinedAbortSignal(ANSWER_TIMEOUT_MS, params.signal);
+    const combined = createCombinedAbortSignal(ANSWER_TIMEOUT_MS, signal);
     try {
       const { isGemma, config } = buildModelConfig(model, {
         systemInstruction: PROMPTS.answer,
@@ -888,14 +944,12 @@ export async function streamAnswer(params: {
         if (chunk.usageMetadata) {
           usageMeta = chunk.usageMetadata;
         }
-        if (params.signal?.aborted) {
+        if (signal.aborted) {
           break;
         }
         const text = chunk.text;
         if (text) {
-          emittedAny = true;
-          fullText += text;
-          params.onToken(text);
+          emit(text);
         }
       }
       logLlmUsage("answer", model, Date.now() - startedAt, usageMeta);
@@ -906,17 +960,22 @@ export async function streamAnswer(params: {
 
   // In-request retries stay per provider; the fallback provider only runs after they are spent.
   const withRetries =
-    (runStream: (model: string) => Promise<void>) =>
-    async (model: string): Promise<string> => {
+    (runStream: StreamRun): StreamRun =>
+    async (model, emit, signal) => {
+      let emittedAny = false;
+      const trackedEmit = (text: string) => {
+        emittedAny = true;
+        emit(text);
+      };
       let lastError: unknown;
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         try {
-          await runStream(model);
-          return fullText;
+          await runStream(model, trackedEmit, signal);
+          return;
         } catch (err) {
           lastError = err;
           if (
-            params.signal?.aborted ||
+            signal.aborted ||
             emittedAny ||
             attempt === MAX_RETRIES ||
             !isRetryableProviderError(err)
@@ -930,12 +989,33 @@ export async function streamAnswer(params: {
       throw lastError;
     };
 
-  return withTextFallback("answer", env.LLM_PROVIDER_ANSWER, {
-    primaryModel: env.LLM_MODEL_ANSWER,
-    fallbackModel: env.LLM_FALLBACK_MODEL_ANSWER,
-    run: { gemini: withRetries(runGeminiStream), openai: withRetries(runOpenAiStream) },
-    // Never stream two answers into one reply: after the first token the error path stays as it was.
-    canFallback: () => !emittedAny,
+  const primary = env.LLM_PROVIDER_ANSWER;
+  const fallbackModel = env.LLM_FALLBACK_MODEL_ANSWER;
+  const primaryIsGemini = primary === "gemini";
+  const stream = createHedgedStream({
+    runs: { gemini: withRetries(runGeminiStream), openai: withRetries(runOpenAiStream) },
+    models: {
+      gemini: primaryIsGemini ? env.LLM_MODEL_ANSWER : fallbackModel,
+      openai: primaryIsGemini ? fallbackModel : env.LLM_MODEL_ANSWER,
+    },
+    canHedge:
+      fallbackModel.trim() !== "" &&
+      isProviderConfigured(primary) &&
+      isProviderConfigured(otherProvider(primary)),
+    hedgeAfterMs: ANSWER_HEDGE_AFTER_MS,
+    onToken: params.onToken,
     ...(params.signal ? { signal: params.signal } : {}),
   });
+  try {
+    return await withTextFallback("answer", primary, {
+      primaryModel: env.LLM_MODEL_ANSWER,
+      fallbackModel,
+      run: { gemini: () => stream.run("gemini"), openai: () => stream.run("openai") },
+      // Never stream two answers into one reply: after the first token the error path stays as it was.
+      canFallback: () => !stream.hasEmitted(),
+      ...(params.signal ? { signal: params.signal } : {}),
+    });
+  } finally {
+    stream.dispose();
+  }
 }

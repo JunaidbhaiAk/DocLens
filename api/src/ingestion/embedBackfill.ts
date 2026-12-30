@@ -37,7 +37,7 @@ async function fillColumn(
   provider: Provider,
   rows: MissingRow[],
 ): Promise<void> {
-  if (isDown(provider)) {
+  if (isDown(provider, "embed")) {
     // Throwing hands the wait to the normal job retry/backoff instead of hammering a dead key.
     throw new AppError(503, "AI_UNAVAILABLE", "Embedding provider is temporarily unavailable.");
   }
@@ -49,7 +49,7 @@ async function fillColumn(
     );
   } catch (err) {
     if (shouldFallback(err)) {
-      markDownForError(provider, err);
+      markDownForError(provider, err, "embed");
     }
     throw err;
   }

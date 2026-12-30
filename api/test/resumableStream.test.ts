@@ -38,11 +38,9 @@ vi.mock("../src/lib/llm.js", () => ({
 }));
 
 import { app } from "../src/app.js";
-import {
-  STREAM_STALE_MS,
-  sweepExpiredAnswerStreams,
-  waitForActiveStreams,
-} from "../src/chat/answerStream.js";
+import { STREAM_STALE_MS } from "../src/chat/streamConstants.js";
+import { sweepExpiredAnswerStreams } from "../src/chat/streamQueries.js";
+import { waitForActiveStreams } from "../src/chat/streamRegistry.js";
 import { closeStreamSignals } from "../src/chat/streamSignals.js";
 import { env } from "../src/env.js";
 import { prisma } from "../src/lib/prisma.js";

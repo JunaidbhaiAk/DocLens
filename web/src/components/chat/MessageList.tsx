@@ -3,7 +3,8 @@
 import { ArrowDown, ArrowRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AssistantMessage } from "@/components/chat/AssistantMessage";
-import { ChatSteps } from "@/components/chat/ChatSteps";
+import { orderTurns } from "@/components/chat/orderTurns";
+import { StreamingAnswer } from "@/components/chat/StreamingAnswer";
 import { Button } from "@/components/ui/button";
 import type { CitationDto, MessageDto, SseStatusPayload } from "@/lib/types";
 
@@ -22,11 +23,6 @@ interface MessageListProps {
   suggestedQuestions: string[];
   onPickQuestion: (question: string) => void;
   onRetryQuestion?: (question: string) => void;
-}
-
-interface RenderTurn {
-  userMsg: MessageDto | null;
-  assistantMsg: MessageDto | null;
 }
 
 export function MessageList({
@@ -84,52 +80,7 @@ export function MessageList({
     return map;
   }, [messages]);
 
-  // Pair USER + ASSISTANT turns and pull re-asked turns directly below their original answer (FR6.2)
-  const orderedTurns = useMemo(() => {
-    const rawTurns: RenderTurn[] = [];
-    for (let i = 0; i < messages.length; i++) {
-      const m = messages[i]!;
-      if (m.role === "USER") {
-        const next = messages[i + 1];
-        if (next && next.role === "ASSISTANT") {
-          rawTurns.push({ userMsg: m, assistantMsg: next });
-          i += 1;
-        } else {
-          rawTurns.push({ userMsg: m, assistantMsg: null });
-        }
-      } else {
-        rawTurns.push({ userMsg: null, assistantMsg: m });
-      }
-    }
-
-    const reaskChildrenByParent = new Map<string, RenderTurn[]>();
-    const mainTurns: RenderTurn[] = [];
-    for (const turn of rawTurns) {
-      const parentId = turn.assistantMsg?.reaskedFromMessageId;
-      if (parentId && messagesById.has(parentId)) {
-        const list = reaskChildrenByParent.get(parentId) ?? [];
-        list.push(turn);
-        reaskChildrenByParent.set(parentId, list);
-      } else {
-        mainTurns.push(turn);
-      }
-    }
-
-    const flattened: Array<RenderTurn & { isReask?: boolean }> = [];
-    const appendWithChildren = (turn: RenderTurn, isReask = false) => {
-      flattened.push({ ...turn, isReask });
-      if (turn.assistantMsg) {
-        const children = reaskChildrenByParent.get(turn.assistantMsg.id) ?? [];
-        for (const child of children) {
-          appendWithChildren(child, true);
-        }
-      }
-    };
-    for (const turn of mainTurns) {
-      appendWithChildren(turn);
-    }
-    return flattened;
-  }, [messages, messagesById]);
+  const orderedTurns = useMemo(() => orderTurns(messages, messagesById), [messages, messagesById]);
 
   // The "Search every passage" hint stays on the newest answer only, so older list answers stay quiet.
   const latestAssistantId = useMemo(
@@ -240,18 +191,7 @@ export function MessageList({
           })}
 
           {streamingText !== null ? (
-            <div className="studio-view mt-4 space-y-2">
-              <ChatSteps steps={streamSteps} />
-              {streamingText.length > 0 ? (
-                <div className="font-serif text-[17px] leading-[1.7] text-foreground whitespace-pre-wrap">
-                  {streamingText}
-                  <span
-                    aria-hidden="true"
-                    className="animate-caret ml-0.5 inline-block h-4 w-1 align-middle bg-brand"
-                  />
-                </div>
-              ) : null}
-            </div>
+            <StreamingAnswer text={streamingText} steps={streamSteps} />
           ) : null}
 
           <div ref={bottomRef} />

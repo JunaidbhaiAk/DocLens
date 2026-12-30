@@ -331,6 +331,64 @@ describe("TECH-03 A2/A3 — provider fallback on the real llm.ts and embeddings.
     expect(mockGenerateContentStream).not.toHaveBeenCalled();
   });
 
+  it("streamAnswer: fallback runs first and breaks mid-answer -> the primary never adds a second answer", async () => {
+    markDown("openai", 60_000);
+    mockGenerateContentStream.mockResolvedValueOnce(
+      (async function* () {
+        yield { text: "First" };
+        throw Object.assign(new Error("connection reset"), { code: "ECONNRESET" });
+      })(),
+    );
+
+    const tokens: string[] = [];
+    await expect(
+      streamAnswer({
+        sourcesBlock: "<sources />",
+        history: [],
+        question: "What?",
+        onToken: (t) => tokens.push(t),
+      }),
+    ).rejects.toThrow("connection reset");
+    expect(tokens).toEqual(["First"]);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("streamAnswer: silent primary -> the other provider answers with its own model, nobody is marked down", async () => {
+    vi.useFakeTimers();
+    try {
+      let primarySignal: AbortSignal | null | undefined;
+      mockFetch.mockImplementationOnce((_url, init) => {
+        primarySignal = init?.signal;
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+          );
+        });
+      });
+      mockGenerateContentStream.mockResolvedValueOnce(geminiStream(["Rent is ", "1200 [1]."]));
+
+      const pending = streamAnswer({
+        sourcesBlock: "<sources />",
+        history: [],
+        question: "What is the rent?",
+        onToken: () => undefined,
+      });
+      await vi.advanceTimersByTimeAsync(7_900);
+      expect(mockGenerateContentStream).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+
+      await expect(pending).resolves.toBe("Rent is 1200 [1].");
+      expect(mockGenerateContentStream).toHaveBeenCalledWith(
+        expect.objectContaining({ model: "gemini-fallback-answer" }),
+      );
+      expect(primarySignal?.aborted).toBe(true);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(isDown("openai")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("streamAnswer: user abort never triggers the fallback", async () => {
     const controller = new AbortController();
     mockFetch.mockImplementationOnce(async () => {
@@ -416,6 +474,19 @@ describe("TECH-03 A2/A3 — provider fallback on the real llm.ts and embeddings.
     expect(docs.primary).not.toBeNull();
     expect(docs.alt).toBeNull();
     expect(isDown("openai")).toBe(false);
+  });
+
+  it("a broken embedding model never marks the provider down for answers; a refused key does", () => {
+    markDownForError("openai", new Error("Timeout"), "embed");
+    expect(isDown("openai", "embed")).toBe(true);
+    expect(isDown("openai")).toBe(false);
+
+    markDownForError("gemini", new OpenAiHttpError(503, "overloaded"));
+    expect(isDown("gemini")).toBe(true);
+    expect(isDown("gemini", "embed")).toBe(false);
+
+    markDownForError("openai", new OpenAiHttpError(403, "suspended"), "embed");
+    expect(isDown("openai")).toBe(true);
   });
 
   it("embedDocuments: throws only when both providers fail", async () => {
