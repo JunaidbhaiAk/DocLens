@@ -1,9 +1,5 @@
 import { chatApp } from "./chatApp.js";
-import {
-  abortAllLocalStreams,
-  markActiveLocalStreamsInterrupted,
-  waitForActiveStreams,
-} from "./chat/answerStream.js";
+import { drainServer } from "./chat/drainServer.js";
 import { closeStreamSignals } from "./chat/streamSignals.js";
 import { env } from "./env.js";
 import { closeQueues } from "./jobs/queue.js";
@@ -33,14 +29,11 @@ async function startChatServer(): Promise<void> {
     logger.info({ signal }, "Shutting down chat service");
     stopProviderHealthSync();
 
-    // Stop accepting new HTTP connections, but keep Postgres/Valkey open so in-flight streams finish.
+    // Postgres and Valkey stay open until the running answers are finished.
     const finishShutdown = async () => {
-      const timedOut = await waitForActiveStreams(CHAT_SHUTDOWN_GRACE_MS);
+      const timedOut = await drainServer(server, CHAT_SHUTDOWN_GRACE_MS);
       if (timedOut) {
-        logger.warn({ graceMs: CHAT_SHUTDOWN_GRACE_MS }, "Chat shutdown grace expired; interrupting active streams");
-        await markActiveLocalStreamsInterrupted();
-        abortAllLocalStreams("Chat service shutting down");
-        await waitForActiveStreams(2_000);
+        logger.warn({ graceMs: CHAT_SHUTDOWN_GRACE_MS }, "Chat shutdown grace expired; closed what was still open");
       }
       await closeStreamSignals();
       await closeQueues();
@@ -49,9 +42,7 @@ async function startChatServer(): Promise<void> {
       process.exit(timedOut ? 1 : 0);
     };
 
-    server.close(() => {
-      void finishShutdown();
-    });
+    void finishShutdown();
   };
 
   process.on("SIGINT", () => shutdown("SIGINT"));

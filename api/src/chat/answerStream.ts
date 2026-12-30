@@ -22,6 +22,9 @@ export const STREAM_SOURCE_DELETED_MESSAGE =
 const activeControllers = new Map<string, AbortController>();
 const inFlightStreams = new Set<Promise<void>>();
 
+// Only a completed answer is replayed after it ends. Other outcomes keep no document text or titles.
+const NO_ANSWER_TEXT = { content: "", stages: [] };
+
 function expiresAtFromNow(): Date {
   return new Date(Date.now() + env.STREAM_TTL_MINUTES * 60_000);
 }
@@ -60,6 +63,7 @@ export async function markActiveLocalStreamsInterrupted(): Promise<void> {
       where: { id: { in: ids }, status: "RUNNING" },
       data: {
         status: "FAILED",
+        ...NO_ANSWER_TEXT,
         errorCode: "INTERRUPTED",
         errorMessage: STREAM_INTERRUPTED_MESSAGE,
         expiresAt: expiresAtFromNow(),
@@ -292,25 +296,36 @@ export async function createAnswerStreamSession(params: {
     }
   };
 
+  const wasInterrupted = async (): Promise<boolean> => {
+    const row = await prisma.answerStream
+      .findUnique({ where: { id: streamId }, select: { errorCode: true } })
+      .catch(() => null);
+    return row?.errorCode === "INTERRUPTED";
+  };
+
   const markStopped = async (): Promise<void> => {
     if (settled) return;
     settled = true;
     await flushNow().catch(() => undefined);
     seq += 1;
-    await prisma.answerStream
+    const stopped = await prisma.answerStream
       .updateMany({
         where: { id: streamId, userId, status: "RUNNING" },
         data: {
           status: "STOPPED",
-          content,
-          stages: stages as Prisma.InputJsonValue,
+          ...NO_ANSWER_TEXT,
           seq,
           heartbeatAt: new Date(),
           expiresAt: expiresAtFromNow(),
         },
       })
-      .catch(() => undefined);
-    writeLive("stopped", { streamId });
+      .catch(() => null);
+    if (stopped?.count === 0 && (await wasInterrupted())) {
+      // Ended by a shutdown, not by the user: without this the answer would vanish unexplained.
+      writeLive("error", { code: "INTERRUPTED", message: STREAM_INTERRUPTED_MESSAGE });
+    } else {
+      writeLive("stopped", { streamId });
+    }
     await publishStreamTick(streamId);
   };
 
@@ -369,8 +384,7 @@ export async function createAnswerStreamSession(params: {
           data: {
             status: "FAILED",
             assistantMessageId: saved?.messageId ?? null,
-            content,
-            stages: stages as Prisma.InputJsonValue,
+            ...NO_ANSWER_TEXT,
             seq,
             errorCode: code,
             errorMessage: message,
@@ -425,6 +439,7 @@ export async function markStreamInterruptedIfStale(streamId: string): Promise<bo
     where: { id: streamId, status: "RUNNING", heartbeatAt: { lt: cutoff } },
     data: {
       status: "FAILED",
+      ...NO_ANSWER_TEXT,
       errorCode: "INTERRUPTED",
       errorMessage: STREAM_INTERRUPTED_MESSAGE,
       expiresAt: expiresAtFromNow(),

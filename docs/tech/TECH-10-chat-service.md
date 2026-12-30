@@ -109,13 +109,13 @@ Indexes: `(userId, conversationId, status)`, `(status, expiresAt)`.
 - New `api/src/chatApp.ts`: `createChatApp()` mounts shared security/logging middleware (`trust proxy = 1`, `helmet`, `cookieParser`, `express.json`, `httpLogger`, `originCheck`), `GET /api/health` (DB `SELECT 1`), `/api/conversations` (`chatRouter`), 404 + `errorHandler`.
 - Extract shared base middleware helper (`api/src/baseApp.ts`) so `app.ts` and `chatApp.ts` do not duplicate setup.
 - New `api/src/chatServer.ts`: connects Valkey (plus dedicated subscriber client for stream wake/cancel), starts `startProviderHealthSync()`, listens on `CHAT_PORT` (4001).
-  - **Graceful shutdown (`SIGTERM` / `SIGINT`):** stops accepting new connections, keeps Postgres + Valkey open while running detached streams finish (up to `55 s`, inside Compose `stop_grace_period: 65s`), marks any remaining running streams `FAILED` (`INTERRUPTED`), then closes Valkey/queues/DB.
+  - **Graceful shutdown (`SIGTERM` / `SIGINT`):** stops accepting new connections, keeps Postgres + Valkey open while open requests and running streams finish (up to `55 s` counted from the signal, inside Compose `stop_grace_period: 65s`), marks any remaining running streams `FAILED` (`INTERRUPTED`), then closes Valkey/queues/DB.
 - `api/src/app.ts`: mount `/api/conversations` only when `env.CHAT_ROUTES_ENABLED` is `true` (default `true` so existing Supertest tests and single-process dev keep working unchanged). Compose sets `CHAT_ROUTES_ENABLED=false` on `api`.
 
 ### 4.2 Compose and Next.js proxy
 
 - `docker-compose.yml`:
-  - Add `chat` service using same `./api` build/image (shared `image: doclens-api:latest` recommended so `migrate`, `api`, and `chat` build once), `command: ["node", "dist/chatServer.js"]`, `init: true`, `stop_grace_period: 65s`, healthcheck on `http://127.0.0.1:4001/api/health`, `restart: unless-stopped`, bound `127.0.0.1:4001:4001` (or internal only — no public port).
+  - Add `chat` service using same `./api` build/image (shared `image: doclens-api:latest` recommended so `migrate`, `api`, and `chat` build once), `command: ["node", "dist/chatServer.js"]`, `init: true`, `stop_grace_period: 65s`, healthcheck on `http://127.0.0.1:4001/api/health`, `restart: unless-stopped`, internal only (a fixed host port would stop a second replica from starting).
   - `api`: sets `CHAT_ROUTES_ENABLED: "false"`.
   - `web`: add build arg `CHAT_INTERNAL_URL: http://chat:4001`, `depends_on` both `api` (`service_healthy`) and `chat` (`service_healthy`).
   - Pass `CHAT_PORT`, `STREAM_FLUSH_MS`, `STREAM_TTL_MINUTES`, `RERANK_ENABLED`, `RERANK_CANDIDATES`, `RERANK_TIMEOUT_MS` in the `api-env` YAML anchor so containers receive them.
@@ -166,7 +166,7 @@ All chunk queries remain inside `api/src/chat/retrieval.ts` (RULES §0 rule 2). 
 ## 7. Security and privacy
 
 - Every new route uses `requireAuth`, checks `userId` from session + `conversationId` + `streamId`, returns `404 NOT_FOUND` on mismatch.
-- `AnswerStream` holds derived answer text only in Postgres (never Valkey, never logs), cascades on `User` and `Conversation` delete, and is swept after 15 min.
+- `AnswerStream` holds derived answer text only in Postgres (never Valkey, never logs), cascades on `User` and `Conversation` delete, and is swept hourly once 15 min old. Only a completed answer keeps its text for replay; stopped, failed, and interrupted ones are emptied at once. Deleting a document or version removes all finished copies of that user in the same transaction.
 - Logs record only `streamId`, `conversationId`, `userId`, `status`, `seq`, counts, and timings — never questions, tokens, quotes, or excerpts.
 - Valkey pub/sub channels carry IDs / empty wake pings / `"cancel"` only.
 - Stop endpoint enforces `originCheck` (non-GET).
@@ -183,7 +183,7 @@ All chunk queries remain inside `api/src/chat/retrieval.ts` (RULES §0 rule 2). 
 4. User B gets `404` on User A's `streams/active`, `streams/:streamId`, and `streams/:streamId/stop`.
 5. Valkey stopped: resume falls back to DB polling and Stop still cancels; Valkey holds zero answer text.
 6. Killing a `chat` replica mid-stream marks the stream `FAILED` (`INTERRUPTED`) after heartbeat expiry instead of hanging forever.
-7. Deleting a conversation or account removes all `AnswerStream` rows immediately; expired terminal rows are swept hourly.
+7. Deleting a conversation or account removes all `AnswerStream` rows immediately; deleting a document or version removes the finished ones; expired terminal rows are swept hourly.
 8. Docker Compose runs `api` (without chat routes) + `chat` (with healthcheck) + `web` rewriting `/api/conversations*` to `chat`; restarting `api` does not interrupt an open chat stream; `--scale chat=2` works with shared rate limits and Find all lock.
 9. Single-document retrieval returns up to `RETRIEVAL_TOP_K` (8) chunks; section/phrase boost tests pass; `RERANK_ENABLED=true` reorders safely and fails open on timeout/bad JSON/injection without changing the not-found gate; `RERANK_ENABLED=false` makes zero extra LLM calls.
 10. `api` `npm run typecheck && npm test` and `web` `npm run typecheck` pass, plus live Docker + Chrome verification of reload-mid-stream, Stop, and `api` restart during streaming.
@@ -193,8 +193,8 @@ All chunk queries remain inside `api/src/chat/retrieval.ts` (RULES §0 rule 2). 
 | # | What | Change |
 | --- | --- | --- |
 | 1 | `REQUIREMENTS.md` §2 | Narrow "Deliberately NOT used" for `microservices` (allow same-repo, same-image `chat` container, like `worker`) and `a reranker` (allow optional flag-gated listwise reranker via existing fast model, off by default); add `chat` to `Run:` |
-| 2 | `REQUIREMENTS.md` §4, §5, §7.4, §11 | Document `AnswerStream` table, 3 stream endpoints, additive `stream` / `stopped` SSE events, detached generation vs explicit Stop, and new env vars |
-| 3 | `RULES.md` §6 | Add `rerankChunks` to the `llm.ts` exports list (prompt lives in `prompts.ts` per rule 7) |
+| 2 | `REQUIREMENTS.md` §4, §5, §7.4, §11 | Document `AnswerStream` table, 3 stream endpoints, additive `stream` / `stopped` SSE events, detached generation vs explicit Stop, and new env vars (the `RERANK_*` ones together with the code in PR 3) |
+| 3 | `RULES.md` §6 | Add `rerankChunks` to the `llm.ts` exports list, together with the code in PR 3 (prompt lives in `prompts.ts` per rule 7) |
 | 4 | Database migration | New `AnswerStream` table (section 3.1) |
 | 5 | Shared Compose image | Optional small cleanup: share `image: doclens-api:latest` across `migrate`, `api`, `worker`, `chat` so `./api` builds once |
 
