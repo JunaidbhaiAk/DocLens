@@ -1,11 +1,11 @@
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import {
-  markStreamInterruptedIfStale,
   STREAM_INTERRUPTED_MESSAGE,
   STREAM_STALE_MS,
   type StreamEmitter,
-} from "./answerStream.js";
+} from "./streamConstants.js";
+import { markStreamInterruptedIfStale } from "./streamQueries.js";
 import { streamTickChannel, subscribeStreamChannel } from "./streamSignals.js";
 
 const STREAM_POLL_MS = 500;

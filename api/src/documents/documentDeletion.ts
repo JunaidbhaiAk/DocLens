@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { STREAM_STALE_MS } from "../chat/answerStream.js";
+import { STREAM_STALE_MS } from "../chat/streamConstants.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { removeFileIfExists, removeFiles } from "../lib/storage.js";

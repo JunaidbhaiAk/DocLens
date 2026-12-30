@@ -31,7 +31,7 @@ vi.mock("../src/lib/llm.js", () => ({
 }));
 
 import { app } from "../src/app.js";
-import { answerQuestionStream } from "../src/chat/chat.service.js";
+import { answerQuestionStream } from "../src/chat/answerPipeline.js";
 import { FIND_ALL_RETRY } from "../src/chat/findAll.service.js";
 import { NOT_FOUND_MESSAGE } from "../src/chat/citations.js";
 import { env } from "../src/env.js";

@@ -217,7 +217,8 @@ WHERE c."userId" = ${userId}::uuid
 
 - **Vector:** `ORDER BY c.embedding <=> ${vec}::vector LIMIT 30`, returning `1 - distance` as similarity.
 - **Keyword:** `to_tsvector('simple', c."embedText") @@ websearch_to_tsquery('simple', ${q})`, ordered by `ts_rank_cd`, `LIMIT 30`.
-- Merge with **Reciprocal Rank Fusion** (k = 60). Take the top `RETRIEVAL_TOP_K` (8), with at most 5 from any one document.
+- Merge with **Reciprocal Rank Fusion** (k = 60). A chunk that contains a quoted phrase (or a whole question of up to 5 words) verbatim gets a small bonus (0.0025). Take the top `RETRIEVAL_TOP_K` (8), with at most 5 from any one document; slots still empty after that go to the skipped chunks, best first.
+- **Optional reranker** (`RERANK_ENABLED`, off by default): the fast model reorders the best `RERANK_CANDIDATES` (20) before the top 8 are taken. It can only reorder, never changes the not-found inputs, is skipped for a scope read whole, and any failure or more than `RERANK_TIMEOUT_MS` (2500) keeps the search order.
 
 ### 7.3 Citation validator (`citations.ts`, pure function)
 
@@ -369,7 +370,7 @@ All variables are validated in `env.ts` (`GEMINI_API_KEY`, `LLM_MODEL_ANSWER`, `
 Storage and shared memory: `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `REDIS_URL`.
 
 Worker: `WORKER_DOCUMENTS`, `WORKER_EXTRAS` (per process), `MAX_ACTIVE_DOCUMENTS`, `MAX_ACTIVE_EXTRAS` (all workers together). Virus scanner: `SCANNER_HOST`, `SCANNER_PORT`.
-Chat service & resumable streams (`TECH-10`): `CHAT_PORT`, `CHAT_ROUTES_ENABLED`, `CHAT_INTERNAL_URL`, `STREAM_FLUSH_MS`, `STREAM_TTL_MINUTES`.
+Chat service & resumable streams (`TECH-10`): `CHAT_PORT`, `CHAT_ROUTES_ENABLED`, `CHAT_INTERNAL_URL`, `STREAM_FLUSH_MS`, `STREAM_TTL_MINUTES`, `RERANK_ENABLED`, `RERANK_CANDIDATES`, `RERANK_TIMEOUT_MS`.
 
 ---
 

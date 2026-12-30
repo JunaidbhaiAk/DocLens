@@ -50,7 +50,7 @@ export async function withTextFallback<T>(
     try {
       return await opts.run[fallback](opts.fallbackModel);
     } catch (err) {
-      if (!shouldFallback(err, opts.signal)) {
+      if (!shouldFallback(err, opts.signal) || opts.canFallback?.() === false) {
         throw err;
       }
       markDownForError(fallback, err);

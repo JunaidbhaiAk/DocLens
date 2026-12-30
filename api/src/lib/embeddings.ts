@@ -15,7 +15,22 @@ import { isContentRejectedError, shouldFallback } from "./retryPolicy.js";
 
 const EMBED_BATCH_SIZE = 100;
 const ALT_EMBED_BATCH_SIZE = 32;
-const EMBED_TIMEOUT_MS = 30_000;
+
+interface EmbedCallOptions {
+  timeoutMs: number;
+  retry: boolean;
+  /** Document batches wait for a shared slot; a question never does. */
+  ingestionSlot: boolean;
+}
+
+const DOCUMENT_CALL: EmbedCallOptions = { timeoutMs: 30_000, retry: true, ingestionSlot: true };
+// Someone is waiting for an answer: one short text takes well under a second when a provider works.
+const QUERY_TIMEOUT_MS = 8_000;
+
+function runEmbedCall<T>(fn: () => Promise<T>, opts: EmbedCallOptions): Promise<T> {
+  const call = opts.retry ? () => withProviderRetry(fn) : fn;
+  return opts.ingestionSlot ? withIngestionLlmSlot(call) : call();
+}
 
 export type EmbeddingTaskType = "RETRIEVAL_DOCUMENT" | "RETRIEVAL_QUERY";
 /** `embedding` holds Gemini vectors, `embeddingAlt` the OpenAI-compatible (NIM) ones. */
@@ -46,22 +61,22 @@ export function l2Normalize(vec: number[]): number[] {
 async function geminiBatch(
   texts: string[],
   taskType: EmbeddingTaskType,
-  useIngestionLimiter: boolean,
+  opts: EmbedCallOptions,
 ): Promise<number[][]> {
   const ai = getGenAiClient();
-  const call = () =>
-    withProviderRetry(() =>
+  const response = await runEmbedCall(
+    () =>
       ai.models.embedContent({
         model: env.EMBEDDING_MODEL,
         contents: texts,
         config: {
           taskType,
           outputDimensionality: env.EMBEDDING_DIM,
-          abortSignal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
+          abortSignal: AbortSignal.timeout(opts.timeoutMs),
         },
       }),
-    );
-  const response = useIngestionLimiter ? await withIngestionLlmSlot(call) : await call();
+    opts,
+  );
 
   const embeddings = response.embeddings ?? [];
   if (embeddings.length !== texts.length) {
@@ -80,13 +95,12 @@ async function geminiBatch(
 async function altBatch(
   texts: string[],
   inputType: EmbedInputType,
-  useIngestionLimiter: boolean,
+  opts: EmbedCallOptions,
 ): Promise<number[][]> {
   const vectors = await embedTexts(env.EMBEDDING_ALT_MODEL, texts, inputType, {
     dim: env.EMBEDDING_ALT_DIM,
-    timeoutMs: EMBED_TIMEOUT_MS,
-    runCall: (fn) =>
-      useIngestionLimiter ? withIngestionLlmSlot(() => withProviderRetry(fn)) : withProviderRetry(fn),
+    timeoutMs: opts.timeoutMs,
+    runCall: (fn) => runEmbedCall(fn, opts),
   });
   return vectors.map(l2Normalize);
 }
@@ -109,7 +123,7 @@ function providersByHealth(order: Provider[]): { healthy: Provider[]; down: Prov
  */
 async function altDocumentBatch(batch: string[]): Promise<Array<number[] | null>> {
   try {
-    return await altBatch(batch, "passage", true);
+    return await altBatch(batch, "passage", DOCUMENT_CALL);
   } catch (err) {
     if (!isContentRejectedError(err)) {
       throw err;
@@ -139,7 +153,7 @@ export async function embedDocumentsWith(
     const batch = texts.slice(i, i + batchSize);
     results.push(
       ...(provider === "gemini"
-        ? await geminiBatch(batch, "RETRIEVAL_DOCUMENT", true)
+        ? await geminiBatch(batch, "RETRIEVAL_DOCUMENT", DOCUMENT_CALL)
         : await altDocumentBatch(batch)),
     );
   }
@@ -213,13 +227,15 @@ export async function embedQuery(
   const order: Provider[] = env.EMBEDDING_PRIMARY === "alt" ? ["openai", "gemini"] : ["gemini", "openai"];
   const { healthy, down } = providersByHealth(order);
   const candidates = [...healthy, ...down];
+  // With a second provider, moving on to it is faster than asking the first one again.
+  const opts = { timeoutMs: QUERY_TIMEOUT_MS, retry: candidates.length === 1, ingestionSlot: false };
 
   for (const [index, provider] of candidates.entries()) {
     try {
       const vectors =
         provider === "gemini"
-          ? await geminiBatch([text], "RETRIEVAL_QUERY", false)
-          : await altBatch([text], "query", false);
+          ? await geminiBatch([text], "RETRIEVAL_QUERY", opts)
+          : await altBatch([text], "query", opts);
       const vector = vectors[0];
       if (!vector) {
         throw new AppError(503, "EMBEDDING_FAILED", "Missing query embedding.");

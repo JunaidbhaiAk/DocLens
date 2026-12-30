@@ -38,7 +38,8 @@ vi.mock("../src/lib/llm.js", () => ({
 }));
 
 import { app } from "../src/app.js";
-import { STREAM_STALE_MS, waitForActiveStreams } from "../src/chat/answerStream.js";
+import { STREAM_STALE_MS } from "../src/chat/streamConstants.js";
+import { waitForActiveStreams } from "../src/chat/streamRegistry.js";
 import { drainServer } from "../src/chat/drainServer.js";
 import { closeStreamSignals } from "../src/chat/streamSignals.js";
 import { env } from "../src/env.js";

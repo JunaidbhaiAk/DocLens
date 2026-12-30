@@ -52,6 +52,13 @@ const envSchema = z.object({
   // Find all (F3) reads at most this many chunks per question; the receipt reports the shortfall.
   FIND_ALL_MAX_CHUNKS: z.coerce.number().int().positive().default(400),
   RETRIEVAL_TOP_K: z.coerce.number().int().positive().default(8),
+  // The fast model reorders search results before the answer (TECH-10). One extra call per question.
+  RERANK_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  RERANK_CANDIDATES: z.coerce.number().int().min(2).max(60).default(20),
+  RERANK_TIMEOUT_MS: z.coerce.number().int().positive().default(2_500),
   MIN_RELEVANCE: z.coerce.number().min(0).max(1).default(0.35),
   MIN_RELEVANCE_ALT: z.coerce.number().min(0).max(1).default(0.25),
   GEMINI_API_KEY: z.string().default(""),

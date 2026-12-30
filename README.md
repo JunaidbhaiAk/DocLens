@@ -84,7 +84,7 @@ flowchart LR
 - Runs two tagged `$queryRaw` queries filtered by `c."userId" = ${userId}::uuid`, joined to `Document` on `d."currentVersionId" = c."versionId"`, and optionally filtered to `scopeDocumentIds`:
   1. **Vector search:** top 30 by cosine distance (`embedding <=> queryVec::vector`, using `RETRIEVAL_QUERY` embedding).
   2. **Keyword search:** top 30 by `to_tsvector('simple', c."embedText") @@ websearch_to_tsquery('simple', query)` ordered by `ts_rank_cd`.
-- Merges rankings using **Reciprocal Rank Fusion** (`k = 60`), keeping top `RETRIEVAL_TOP_K = 8` chunks with at most 5 per document.
+- Merges rankings using **Reciprocal Rank Fusion** (`k = 60`), keeping top `RETRIEVAL_TOP_K = 8` chunks with at most 5 per document; slots left empty go to the next best chunks.
 
 ### 3. Answering & Citation Validation (`api/src/chat/`)
 
