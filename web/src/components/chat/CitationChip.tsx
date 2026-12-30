@@ -12,6 +12,9 @@ interface CitationChipProps {
   onSelect: (citation: CitationDto) => void;
 }
 
+export const citationMarkerClass =
+  "relative -top-[0.5em] ml-px rounded-[3px] px-[2px] font-sans text-[0.68em] font-semibold leading-none tabular-nums";
+
 export function CitationChip({ marker, citation, active, onSelect }: CitationChipProps) {
   if (!citation) {
     return <span className="text-xs text-muted-foreground">[{marker}]</span>;
@@ -33,7 +36,8 @@ export function CitationChip({ marker, citation, active, onSelect }: CitationChi
           onClick={() => onSelect(citation)}
           aria-label={`Source ${marker}: ${tooltipText}`}
           className={cn(
-            "relative -top-[0.5em] ml-px rounded-[3px] px-[2px] font-sans text-[0.68em] font-semibold leading-none tabular-nums transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            citationMarkerClass,
+            "transition-colors duration-[120ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             active ? "bg-brand-strong text-white" : "text-brand-strong hover:bg-highlight",
           )}
         >
